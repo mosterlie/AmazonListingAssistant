@@ -892,8 +892,8 @@ class OrderService:
     def list_orders(keyword: str = "", status: str = "", shop_id: str = "",
                     platform: str = "", date_from: str = "", date_to: str = "",
                     page: int = 1, page_size: int = 20,
-                    include_closed: bool = False) -> Dict[str, Any]:
-        """分页查询 (keyword 匹配订单号/妙手包裹号/运单号/店铺名)
+                    include_closed: bool = False, sku: str = "") -> Dict[str, Any]:
+        """分页查询 (keyword 匹配订单号/妙手包裹号/运单号/店铺名; sku 单独按 SKU 模糊匹配)
 
         默认排除「已关闭」(cancelled) 的订单; 显式筛选该状态时正常返回。
         """
@@ -904,6 +904,9 @@ class OrderService:
                          "OR IFNULL(tracking_no,'') LIKE ? OR IFNULL(shop_name,'') LIKE ? "
                          "OR IFNULL(product_label,'') LIKE ?)")
             params += [kw, kw, kw, kw, kw]
+        if sku.strip():
+            where.append("IFNULL(sku, '') LIKE ?")
+            params.append(f"%{sku.strip()}%")
         if status:
             where.append("package_status = ?")
             params.append(status)

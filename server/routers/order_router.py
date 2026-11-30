@@ -57,10 +57,12 @@ def list_orders(keyword: str = Query("", max_length=128),
                 page: int = Query(1, ge=1),
                 page_size: int = Query(20, ge=1, le=200),
                 include_closed: bool = Query(False, description="是否包含已关闭订单"),
+                sku: str = Query("", max_length=120),
                 user: dict = Depends(get_current_user)):
     data = OrderService.list_orders(keyword=keyword, status=status, shop_id=shop_id,
                                     platform=platform, date_from=date_from, date_to=date_to,
-                                    page=page, page_size=page_size, include_closed=include_closed)
+                                    page=page, page_size=page_size, include_closed=include_closed,
+                                    sku=sku)
     return {"code": 0, "msg": "查询成功", "data": data}
 
 

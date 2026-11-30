@@ -164,9 +164,9 @@
       <select id="orderStatus" class="form-select" style="width:118px; padding:6px 8px; font-size:0.82rem;">
         <option value="">全部状态（不含已关闭）</option>
       </select>
-      <select id="orderShop" class="form-select" style="width:116px; padding:6px 8px; font-size:0.82rem;">
-        <option value="">全部店铺</option>
-      </select>
+      <input type="text" id="orderSku" class="form-input" placeholder="🔍 SKU"
+        style="width:130px; padding:6px 10px; font-size:0.82rem;"
+        onkeydown="if(event.key==='Enter'){orderState.page=1;loadOrders();}">
       <input type="date" id="orderDateFrom" class="form-input" style="width:118px; padding:6px 8px; font-size:0.82rem;">
       <span style="color:#94a3b8;">~</span>
       <input type="date" id="orderDateTo" class="form-input" style="width:118px; padding:6px 8px; font-size:0.82rem;">
@@ -499,5 +499,5 @@
   const USER_PERMS = {{ user_perms | tojson }};
   function hasPerm(key) { return IS_ADMIN || USER_PERMS.includes(key); }
 </script>
-<script src="/static/js/orders.js?v=20261128_orders173"></script>
+<script src="/static/js/orders.js?v=20261128_orders180"></script>
 {% endblock %}

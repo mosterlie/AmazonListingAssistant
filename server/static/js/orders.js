@@ -513,8 +513,10 @@ async function loadOrderFilters() {
       statusSel.innerHTML = `<option value="">全部状态（不含关闭/退还）</option>` +
         opts.map(s => `<option value="${escapeHtml(s.code)}">${escapeHtml(s.text)}${s.count ? `（${s.count}）` : ""}</option>`).join("");
       const shopSel = document.getElementById("orderShop");
-      shopSel.innerHTML = `<option value="">全部店铺</option>` +
-        (d.shops || []).map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("");
+      if (shopSel) {          // 店铺筛选已移除, 保留兼容 (旧模板)
+        shopSel.innerHTML = `<option value="">全部店铺</option>` +
+          (d.shops || []).map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("");
+      }
     } catch (e) {
       /* 筛选项失败不影响列表 */
     }
@@ -532,8 +534,10 @@ async function loadOrderFilters() {
     }).join("");
 
     const shopSel = document.getElementById("orderShop");
-    shopSel.innerHTML = `<option value="">全部店铺</option>` + (d.shops || []).map(s =>
-      `<option value="${escapeHtml(s.shop_id)}">${escapeHtml(s.shop_name || s.shop_id)}</option>`).join("");
+    if (shopSel) {          // 店铺筛选已移除, 保留兼容 (旧模板)
+      shopSel.innerHTML = `<option value="">全部店铺</option>` + (d.shops || []).map(s =>
+        `<option value="${escapeHtml(s.shop_id)}">${escapeHtml(s.shop_name || s.shop_id)}</option>`).join("");
+    }
 
 
     // 总数与各状态数量合并为「一块」汇总: 共 8 单 · 已发货 8 · 待发货 2
@@ -1255,7 +1259,7 @@ async function loadOrders() {
   const params = new URLSearchParams({
     keyword: document.getElementById("orderKeyword").value.trim(),
     status: document.getElementById("orderStatus").value,
-    shop_id: document.getElementById("orderShop").value,
+    sku: (document.getElementById("orderSku")?.value || "").trim(),
     date_from: document.getElementById("orderDateFrom").value,
     date_to: document.getElementById("orderDateTo").value,
     page: orderState.page,
@@ -1620,14 +1624,7 @@ function renderOrderRows(tbody, rows) {
       <td style="text-align:center;">${orderImgCell(o)}</td>
       <td style="text-align:center;">${productCell(o)}</td>
       <td style="font-size:0.76rem; color:#334155; max-width:132px; white-space:nowrap; text-align:center;">
-        ${o.sku ? `<div class="cell-flex"><span class="copy-chip" title="${escapeHtml(o.sku)}"
-            data-v="${escapeHtml(o.sku)}"
-            style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
-                   cursor:pointer;"
-            onclick="copyTextValue(this.dataset.v, 'SKU')">${escapeHtml(o.sku)}</span>
-          <button type="button" class="sku-rel-btn mini-tag" data-opsku="${escapeHtml(o.sku)}"
-            title="查看父体 / 兄弟 SKU" onclick="openOnlineProduct(this.dataset.opsku)">🔗</button></div>`
-          : `<span style="color:#cbd5e1;">—</span>`}
+        ${skuCell(o)}
       </td>
       <td title="${escapeHtml(cnyTip(o.order_amount))}"
         style="text-align:right; font-size:0.76rem; color:#334155; white-space:nowrap;">${fmtMoney(o.order_amount, o.currency)}</td>
@@ -1711,8 +1708,14 @@ function gotoOrderPage(delta) {
 }
 
 function resetOrderFilters() {
-  ["orderKeyword", "orderDateFrom", "orderDateTo"].forEach(id => document.getElementById(id).value = "");
-  ["orderStatus", "orderShop"].forEach(id => document.getElementById(id).value = "");
+  ["orderKeyword", "orderDateFrom", "orderDateTo", "orderSku"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = "";
+  });
+  ["orderStatus", "orderShop"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = "";
+  });
   orderState.page = 1;
   loadOrders();
 }
@@ -1890,6 +1893,38 @@ function clipShopName(o) {
 /* 商品件数: items 里 quantity 之和 (一个包裹里装了几件商品) */
 function clipItemQty(o) {
   return (o.items || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+}
+
+/* SKU 列: 多件时显示「n件 + SKU 全称」(n 标红); 单件照常显示 SKU
+   单击复制 SKU 全称, 双击复制第一个「-」之前的内容 */
+function skuCell(o) {
+  const sku = String(o.sku || "").trim();
+  const qty = clipItemQty(o);
+  if (!sku && qty <= 1) return `<span style="color:#cbd5e1;">—</span>`;
+  const tip = (sku || "—") + (qty > 1 ? `（共 ${qty} 件）` : "") + "（单击复制 SKU，双击复制第一个 - 前的内容）";
+  const label = (qty > 1 ? `<b style="color:#dc2626;">${qty}件</b>` : "") +
+    (sku ? escapeHtml(sku) : `<span style="color:#94a3b8;">—</span>`);
+  return `<div class="cell-flex"><span class="copy-chip" title="${escapeHtml(tip)}"
+      data-v="${escapeHtml(sku)}"
+      style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer;"
+      onclick="skuClickCopy(this)" ondblclick="skuDblCopy(this)">${label}</span>
+    ${sku ? `<button type="button" class="sku-rel-btn mini-tag" data-opsku="${escapeHtml(sku)}"
+      title="查看父体 / 兄弟 SKU" onclick="openOnlineProduct(this.dataset.opsku)">🔗</button>` : ""}</div>`;
+}
+
+/* 单击复制 SKU 全称: 延迟 220ms, 双击时取消, 避免两次点击各复制一次 */
+function skuClickCopy(el) {
+  const sku = el.dataset.v || "";
+  clearTimeout(el._copyTimer);
+  el._copyTimer = setTimeout(() => copyTextValue(sku, "SKU"), 220);
+}
+
+/* 双击复制 SKU 第一个「-」之前的内容 (没有 - 则复制整个 SKU) */
+function skuDblCopy(el) {
+  clearTimeout(el._copyTimer);
+  const sku = String(el.dataset.v || "").trim();
+  const head = sku.split("-")[0].trim();
+  copyTextValue(head || sku, "SKU（- 前）");
 }
 
 /* 亚马逊售卖单价: 子 SKU 售价 × 件数 → 7000（11件共77000） */

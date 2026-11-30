@@ -283,13 +283,14 @@ def list_orders(keyword: str = Query("", max_length=120),
                 status: str = Query("", max_length=60),
                 shop: str = Query("", max_length=120),
                 shop_id: str = Query("", max_length=120),
+                sku: str = Query("", max_length=120),
                 date_from: str = Query("", max_length=40),
                 date_to: str = Query("", max_length=40),
                 include_closed: bool = Query(False, description="是否包含已关闭订单 (默认排除)"),
                 page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
                 user: dict = READ_DEP):
     return {"code": 0, "msg": "success", "data": FulfillmentService.list_orders(
-        keyword, page, page_size, status=status, shop=shop, shop_id=shop_id,
+        keyword, page, page_size, status=status, shop=shop, shop_id=shop_id, sku=sku,
         date_from=date_from, date_to=date_to, include_closed=include_closed)}
 
 

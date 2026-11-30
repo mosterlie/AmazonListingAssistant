@@ -276,13 +276,17 @@ class FulfillmentService:
     @staticmethod
     def list_orders(keyword: str = "", page: int = 1, page_size: int = 20,
                     status: str = "", shop: str = "", shop_id: str = "",
-                    date_from: str = "", date_to: str = "",
+                    date_from: str = "", date_to: str = "", sku: str = "",
                     include_closed: bool = False) -> Dict[str, Any]:
         where, params = [], []
         if keyword:
             where.append("(order_sn LIKE ? OR shop_name LIKE ? OR dest_country_name LIKE ?)")
             like = f"%{keyword.strip()}%"
             params += [like, like, like]
+        if sku.strip():
+            # SKU 存在 items_json 里 (platformOuterSkuId 等字段), 直接按 JSON 文本模糊匹配
+            where.append("IFNULL(items_json, '') LIKE ?")
+            params.append(f"%{sku.strip()}%")
         if status:
             where.append("order_status = ?")
             params.append(status)

@@ -804,6 +804,19 @@
     </div>`;
   }
 
+  /* 商品件数: items 的 quantity 之和 (实际件数); 多件时醒目展示 */
+  function itemQtyHtml(o, items) {
+    const list = items || [];
+    const sum = list.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+    const qty = sum > 0 ? sum : (Number((o || {}).items_count) || list.length);
+    if (!qty) return "—";
+    if (qty > 1) {
+      return `<span style="display:inline-block; padding:1px 9px; border-radius:9999px;
+        background:#fee2e2; color:#b91c1c; font-weight:700; font-size:0.82rem;">${qty} 件</span>`;
+    }
+    return `${qty} 件`;
+  }
+
   async function openFmDetailModal(id) {
     const modal = document.getElementById("orderDetailModal");
     const bodyEl = document.getElementById("orderDetailBody");
@@ -861,7 +874,7 @@
             ${kv("支付时间", esc(o.gmt_pay))}
             ${kv("平台状态", esc(o.order_status_text || o.order_status))}
             ${kv("目的国家", esc(o.dest_country_name || o.dest_country))}
-            ${kv("商品件数", esc(o.items_count || items.length))}
+            ${kv("商品件数", itemQtyHtml(o, items))}
           </div>
           <div>
             <div style="font-weight:700; font-size:0.85rem; color:#334155; margin-bottom:6px;">💰 金额 / 物流 / 补录</div>
