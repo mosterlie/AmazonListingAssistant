@@ -497,6 +497,88 @@
           </small>
         </div>
       </div>
+
+      <div class="form-card" style="margin-top:16px;">
+        <div class="card-header">
+          <div class="card-title">
+            <div class="card-title-icon">📥</div>
+            <span>邮箱收件 (IMAP 拉取)</span>
+          </div>
+          <span class="tag-badge" style="background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe;">只读收件, 与发信通道独立</span>
+        </div>
+        <div class="card-body">
+          <p style="font-size:0.84rem; color:var(--text-muted); margin-bottom:14px;">
+            用于从邮箱 <b>拉取</b> 邮件 (收件箱/各文件夹)。与上面的 SMTP 发信通道互不影响; 163 邮箱需在网页版「设置 → POP3/SMTP/IMAP」开启 IMAP 服务, 密码填<b>授权码</b>。
+          </p>
+          <div style="display:grid; grid-template-columns:1fr 110px auto 1fr; gap:14px; align-items:end;">
+            <div class="form-group">
+              <label class="form-label">IMAP 服务器</label>
+              <input type="text" class="form-input" id="mailFetchHostInput" placeholder="imap.163.com" style="width:100%;">
+            </div>
+            <div class="form-group">
+              <label class="form-label">端口</label>
+              <input type="number" class="form-input" id="mailFetchPortInput" value="993" style="width:100%;">
+            </div>
+            <div class="form-group" style="margin-bottom:8px;">
+              <label class="form-label">SSL</label>
+              <label style="display:flex; align-items:center; gap:6px; padding:8px 0;">
+                <input type="checkbox" id="mailFetchSslCheckbox" checked style="width:16px; height:16px;"> SSL
+              </label>
+            </div>
+            <div class="form-group">
+              <label class="form-label">邮箱账号</label>
+              <input type="text" class="form-input" id="mailFetchUserInput" placeholder="you@163.com" style="width:100%;">
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr 120px; gap:14px; align-items:end;">
+            <div class="form-group">
+              <label class="form-label">IMAP 授权码 (非登录密码)</label>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <input type="password" class="form-input" id="mailFetchPasswordInput" autocomplete="new-password" style="flex:1;">
+                <button type="button" class="btn btn-outline btn-sm" onclick="toggleTokenVisibility(this, 'mailFetchPasswordInput')" title="显示/隐藏" style="padding:6px 10px;">👁</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">默认文件夹</label>
+              <input type="text" class="form-input" id="mailFetchMailboxInput" placeholder="INBOX" style="width:100%;">
+            </div>
+            <div class="form-group" style="margin-bottom:8px;">
+              <label class="form-label">启用</label>
+              <label style="display:flex; align-items:center; gap:6px; padding:8px 0;">
+                <input type="checkbox" id="mailFetchEnabledCheckbox" checked style="width:16px; height:16px;"> 启用
+              </label>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">仅获取指定发件人的邮件 (英文逗号分隔, 可填邮箱或域名; 留空 = 收取全部)</label>
+            <input type="text" class="form-input" id="mailFetchSendersInput"
+              placeholder="donotreply@amazon.co.jp, amazon.com" style="width:100%;">
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 150px; gap:14px; align-items:end;">
+            <div class="form-group">
+              <label class="form-label">本地邮件库路径 (网易邮箱大师 mail.db; 留空自动查找)</label>
+              <input type="text" class="form-input" id="mailLocalDbInput" placeholder="留空自动检测" style="width:100%;">
+            </div>
+            <div class="form-group" style="margin-bottom:8px;">
+              <label class="form-label">本地缓存</label>
+              <label style="display:flex; align-items:center; gap:6px; padding:8px 0;">
+                <input type="checkbox" id="mailLocalEnabledCheckbox" checked style="width:16px; height:16px;"> 启用
+              </label>
+            </div>
+          </div>
+          <small id="mailLocalHint" style="color:var(--text-muted); font-size:0.76rem; display:block; margin-bottom:8px;"></small>
+          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="saveMailFetchConfig()" style="padding:8px 16px;">💾 保存收件配置</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="testMailFetch()" style="padding:8px 14px;">🔌 连接测试</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="testMailSenders()" style="padding:8px 14px;">📮 测试指定发件人</button>
+            <span id="mailFetchStatus" style="font-size:0.8rem; color:var(--text-muted);"></span>
+          </div>
+          <div id="mailFetchTestResult" style="display:none; margin-top:10px; padding:10px 12px; border-radius:8px; background:#f8fafc; border:1px solid #e2e8f0; font-size:0.78rem; color:#334155; line-height:1.7;"></div>
+          <small style="color:var(--text-muted); font-size:0.78rem; display:block; margin-top:8px;">
+            授权码保存后不回显 (留空提交不会覆盖已有授权码); 接口: GET/POST /api/mail/config、POST /api/mail/test、GET /api/mail/messages。
+          </small>
+        </div>
+      </div>
     </div>
 
     <!-- 9. 告警任务 (轮询采集 + 告警阈值, 由后端 TASK_FORMS 驱动通用渲染) -->
@@ -688,5 +770,5 @@ document.addEventListener("DOMContentLoaded", () => {
 <script src="/static/js/alert_tasks.js?v=20260927_at1"></script>
 <script src="/static/js/reminders.js?v=20261122_shipdue2"></script>
 <script src="/static/js/users.js?v=20261101_merge1"></script>
-<script src="/static/js/settings.js?v=20261101_workbuddy2"></script>
+<script src="/static/js/settings.js?v=20261128_mail5"></script>
 {% endblock %}

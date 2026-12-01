@@ -612,10 +612,176 @@ function initSettingsTabs() {
 }
 
 // ============================================================================
+// 邮箱收件 (IMAP 拉取) 配置 — 与 SMTP 发信通道独立, 走 /api/mail/*
+// ============================================================================
+async function loadMailFetchConfig() {
+  try {
+    const res = await fetch("/api/mail/config");
+    const body = await res.json();
+    const c = body.data || {};
+    const setVal = (id, v) => {
+      const el = document.getElementById(id);
+      if (el) el.value = v == null ? "" : v;
+    };
+    setVal("mailFetchHostInput", c.host || "imap.163.com");
+    setVal("mailFetchPortInput", c.port || 993);
+    setVal("mailFetchUserInput", c.user || "");
+    setVal("mailFetchMailboxInput", c.mailbox || "INBOX");
+    setVal("mailFetchSendersInput", (c.senders || []).join(", "));
+    // 授权码不回显 (安全): 输入框留空, 用 placeholder 提示已保存的值
+    const pwdInp = document.getElementById("mailFetchPasswordInput");
+    if (pwdInp) {
+      pwdInp.value = "";
+      pwdInp.placeholder = c.password_set
+        ? `已保存 ${c.password_hint || "***"}（留空不修改）`
+        : "请输入 IMAP 授权码";
+    }
+    const ssl = document.getElementById("mailFetchSslCheckbox");
+    if (ssl) ssl.checked = c.ssl !== false;
+    const en = document.getElementById("mailFetchEnabledCheckbox");
+    if (en) en.checked = c.enabled !== false;
+    const st = document.getElementById("mailFetchStatus");
+    if (st) st.innerText = c.password_set ? `已保存授权码 (${c.password_hint || "***"})` : "尚未保存授权码";
+
+    // 本地邮件库 (网易邮箱大师): 服务器已清理的旧邮件在这里
+    const lc = c.local || {};
+    const dbInp = document.getElementById("mailLocalDbInput");
+    if (dbInp) {
+      dbInp.value = lc.db_path || "";
+      dbInp.placeholder = lc.detected ? `自动检测: ${lc.detected}` : "留空自动检测";
+    }
+    const len = document.getElementById("mailLocalEnabledCheckbox");
+    if (len) len.checked = lc.enabled !== false;
+    const hint = document.getElementById("mailLocalHint");
+    if (hint) {
+      hint.innerText = lc.ok
+        ? `✅ 已连接本地库 (${lc.total || 0} 封未删除邮件): ${lc.detected || ""}`
+        : `⚠️ 本地库不可用: ${lc.error || "未找到"}`;
+    }
+  } catch (e) {
+    /* 收件配置加载失败不影响其它设置 */
+  }
+}
+
+function collectMailFetchConfig() {
+  const payload = {
+    host: (document.getElementById("mailFetchHostInput")?.value || "imap.163.com").trim(),
+    port: parseInt(document.getElementById("mailFetchPortInput")?.value) || 993,
+    ssl: !!document.getElementById("mailFetchSslCheckbox")?.checked,
+    user: (document.getElementById("mailFetchUserInput")?.value || "").trim(),
+    mailbox: (document.getElementById("mailFetchMailboxInput")?.value || "INBOX").trim(),
+    senders: (document.getElementById("mailFetchSendersInput")?.value || "").trim(),
+    enabled: !!document.getElementById("mailFetchEnabledCheckbox")?.checked,
+    local: {
+      enabled: !!document.getElementById("mailLocalEnabledCheckbox")?.checked,
+      db_path: (document.getElementById("mailLocalDbInput")?.value || "").trim(),
+    },
+  };
+  const pwd = (document.getElementById("mailFetchPasswordInput")?.value || "").trim();
+  if (pwd) payload.password = pwd;                 // 留空则不覆盖已有授权码
+  return payload;
+}
+
+async function saveMailFetchConfig() {
+  try {
+    const res = await fetch("/api/mail/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(collectMailFetchConfig()),
+    });
+    const body = await res.json();
+    if (body.code !== 0) { showToast(body.msg || "保存失败", "error"); return; }
+    showToast("收件配置已保存");
+    const pwdInp = document.getElementById("mailFetchPasswordInput");
+    if (pwdInp) pwdInp.value = "";
+    const st = document.getElementById("mailFetchStatus");
+    if (st) st.innerText = "已保存，建议点「连接测试」验证";
+    loadMailFetchConfig();
+  } catch (e) {
+    showToast(`保存失败: ${e.message}`, "error");
+  }
+}
+
+async function testMailFetch() {
+  const box = document.getElementById("mailFetchTestResult");
+  if (box) { box.style.display = "block"; box.innerHTML = "⏳ 正在连接 IMAP..."; }
+  try {
+    const res = await fetch("/api/mail/test", { method: "POST" });
+    const body = await res.json();
+    const d = body.data || {};
+    if (!d.ok) {
+      if (box) box.innerHTML = `<span style="color:#dc2626;">❌ 连接失败: ${
+        String(d.error || body.msg || "未知错误").replace(/</g, "&lt;")}</span>`;
+      return;
+    }
+    const esc = s => String(s == null ? "" : s).replace(/[<>&]/g,
+      c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]));
+    const folders = (d.folders || []).map(f => esc(f.name)).join("、");
+    if (box) box.innerHTML =
+      `<span style="color:#16a34a; font-weight:700;">✅ 连接成功</span> · ${esc(d.user)} · ${esc(d.mailbox)} 共 <b>${d.total}</b> 封` +
+      `<div style="color:#64748b; margin-top:4px;">文件夹: ${folders || "—"}</div>`;
+  } catch (e) {
+    if (box) box.innerHTML = `<span style="color:#dc2626;">❌ 连接失败: ${e.message}</span>`;
+  }
+}
+
+async function testMailSenders() {
+  const box = document.getElementById("mailFetchTestResult");
+  if (box) { box.style.display = "block"; box.innerHTML = "⏳ 正在按发件人筛选最近邮件..."; }
+  const esc = s => String(s == null ? "" : s).replace(/[<>&]/g,
+    c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]));
+  try {
+    const res = await fetch("/api/mail/test-senders?limit=5", { method: "POST" });
+    const body = await res.json();
+    const d = body.data || {};
+    const senders = d.senders || [];
+    const parts = [];
+    const cfg = senders.map(esc).join("、");
+    if (!senders.length) {
+      parts.push(`<span style="color:#b45309;">⚠️ 尚未配置发件人，当前收取全部邮件</span>` +
+        `<span style="color:#64748b;">（服务器可拉取 ${d.matched || 0} 封）</span>`);
+    } else if (!d.ok) {
+      parts.push(`<span style="color:#dc2626;">❌ 服务器 IMAP 未命中</span>` +
+        `<div style="color:#64748b; margin-top:4px;">配置: ${cfg} · 扫描 ${d.scanned || 0} 封 / 共 ${d.total || 0} 封</div>`);
+    } else {
+      const hits = d.sender_hits || {};
+      const hitLine = senders.map(s => `${esc(s)}: ${Number(hits[s] || 0)} 封`).join(" · ");
+      const list = (d.items || []).map(m =>
+        `<div style="color:#475569; margin-top:2px;">· ${esc(String(m.date || "").slice(0, 31))} | ${esc(String(m.from || "").slice(0, 38))} | ${esc(String(m.subject || "").slice(0, 42))}</div>`
+      ).join("");
+      parts.push(
+        `<span style="color:#16a34a; font-weight:700;">📡 服务器 IMAP 命中 ${d.matched} 封</span>` +
+        `<span style="color:#64748b;">（扫描 ${d.scanned || 0} / 共 ${d.total || 0} 封）</span>` +
+        `<div style="color:#64748b; margin-top:4px;">${hitLine}</div>` + list);
+    }
+    // 本地缓存 (网易邮箱大师): 服务器已清理的历史邮件在这里
+    const loc = d.local || {};
+    if (loc.ok) {
+      const lh = Object.entries(loc.sender_hits || {})
+        .map(([k, v]) => `${esc(k)}: ${Number(v || 0)} 封`).join(" · ");
+      const llist = (loc.items || []).slice(0, 3).map(m =>
+        `<div style="color:#475569; margin-top:2px;">· ${esc(String(m.date || "").slice(0, 17))} | ${esc(String(m.subject || "").slice(0, 40))}</div>`
+      ).join("");
+      parts.push(
+        `<div style="margin-top:8px; padding-top:8px; border-top:1px dashed #e2e8f0;">` +
+        `<span style="color:#16a34a; font-weight:700;">📥 本地缓存命中 ${loc.matched} 封</span>` +
+        `<span style="color:#64748b;">（收件箱共 ${loc.total || 0} 封）</span>` +
+        (lh ? `<div style="color:#64748b; margin-top:4px;">${lh}</div>` : "") + llist + `</div>`);
+    } else if (loc.error) {
+      parts.push(`<div style="margin-top:8px; color:#94a3b8;">📥 本地缓存不可用: ${esc(loc.error)}</div>`);
+    }
+    if (box) box.innerHTML = parts.join("");
+  } catch (e) {
+    if (box) box.innerHTML = `<span style="color:#dc2626;">❌ 测试失败: ${e.message}</span>`;
+  }
+}
+
+// ============================================================================
 // Initialization
 // ============================================================================
 document.addEventListener("DOMContentLoaded", () => {
   loadSettings();
+  loadMailFetchConfig();
   initSettingsTabs();
 
   const addBtn = document.getElementById("addStoreBtn");
