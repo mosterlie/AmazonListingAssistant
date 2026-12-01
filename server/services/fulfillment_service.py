@@ -13,6 +13,7 @@
 import io
 import json
 import os
+import re
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
@@ -53,6 +54,19 @@ def _safe_json(text: Any, default):
 
 def _clean(value: Any, limit: int = 200) -> str:
     return str(value or "").strip()[:limit]
+
+
+_PRICE_RE = re.compile(r"^\d{1,7}(\.\d{1,2})?$")
+
+
+def _norm_purchase_price(raw: Any) -> str:
+    """采购价规范化: 空 → ''; 合法数字(最多两位小数) → 原串; 其它抛 400"""
+    s = str(raw if raw is not None else "").strip()
+    if not s:
+        return ""
+    if not _PRICE_RE.fullmatch(s):
+        raise HTTPException(status_code=400, detail="采购价需为数字 (最多两位小数)")
+    return s
 
 
 # 终态订单: 履约工作台默认不展示 (已关闭 / 已退还)
@@ -274,7 +288,7 @@ class FulfillmentService:
         return out
 
     @staticmethod
-    def list_orders(keyword: str = "", page: int = 1, page_size: int = 20,
+    def list_orders(keyword: str = "", page: int = 1, page_size: int = 50,
                     status: str = "", shop: str = "", shop_id: str = "",
                     date_from: str = "", date_to: str = "", sku: str = "",
                     include_closed: bool = False) -> Dict[str, Any]:
@@ -493,7 +507,8 @@ class FulfillmentService:
         conn = get_db_connection()
         try:
             row = conn.execute("""
-                SELECT id, order_sn, purchase_date, domestic_package_count, domestic_tracking_no
+                SELECT id, order_sn, purchase_date, domestic_package_count,
+                       domestic_tracking_no, IFNULL(purchase_price, '') AS purchase_price
                 FROM fm_orders WHERE id = ?
             """, (order_id,)).fetchone()
         finally:
@@ -505,26 +520,54 @@ class FulfillmentService:
     @staticmethod
     def save_order_supplement(order_id: int, purchase_date: str = "",
                               domestic_package_count: int = 0,
-                              domestic_tracking_no: str = "") -> Dict[str, Any]:
+                              domestic_tracking_no: str = "",
+                              purchase_price: Optional[str] = None) -> Dict[str, Any]:
+        """补录信息; purchase_price: None=不修改, ""=清空, 数字串=保存"""
         tracking = _clean(domestic_tracking_no, 200)
         # 「待补录」允许保存 (人工标记补录已完成但暂无单号, 后续文档回补会自动覆盖);
         # 其它占位文本仍拒绝, 避免复制出去被当成真实单号
         if tracking in ("待补充", "待定", "待填", "暂无", "无"):
             raise HTTPException(status_code=400, detail="国内单号请填写真实单号或「待补录」")
+        price = None if purchase_price is None else _norm_purchase_price(purchase_price)
         conn = get_db_connection()
         try:
-            cur = conn.execute("""
-                UPDATE fm_orders SET purchase_date = ?, domestic_package_count = ?,
-                    domestic_tracking_no = ?, updated_at = CURRENT_TIMESTAMP
-                WHERE id = ?
-            """, (_clean(purchase_date, 40), int(domestic_package_count or 0),
-                  tracking, order_id))
+            if price is None:
+                cur = conn.execute("""
+                    UPDATE fm_orders SET purchase_date = ?, domestic_package_count = ?,
+                        domestic_tracking_no = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                """, (_clean(purchase_date, 40), int(domestic_package_count or 0),
+                      tracking, order_id))
+            else:
+                cur = conn.execute("""
+                    UPDATE fm_orders SET purchase_date = ?, domestic_package_count = ?,
+                        domestic_tracking_no = ?, purchase_price = ?,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                """, (_clean(purchase_date, 40), int(domestic_package_count or 0),
+                      tracking, price, order_id))
             conn.commit()
             if not cur.rowcount:
                 raise HTTPException(status_code=404, detail="履约订单不存在")
         finally:
             conn.close()
         return FulfillmentService.get_order_supplement(order_id)
+
+    @staticmethod
+    def update_purchase_price(order_id: int, purchase_price: str = "") -> Dict[str, Any]:
+        """工作台列表内联编辑采购价 (可清空), 与补录弹窗共用同一字段"""
+        price = _norm_purchase_price(purchase_price)
+        conn = get_db_connection()
+        try:
+            cur = conn.execute(
+                "UPDATE fm_orders SET purchase_price = ?, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = ?", (price, order_id))
+            conn.commit()
+            if not cur.rowcount:
+                raise HTTPException(status_code=404, detail="履约订单不存在")
+        finally:
+            conn.close()
+        return {"id": int(order_id), "purchase_price": price}
 
     @staticmethod
     def materials_summary(order_ids: List[int] = None,

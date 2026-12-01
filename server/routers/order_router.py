@@ -656,22 +656,38 @@ class TrackingNoSchema(BaseModel):
 
 
 class SupplementSchema(BaseModel):
-    """补录信息: 采购日期 / 国内包裹数量 / 国内单号"""
+    """补录信息: 采购日期 / 国内包裹数量 / 国内单号 / 采购价(可选)"""
     purchase_date: str = ""
     domestic_package_count: int = 0
     domestic_tracking_no: str = ""
+    purchase_price: Optional[str] = None     # None=不修改; ""=清空
 
 
-@router.post("/{order_id}/supplement", summary="补录信息 (采购日期/国内包裹数量/国内单号)")
+class PurchasePriceSchema(BaseModel):
+    """列表内联编辑采购价 (空串=清空)"""
+    purchase_price: str = ""
+
+
+@router.post("/{order_id}/supplement", summary="补录信息 (采购日期/国内包裹数量/国内单号/采购价)")
 def update_order_supplement(order_id: int, payload: SupplementSchema,
                             user: dict = Depends(get_current_user)):
     try:
         data = OrderService.update_supplement(
             order_id, payload.purchase_date, payload.domestic_package_count,
-            payload.domestic_tracking_no)
+            payload.domestic_tracking_no, payload.purchase_price)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"code": 0, "msg": "补录信息已保存", "data": data}
+
+
+@router.post("/{order_id}/purchase-price", summary="列表内联编辑采购价")
+def update_order_purchase_price(order_id: int, payload: PurchasePriceSchema,
+                                user: dict = Depends(get_current_user)):
+    try:
+        data = OrderService.update_purchase_price(order_id, payload.purchase_price)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"code": 0, "msg": "采购价已保存", "data": data}
 
 
 @router.post("/{order_id}/tracking-no", summary="修改运单号 (保留上一次值用于对比)")

@@ -5,7 +5,7 @@
  * - 同步: /api/orders/sync (按状态 + 时间范围拉取, 需 order:sync 权限)
  */
 const orderState = {
-  page: 1, page_size: 20, total: 0, pages: 0, loading: false,
+  page: 1, page_size: 50, total: 0, pages: 0, loading: false,
   selected: new Set(),   // 批量选择: 订单 id (跨页保留)
   rows: [],              // 当前页数据 (履约模式下附带 fm_docs)
 };
@@ -1255,7 +1255,7 @@ async function loadOrders() {
   const tbody = document.getElementById("orderTableBody");
   if (orderState.loading) return;
   orderState.loading = true;
-  orderState.page_size = Number(document.getElementById("orderPageSize").value || 20);
+  orderState.page_size = Number(document.getElementById("orderPageSize").value || 50);
   const params = new URLSearchParams({
     keyword: document.getElementById("orderKeyword").value.trim(),
     status: document.getElementById("orderStatus").value,
@@ -1311,6 +1311,86 @@ function orderImgFallback(img) {
   const ph = document.createElement("div");
   ph.innerHTML = orderImgPlaceholder();
   img.replaceWith(ph.firstElementChild);
+}
+
+/* 采购价: 未填时与「采购单截图」列一致显示 "-", 点击后转为输入框; 与补录弹窗共用同一字段 */
+function purchasePriceDash(oid) {
+  return `<span class="fm-doc-none" title="采购价：未填（点击填写）"
+    data-oid="${Number(oid)}" style="cursor:pointer;"
+    onclick="startPurchasePriceEdit(this)">-</span>`;
+}
+
+function purchasePriceCell(o) {
+  const price = String((o && o.purchase_price) || "").trim();
+  if (!price) return purchasePriceDash(o && o.id);
+  return `<input class="pp-input" type="number" step="0.01" min="0"
+    value="${escapeHtml(price)}" data-oid="${Number(o.id)}" data-old="${escapeHtml(price)}"
+    placeholder="-" title="采购价：可直接输入，失焦或回车保存"
+    onkeydown="if(event.key==='Enter'){this.blur();}"
+    onblur="savePurchasePrice(this)">`;
+}
+
+/* 点击 "-" 就地切换成输入框 */
+function startPurchasePriceEdit(el) {
+  const oid = Number(el.dataset.oid || 0);
+  if (!oid) return;
+  const td = el.parentElement;
+  if (!td) return;
+  td.innerHTML = `<input class="pp-input" type="number" step="0.01" min="0"
+    data-oid="${oid}" data-old="" placeholder="-"
+    title="采购价：失焦或回车保存（Esc 取消）">`;
+  const input = td.querySelector("input");
+  input.onkeydown = (e) => {
+    if (e.key === "Enter") input.blur();
+    else if (e.key === "Escape") { input.dataset.old = "__cancel__"; input.blur(); }
+  };
+  input.onblur = () => {
+    if (input.dataset.old === "__cancel__") {
+      td.innerHTML = purchasePriceDash(oid);
+      return;
+    }
+    savePurchasePrice(input);
+  };
+  input.focus();
+}
+
+/* 保存采购价 (空串=清空并回到 "-"); 履约工作台走 /api/fulfillment 接口 */
+async function savePurchasePrice(el) {
+  const oid = Number(el.dataset.oid || 0);
+  if (!oid) return;
+  const td = el.parentElement;
+  const val = String(el.value || "").trim();
+  const old = String(el.dataset.old || "");
+  const backToDash = () => { if (td) td.innerHTML = purchasePriceDash(oid); };
+  if (val === old) { backToDash(); return; }     // 没改动 → 收回到 "-"
+  if (val && !/^\d{1,7}(\.\d{1,2})?$/.test(val)) {
+    el.classList.add("err");
+    showToast("采购价需为数字（最多两位小数）", "error");
+    setTimeout(() => el.classList.remove("err"), 1500);
+    return;
+  }
+  el.classList.add("saving");
+  try {
+    const r = await orderApi(FM_VARIANT
+      ? `/api/fulfillment/orders/${oid}/purchase-price`
+      : `/api/orders/${oid}/purchase-price`, {
+      method: "POST", body: JSON.stringify({ purchase_price: val }),
+    });
+    const saved = String((r.data && r.data.purchase_price) || "");
+    if (!saved) {
+      backToDash();
+      showToast("采购价已清空", "success");
+      return;
+    }
+    el.value = saved;
+    el.dataset.old = saved;
+    showToast(`采购价已保存：${saved}`, "success");
+  } catch (e) {
+    if (old) { el.value = old; el.dataset.old = old; } else { backToDash(); }
+    if (e.message !== "未登录") showToast("保存失败: " + e.message, "error");
+  } finally {
+    el.classList.remove("saving");
+  }
 }
 
 /* 商品标识: 取在线产品库的中文标识, 最多显示 4 个字; 右侧 🇺🇸 图标复制英文标识
@@ -1650,6 +1730,7 @@ function renderOrderRows(tbody, rows) {
       <td class="js-track-at track-time-cell" style="font-size:0.72rem; color:#64748b; text-align:center;">
         ${escapeHtml((o.track_refreshed_at || "").slice(0, 16) || "—")}
       </td>
+      <td style="text-align:center; white-space:nowrap;">${purchasePriceCell(o)}</td>
       ${DOC_TYPES.map(dt => `<td class="doc-cell">${docCell(o, dt.key)}</td>`).join("")}
       <td style="text-align:center; padding:2px 2px;">
         <div style="display:flex; flex-direction:column; gap:2px; align-items:center;">
@@ -2369,6 +2450,10 @@ async function openOrderSupplement(orderId) {
   document.getElementById("supPurchaseDate").value = todayStr;
   document.getElementById("supPackageCount").value = 1;
   document.getElementById("supTrackingNo").value = "";   // 空着提交 → 后端按「待补录」记录
+  const priceEl = document.getElementById("supPurchasePrice");
+  if (priceEl) priceEl.value = "";
+  const priceWrap = document.getElementById("supPriceWrap");
+  if (priceWrap) priceWrap.style.display = "";   // 订单管理 / 履约工作台均支持采购价
   modal.style.display = "flex";
   try {
     const body = FM_VARIANT
@@ -2380,6 +2465,7 @@ async function openOrderSupplement(orderId) {
     document.getElementById("supPackageCount").value = Number(o.domestic_package_count) > 0
       ? o.domestic_package_count : 1;
     document.getElementById("supTrackingNo").value = o.domestic_tracking_no || "";
+    if (priceEl) priceEl.value = o.purchase_price || "";
   } catch (e) {
     if (e.message !== "未登录") showToast("加载失败: " + e.message, "error");
   }
@@ -2404,6 +2490,14 @@ function collectOrderSupplement() {
   };
   if (!payload.purchase_date) { showToast("请选择采购日期", "error"); return null; }
   if (!(payload.domestic_package_count > 0)) { showToast("请填写国内包裹数量", "error"); return null; }
+  // 采购价选填, 与列表内联编辑共用同一字段
+  const priceEl = document.getElementById("supPurchasePrice");
+  const price = priceEl ? String(priceEl.value || "").trim() : "";
+  if (price && !/^\d{1,7}(\.\d{1,2})?$/.test(price)) {
+    showToast("采购价需为数字（最多两位小数）", "error");
+    return null;
+  }
+  payload.purchase_price = price;
   // 国内单号可不填: 不填按「待补录」记录 (后续发货文档回补会自动替换), 不再阻断提交
   if (!payload.domestic_tracking_no) payload.domestic_tracking_no = "待补录";
   return payload;

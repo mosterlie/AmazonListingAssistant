@@ -277,7 +277,7 @@
 
   <div class="card-body" style="padding:0;">
     <div class="table-wrapper order-table-wrap" style="overflow-x:auto;">
-      <table class="matrix-table" id="orderTable" style="min-width:1632px; width:100%;">
+      <table class="matrix-table" id="orderTable" style="min-width:1718px; width:100%;">
         <thead>
           <tr style="background:#f8fafc;">
             <th style="width:34px; text-align:center; padding:10px 4px;">
@@ -294,6 +294,7 @@
             <th style="width:1%; white-space:nowrap; text-align:center;">运单状态</th>
             <th class="track-desc-col">最新轨迹</th>
             <th class="track-time-col">更新时间</th>
+            <th style="width:86px; text-align:center; white-space:nowrap;">采购价</th>
             <th class="doc-col">采购单截图</th>
             <th class="doc-col">转账凭证</th>
             <th class="doc-col">采购发票</th>
@@ -315,8 +316,8 @@
       <div style="display:flex; gap:8px; align-items:center;">
         <select id="orderPageSize" class="form-select" onchange="orderState.page=1;loadOrders()"
           style="width:96px; padding:5px 8px; font-size:0.8rem;">
-          <option value="20" selected>20 条/页</option>
-          <option value="50">50 条/页</option>
+          <option value="20">20 条/页</option>
+          <option value="50" selected>50 条/页</option>
           <option value="100">100 条/页</option>
         </select>
         <button class="btn btn-outline btn-sm" type="button" id="orderPrevBtn" onclick="gotoOrderPage(-1)">‹ 上一页</button>
@@ -361,7 +362,7 @@
     <div class="custom-modal-body" id="orderSuppBody" style="padding:10px 14px; display:flex; flex-direction:column; gap:8px; overflow:auto;">
       <div id="fmSupItems" class="fm-sup-items" style="display:none;"></div>
       <div class="fm-sup-group-title" style="margin-top:0;">📝 补录信息</div>
-      <div style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px;">
+      <div style="display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:8px;">
         <label style="font-size:0.78rem; color:#334155;">
           采购日期 <span style="color:#dc2626;">*</span>
           <input type="date" id="supPurchaseDate" class="form-input"
@@ -371,6 +372,11 @@
           国内包裹数量 <span style="color:#dc2626;">*</span>
           <input type="number" id="supPackageCount" min="1" max="9999" step="1" class="form-input"
             style="margin-top:3px; padding:5px 8px; font-size:0.8rem;" placeholder="1">
+        </label>
+        <label id="supPriceWrap" style="font-size:0.78rem; color:#334155;">
+          采购价 <span style="color:#94a3b8; font-size:0.7rem;">(选填)</span>
+          <input type="number" id="supPurchasePrice" min="0" step="0.01" class="form-input"
+            style="margin-top:3px; padding:5px 8px; font-size:0.8rem;" placeholder="可留空">
         </label>
         <label style="font-size:0.78rem; color:#334155;">
           国内单号
@@ -618,6 +624,6 @@
   window.FM_CAN_EDIT = hasPerm('fulfillment:edit');
   window.FM_CAN_DELETE = hasPerm('fulfillment:delete');
 </script>
-<script src="/static/js/orders.js?v=20261128_orders180"></script>
+<script src="/static/js/orders.js?v=20261201_orders183"></script>
 <script src="/static/js/fulfillment_workspace.js?v=20261128_fm41"></script>
 {% endblock %}

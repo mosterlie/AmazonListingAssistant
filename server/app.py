@@ -370,15 +370,6 @@ async def render_forwarder_integration_page(request: Request):
     })
 
 
-@app.get("/orders", summary="订单管理旧入口 (已并入履约中心)")
-async def render_orders_page(request: Request):
-    """旧订单管理页已并入履约中心, 保留入口但直接跳转, 避免两套页面并存"""
-    user, redirect_resp = get_page_auth_user(request, require_admin=False)
-    if redirect_resp:
-        return redirect_resp
-    return RedirectResponse(url="/fulfillment", status_code=status.HTTP_307_TEMPORARY_REDIRECT)
-
-
 # ──────────────────────────────────────────────────────────────
 # 履约中心 (独立模块): 工作台 + 采购单/包裹/发票/清关报税 管理页
 # ──────────────────────────────────────────────────────────────

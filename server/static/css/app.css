@@ -1791,6 +1791,18 @@ input[type="text"],
 #orderTable thead th:hover .col-grip::after,
 #orderTable .col-grip.dragging::after { opacity:.75; }
 
+/* 采购价: 列表内联输入框 (无边框, 悬停显示边框, 聚焦高亮; 窄框居中) */
+#orderTable .pp-input { width:56px; max-width:100%; padding:1px 2px; text-align:center;
+  display:inline-block; margin:0 auto; font:inherit; font-size:0.74rem; color:#334155;
+  border:1px solid transparent; border-radius:4px; background:transparent; outline:none; }
+#orderTable .pp-input::-webkit-outer-spin-button,
+#orderTable .pp-input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
+#orderTable .pp-input:hover { border-color:#cbd5e1; background:#fff; }
+#orderTable .pp-input:focus { border-color:#3b82f6; background:#fff;
+  box-shadow:0 0 0 2px rgba(59,130,246,.15); }
+#orderTable .pp-input.saving { opacity:.55; }
+#orderTable .pp-input.err { border-color:#ef4444; }
+
 /* 在线产品关系: 父体吸顶 + 子 SKU 多列网格 */
 /* 吸顶父体: 内边距全用 padding 撑开(不用 margin), 白色背景连续覆盖, 滚动时无缝隙 */
 .olp-head { position:sticky; top:0; z-index:3; background:#fff;

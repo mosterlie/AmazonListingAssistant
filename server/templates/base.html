@@ -35,7 +35,7 @@
           {% endif %}
         </div>
         {% endif %}
-        {# 订单管理已并入履约中心, 旧入口停用 (页面路由保留) #}
+        {# 订单管理已并入履约中心 (旧订单管理页已彻底移除) #}
         {% if 'fulfillment' in user_menus %}
         <div class="nav-dropdown">
           <a href="/fulfillment" class="nav-item {% if active_page == 'fulfillment' %}active{% endif %}">🧾 订单管理 <span class="nav-caret">▾</span></a>

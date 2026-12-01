@@ -67,6 +67,19 @@ def _is_newer(candidate: Any, current: Any) -> bool:
     return (not cur) or c > cur
 
 
+_PURCHASE_PRICE_RE = re.compile(r"^\d{1,7}(\.\d{1,2})?$")
+
+
+def _norm_purchase_price(raw: Any) -> str:
+    """采购价规范化: 空 → ''; 合法数字(最多两位小数) → 原串; 其它抛 ValueError"""
+    s = str(raw if raw is not None else "").strip()
+    if not s:
+        return ""
+    if not _PURCHASE_PRICE_RE.fullmatch(s):
+        raise ValueError("采购价需为数字 (最多两位小数)")
+    return s
+
+
 def _merge_details(chudao: List[Dict[str, Any]],
                    sagawa: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """初岛轨迹 + 佐川官网轨迹合并
@@ -235,8 +248,9 @@ class OrderService:
         """回写轨迹快照
 
         规则:
-        - 轨迹有变化 → 状态与轨迹全部按真实物流覆盖 (人工标记也会被纠正)
-        - 轨迹无变化且订单被人工标记过送达 → 保留人工状态, 只刷新刷新时间
+        - 人工标记送达 (track_status_manual=1): 只有真实「派送妥投/签收」状态才允许覆盖运单状态,
+          其它状态一律不更新状态列, 只刷新最新轨迹与时间
+        - 轨迹有变化且未人工标记 → 状态与轨迹全部按真实物流覆盖
         - 来料时间比库里更旧 (如佐川已签收后初岛又回放旧轨迹) → 不回退, 只刷新时间
         """
         now = _now_local()
@@ -249,10 +263,26 @@ class OrderService:
                 "SELECT track_desc, track_time, track_status_manual FROM miaoshou_orders WHERE id = ?",
                 (int(order_id),)).fetchone()
             stored_time = (row["track_time"] or "") if row else ""
+            manual = bool(row) and int(row["track_status_manual"] or 0) == 1
             regressed = bool(row) and bool(new_time) and _is_newer(stored_time, new_time)
             same = bool(row) and (row["track_desc"] or "") == new_desc \
                 and (row["track_time"] or "") == new_time
-            if regressed or (same and int(row["track_status_manual"] or 0) == 1):
+            if regressed:
+                conn.execute("UPDATE miaoshou_orders SET track_refreshed_at = ? WHERE id = ?",
+                             (now, int(order_id)))
+            elif manual and not _REAL_DELIVERED_RE.search(new_status):
+                # 标记送达后: 非妥投状态不覆盖状态列; 查不到轨迹时也不能把已有轨迹清空
+                if new_desc or new_time:
+                    conn.execute(
+                        "UPDATE miaoshou_orders SET track_desc = ?, track_time = ?, "
+                        "track_refreshed_at = ? WHERE id = ?",
+                        (new_desc or (row["track_desc"] or ""),
+                         new_time or (row["track_time"] or ""), now, int(order_id)))
+                else:
+                    conn.execute(
+                        "UPDATE miaoshou_orders SET track_refreshed_at = ? WHERE id = ?",
+                        (now, int(order_id)))
+            elif same and manual:
                 conn.execute("UPDATE miaoshou_orders SET track_refreshed_at = ? WHERE id = ?",
                              (now, int(order_id)))
             else:
@@ -366,8 +396,12 @@ class OrderService:
     @staticmethod
     def update_supplement(order_id: int, purchase_date: str = "",
                           domestic_package_count: int = 0,
-                          domestic_tracking_no: str = "") -> Dict[str, Any]:
-        """补录信息: 采购日期 / 国内包裹数量 / 国内单号 (人工录入, 同步不覆盖)"""
+                          domestic_tracking_no: str = "",
+                          purchase_price: Optional[str] = None) -> Dict[str, Any]:
+        """补录信息: 采购日期 / 国内包裹数量 / 国内单号 / 采购价 (人工录入, 同步不覆盖)
+
+        purchase_price: None=不修改; ""=清空; 数字字符串=保存
+        """
         date_str = (purchase_date or "").strip()[:10]
         if not date_str:
             raise ValueError("请填写采购日期")
@@ -396,15 +430,44 @@ class OrderService:
                                (int(order_id),)).fetchone()
             if not row:
                 raise ValueError("订单不存在")
-            conn.execute(
-                "UPDATE miaoshou_orders SET purchase_date = ?, domestic_package_count = ?, "
-                "domestic_tracking_no = ?, updated_at = ? WHERE id = ?",
-                (date_str, count, tracking, _now_local(), int(order_id)))
+            if purchase_price is None:
+                conn.execute(
+                    "UPDATE miaoshou_orders SET purchase_date = ?, domestic_package_count = ?, "
+                    "domestic_tracking_no = ?, updated_at = ? WHERE id = ?",
+                    (date_str, count, tracking, _now_local(), int(order_id)))
+                price_val = conn.execute(
+                    "SELECT IFNULL(purchase_price,'') p FROM miaoshou_orders WHERE id = ?",
+                    (int(order_id),)).fetchone()["p"]
+            else:
+                price_val = _norm_purchase_price(purchase_price)
+                conn.execute(
+                    "UPDATE miaoshou_orders SET purchase_date = ?, domestic_package_count = ?, "
+                    "domestic_tracking_no = ?, purchase_price = ?, updated_at = ? WHERE id = ?",
+                    (date_str, count, tracking, price_val, _now_local(), int(order_id)))
             conn.commit()
         finally:
             conn.close()
         return {"id": int(order_id), "purchase_date": date_str,
-                "domestic_package_count": count, "domestic_tracking_no": tracking}
+                "domestic_package_count": count, "domestic_tracking_no": tracking,
+                "purchase_price": price_val}
+
+    @staticmethod
+    def update_purchase_price(order_id: int, purchase_price: str = "") -> Dict[str, Any]:
+        """列表内联编辑采购价 (可清空); 与补录弹窗共用同一字段"""
+        price = _norm_purchase_price(purchase_price)
+        conn = get_db_connection()
+        try:
+            row = conn.execute("SELECT id FROM miaoshou_orders WHERE id = ?",
+                               (int(order_id),)).fetchone()
+            if not row:
+                raise ValueError("订单不存在")
+            conn.execute(
+                "UPDATE miaoshou_orders SET purchase_price = ?, updated_at = ? WHERE id = ?",
+                (price, _now_local(), int(order_id)))
+            conn.commit()
+        finally:
+            conn.close()
+        return {"id": int(order_id), "purchase_price": price}
 
     @staticmethod
     def update_tracking_no(order_id: int, tracking_no: str,
@@ -937,7 +1000,8 @@ class OrderService:
                 "shop_id, shop_name, order_status_text, package_status, package_status_text, currency, "
                 "order_amount, pay_amount, gmt_order, gmt_delivery, dest_country, dest_country_name, "
                 "receiver_state, tracking_no, prev_tracking_no, tracking_company, "
-                "purchase_date, domestic_package_count, domestic_tracking_no, items_count, product_label, "
+                "purchase_date, domestic_package_count, domestic_tracking_no, purchase_price, "
+                "items_count, product_label, "
                 "product_label_short, track_status_name, track_desc, track_time, track_refreshed_at, "
                 "sync_time, items_json "
                 f"FROM miaoshou_orders{clause} ORDER BY datetime(gmt_order) DESC, id DESC LIMIT ? OFFSET ?",

@@ -287,7 +287,7 @@ def list_orders(keyword: str = Query("", max_length=120),
                 date_from: str = Query("", max_length=40),
                 date_to: str = Query("", max_length=40),
                 include_closed: bool = Query(False, description="是否包含已关闭订单 (默认排除)"),
-                page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+                page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
                 user: dict = READ_DEP):
     return {"code": 0, "msg": "success", "data": FulfillmentService.list_orders(
         keyword, page, page_size, status=status, shop=shop, shop_id=shop_id, sku=sku,
@@ -308,8 +308,23 @@ def save_order_supplement(order_id: int, payload: dict = Body(...),
         purchase_date=str(payload.get("purchase_date") or ""),
         domestic_package_count=int(payload.get("domestic_package_count") or 0),
         domestic_tracking_no=str(payload.get("domestic_tracking_no") or ""),
+        purchase_price=(None if "purchase_price" not in payload
+                        else str(payload.get("purchase_price") or "")),
     )
     return {"code": 0, "msg": "补录信息已保存", "data": data}
+
+
+@router.post("/orders/{order_id}/purchase-price", summary="工作台列表内联编辑采购价")
+def update_order_purchase_price(order_id: int, payload: dict = Body(...),
+                                user: dict = EDIT_DEP):
+    try:
+        data = FulfillmentService.update_purchase_price(
+            order_id, str(payload.get("purchase_price") or ""))
+    except HTTPException:
+        raise
+    except Exception as exc:      # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"code": 0, "msg": "采购价已保存", "data": data}
 
 
 @router.get("/orders/{order_id}", summary="订单履约工作台聚合数据")
