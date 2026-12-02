@@ -314,6 +314,38 @@ def save_order_supplement(order_id: int, payload: dict = Body(...),
     return {"code": 0, "msg": "补录信息已保存", "data": data}
 
 
+@router.post("/import-purchase-prices", summary="导入采购价 Excel (sku + 采购成本, 按 SKU 关联订单)")
+async def import_purchase_prices(file: UploadFile = File(...),
+                                 user: dict = EDIT_DEP):
+    import os
+    import tempfile
+    from server.services.purchase_price_service import PurchasePriceService
+
+    name = file.filename or "prices.xlsx"
+    if not name.lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(status_code=400, detail="仅支持 .xlsx 文件")
+    data = await file.read()
+    if len(data) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="文件过大（>20MB）")
+    tmp_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx") as tmp:
+            tmp.write(data)
+            tmp_path = tmp.name
+        result = PurchasePriceService.import_file(tmp_path, filename=name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:      # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"解析失败: {exc}")
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+    msg = (f"采购价导入完成: 更新 {result['updated_orders']} 个订单"
+           f"（SKU {result['matched_skus']}/{result['unique_skus']} 命中）；"
+           f"重复 SKU 跳过 {len(result['duplicate_skus'])} 个")
+    return {"code": 0, "msg": msg, "data": result}
+
+
 @router.post("/orders/{order_id}/bill-freight", summary="工作台列表内联编辑运费 (账单总应收)")
 def update_order_bill_freight(order_id: int, payload: dict = Body(...),
                               user: dict = EDIT_DEP):

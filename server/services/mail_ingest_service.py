@@ -360,6 +360,12 @@ class MailIngestService:
                     log(f"② 本地失败: {exc}")
         finally:
             conn.close()
+        # 收尾: 按邮件库全量回填订单层费用
+        # (覆盖「邮件先到、订单后写入」「历史邮件本次被跳过」两种漏更新场景, 幂等且开销很小)
+        try:
+            stats["orders_backfilled"] = MailIngestService.backfill_orders()
+        except Exception as exc:
+            stats["orders_backfilled"] = {"error": f"{exc.__class__.__name__}: {exc}"}
         stats["duration_s"] = int((datetime.now() - started).total_seconds())
         return stats
 
