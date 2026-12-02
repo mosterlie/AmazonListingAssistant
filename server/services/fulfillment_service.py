@@ -570,6 +570,22 @@ class FulfillmentService:
         return {"id": int(order_id), "purchase_price": price}
 
     @staticmethod
+    def update_bill_freight(order_id: int, freight: str = "") -> Dict[str, Any]:
+        """工作台列表内联编辑「运费」(账单总应收), 仅改订单值, 不动账单表"""
+        val = str(freight or "").strip()
+        conn = get_db_connection()
+        try:
+            cur = conn.execute(
+                "UPDATE fm_orders SET bill_freight = ?, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = ?", (val, order_id))
+            conn.commit()
+            if not cur.rowcount:
+                raise HTTPException(status_code=404, detail="履约订单不存在")
+        finally:
+            conn.close()
+        return {"id": int(order_id), "bill_freight": val}
+
+    @staticmethod
     def materials_summary(order_ids: List[int] = None,
                           order_sns: List[str] = None) -> Dict[str, Any]:
         """按妙手订单 id / 订单号汇总履约素材数量, 供工作台列表图标展示。

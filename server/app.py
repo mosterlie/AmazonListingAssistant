@@ -47,7 +47,8 @@ from server.routers import (
     order_router,
     invoice_router,
     fulfillment_router,
-    mail_router
+    mail_router,
+    customer_bill_router
 )
 
 @asynccontextmanager
@@ -193,6 +194,7 @@ app.include_router(order_router.router)
 app.include_router(invoice_router.router)
 app.include_router(fulfillment_router.router)
 app.include_router(mail_router.router)
+app.include_router(customer_bill_router.router)
 # 内嵌「图片服务 / DB Agent」: /ping、/file、/query、/execute (X-DB-Token 鉴权)
 app.include_router(db_agent_router.router)
 

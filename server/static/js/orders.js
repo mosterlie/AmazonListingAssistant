@@ -1316,13 +1316,12 @@ function orderImgFallback(img) {
 /* 采购价: 未填时与「采购单截图」列一致显示 "-", 点击后转为输入框; 与补录弹窗共用同一字段 */
 function purchasePriceDash(oid) {
   return `<span class="fm-doc-none" title="采购价：未填（点击填写）"
-    data-oid="${Number(oid)}" style="cursor:pointer;"
+    data-oid="${Number(oid)}" style="cursor:pointer; font-size:0.76rem;"
     onclick="startPurchasePriceEdit(this)">-</span>`;
 }
 
 function purchasePriceCell(o) {
   const price = String((o && o.purchase_price) || "").trim();
-  if (!price) return purchasePriceDash(o && o.id);
   return `<input class="pp-input" type="number" step="0.01" min="0"
     value="${escapeHtml(price)}" data-oid="${Number(o.id)}" data-old="${escapeHtml(price)}"
     placeholder="-" title="采购价：可直接输入，失焦或回车保存"
@@ -1362,7 +1361,7 @@ async function savePurchasePrice(el) {
   const val = String(el.value || "").trim();
   const old = String(el.dataset.old || "");
   const backToDash = () => { if (td) td.innerHTML = purchasePriceDash(oid); };
-  if (val === old) { backToDash(); return; }     // 没改动 → 收回到 "-"
+  if (val === old) { el.value = old; el.classList.remove("saving"); return; }  // 没改动
   if (val && !/^\d{1,7}(\.\d{1,2})?$/.test(val)) {
     el.classList.add("err");
     showToast("采购价需为数字（最多两位小数）", "error");
@@ -1378,7 +1377,8 @@ async function savePurchasePrice(el) {
     });
     const saved = String((r.data && r.data.purchase_price) || "");
     if (!saved) {
-      backToDash();
+      el.value = "";
+      el.dataset.old = "";
       showToast("采购价已清空", "success");
       return;
     }
@@ -1386,7 +1386,90 @@ async function savePurchasePrice(el) {
     el.dataset.old = saved;
     showToast(`采购价已保存：${saved}`, "success");
   } catch (e) {
-    if (old) { el.value = old; el.dataset.old = old; } else { backToDash(); }
+    el.value = old;
+    el.dataset.old = old;
+    if (e.message !== "未登录") showToast("保存失败: " + e.message, "error");
+  } finally {
+    el.classList.remove("saving");
+  }
+}
+
+/* 收益 (邮件 net_profit, 日元): 按 24 汇率换算人民币, 两位小数, 绿色 */
+const PROFIT_RATE = 24;
+function mailProfitCell(o) {
+  const v = Number((o && o.mail_profit) || 0);
+  if (!v) return `<span style="color:#cbd5e1;">-</span>`;
+  const cny = (v / PROFIT_RATE).toFixed(2);
+  return `<span title="日元收益 ¥${escapeHtml(String(o.mail_profit))} ÷ ${PROFIT_RATE} ≈ ¥${cny} 人民币"
+    style="color:#16a34a;">¥${cny}</span>`;
+}
+
+/* 运费 (来自客户账单总应收; 可在列表直接改, 只改订单值不动账单) */
+function billFreightDash(oid) {
+  return `<span class="fm-doc-none" title="运费：未填（点击填写）"
+    data-oid="${Number(oid)}" style="cursor:pointer; font-size:0.76rem;"
+    onclick="startBillFreightEdit(this)">-</span>`;
+}
+
+function billFreightCell(o) {
+  const v = String((o && o.bill_freight) || "").trim();
+  return `<input class="pp-input" type="number" step="0.01" min="0"
+    value="${escapeHtml(v)}" data-oid="${Number(o.id)}" data-old="${escapeHtml(v)}"
+    placeholder="-" title="运费：可直接输入，失焦或回车保存（不影响账单表）"
+    onkeydown="if(event.key==='Enter'){this.blur();}"
+    onblur="saveBillFreight(this)">`;
+}
+
+function startBillFreightEdit(el) {
+  const oid = Number(el.dataset.oid || 0);
+  if (!oid) return;
+  const td = el.parentElement;
+  if (!td) return;
+  td.innerHTML = `<input class="pp-input" type="number" step="0.01" min="0"
+    data-oid="${oid}" data-old="" placeholder="-"
+    title="运费：失焦或回车保存（Esc 取消）">`;
+  const input = td.querySelector("input");
+  input.onkeydown = (e) => {
+    if (e.key === "Enter") input.blur();
+    else if (e.key === "Escape") { input.dataset.old = "__cancel__"; input.blur(); }
+  };
+  input.onblur = () => {
+    if (input.dataset.old === "__cancel__") {
+      td.innerHTML = billFreightDash(oid);
+      return;
+    }
+    saveBillFreight(input);
+  };
+  input.focus();
+}
+
+async function saveBillFreight(el) {
+  const oid = Number(el.dataset.oid || 0);
+  if (!oid) return;
+  const td = el.parentElement;
+  const val = String(el.value || "").trim();
+  const old = String(el.dataset.old || "");
+  const backToDash = () => { if (td) td.innerHTML = billFreightDash(oid); };
+  if (val === old) { el.value = old; return; }
+  if (val && !/^\d{1,8}(\.\d{1,2})?$/.test(val)) {
+    el.classList.add("err");
+    showToast("运费需为数字（最多两位小数）", "error");
+    setTimeout(() => el.classList.remove("err"), 1500);
+    return;
+  }
+  el.classList.add("saving");
+  try {
+    const r = await orderApi(`/api/fulfillment/orders/${oid}/bill-freight`, {
+      method: "POST", body: JSON.stringify({ bill_freight: val }),
+    });
+    const saved = String((r.data && r.data.bill_freight) || "");
+    if (!saved) { el.value = ""; el.dataset.old = ""; showToast("运费已清空", "success"); return; }
+    el.value = saved;
+    el.dataset.old = saved;
+    showToast(`运费已保存：${saved}`, "success");
+  } catch (e) {
+    el.value = old;
+    el.dataset.old = old;
     if (e.message !== "未登录") showToast("保存失败: " + e.message, "error");
   } finally {
     el.classList.remove("saving");
@@ -1730,7 +1813,9 @@ function renderOrderRows(tbody, rows) {
       <td class="js-track-at track-time-cell" style="font-size:0.72rem; color:#64748b; text-align:center;">
         ${escapeHtml((o.track_refreshed_at || "").slice(0, 16) || "—")}
       </td>
-      <td style="text-align:center; white-space:nowrap;">${purchasePriceCell(o)}</td>
+      <td style="text-align:center; white-space:nowrap; font-size:0.76rem;">${mailProfitCell(o)}</td>
+      <td style="text-align:center; white-space:nowrap; font-size:0.76rem; color:#334155;">${purchasePriceCell(o)}</td>
+      <td style="text-align:center; white-space:nowrap; font-size:0.76rem; color:#334155;">${billFreightCell(o)}</td>
       ${DOC_TYPES.map(dt => `<td class="doc-cell">${docCell(o, dt.key)}</td>`).join("")}
       <td style="text-align:center; padding:2px 2px;">
         <div style="display:flex; flex-direction:column; gap:2px; align-items:center;">
@@ -2915,7 +3000,7 @@ async function startOrderSync() {
 }
 
 /* ───────── 列宽可拖动 ───────── */
-const COL_WIDTH_KEY = "orderTableColWidths_v1";
+const COL_WIDTH_KEY = "orderTableColWidths_v2";
 
 /* 列默认宽度 (px, 顺序与表头一致; 0 = 按表头/CSS 自动)
    首次访问用这里初始化, 用户拖动后以 localStorage 为准 */
@@ -2932,6 +3017,9 @@ const DEFAULT_COL_WIDTHS = [
   92,   // 运单状态
   260,  // 最新轨迹
   132,  // 更新时间
+  86,   // 采购价
+  86,   // 收益
+  86,   // 运费
   58, 58, 58, 58, 58, 58, 58,   // 采购单截图 / 转账凭证 / 采购发票 / 发货单 / 签收单 / 货代发票 / 清关报税
   84,   // 操作
 ];

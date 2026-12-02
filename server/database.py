@@ -707,6 +707,27 @@ def init_db():
     CREATE INDEX IF NOT EXISTS idx_mail_msg_mid ON mail_messages(message_id);
     """)
 
+    # 12bb. 客户账单 (初岛国际物流结算清单): 按转单号码关联订单运单号
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS customer_bills (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        transfer_no TEXT NOT NULL UNIQUE,
+        seq_no TEXT DEFAULT '', biz_date TEXT DEFAULT '', customer_no TEXT DEFAULT '',
+        receiver TEXT DEFAULT '', address TEXT DEFAULT '', product_name TEXT DEFAULT '',
+        pieces TEXT DEFAULT '', actual_weight TEXT DEFAULT '', size TEXT DEFAULT '',
+        length TEXT DEFAULT '', width TEXT DEFAULT '', height TEXT DEFAULT '',
+        girth TEXT DEFAULT '', volume_weight TEXT DEFAULT '', total_weight TEXT DEFAULT '',
+        half_charge TEXT DEFAULT '', billing_weight TEXT DEFAULT '', freight TEXT DEFAULT '',
+        remote_fee TEXT DEFAULT '', total_receivable TEXT DEFAULT '', remark TEXT DEFAULT '',
+        sale_product TEXT DEFAULT '', batch TEXT DEFAULT '', customer_name TEXT DEFAULT '',
+        settle_date TEXT DEFAULT '', filename TEXT DEFAULT '', raw_json TEXT DEFAULT '',
+        imported_at TEXT DEFAULT ''
+    );
+    """)
+    cursor.execute("""
+    CREATE INDEX IF NOT EXISTS idx_customer_bills_transfer ON customer_bills(transfer_no);
+    """)
+
     # 12c. 初道物流运单库 (运单管理: 运单查询/轨迹跟踪页面数据源)
     #      tracking_number=初道运单号(shipper_hawbcode, 查轨迹用); 参考号/尾程/渠道单号独立存储
     #      tracking_number 唯一索引 (NULL 可重复, 空值用 NULL 不用 '')
@@ -1028,6 +1049,12 @@ def init_db():
         ("online_registered_at TEXT DEFAULT ''", "online_registered_at"),
         # 人工忽略「未在线登记」提醒: 1 表示已确认取消该订单的提醒
         ("online_unreg_ignored INTEGER DEFAULT 0", "online_unreg_ignored"),
+        # 订单层级的邮件/账单费用 (邮件同步与账单导入时写入, list 展示)
+        ("mail_tax TEXT DEFAULT ''", "mail_tax"),
+        ("mail_points INTEGER DEFAULT 0", "mail_points"),
+        ("mail_commission TEXT DEFAULT ''", "mail_commission"),
+        ("mail_profit TEXT DEFAULT ''", "mail_profit"),
+        ("bill_freight TEXT DEFAULT ''", "bill_freight"),
     ]:
         if _col_name not in _fm_order_cols:
             cursor.execute(f"ALTER TABLE fm_orders ADD COLUMN {_col_def};")

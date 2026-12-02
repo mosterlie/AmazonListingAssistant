@@ -1793,7 +1793,7 @@ input[type="text"],
 
 /* 采购价: 列表内联输入框 (无边框, 悬停显示边框, 聚焦高亮; 窄框居中) */
 #orderTable .pp-input { width:56px; max-width:100%; padding:1px 2px; text-align:center;
-  display:inline-block; margin:0 auto; font:inherit; font-size:0.74rem; color:#334155;
+  display:inline-block; margin:0 auto; font:inherit; font-size:0.76rem; color:#334155;
   border:1px solid transparent; border-radius:4px; background:transparent; outline:none; }
 #orderTable .pp-input::-webkit-outer-spin-button,
 #orderTable .pp-input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }

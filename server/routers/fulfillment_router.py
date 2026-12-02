@@ -314,6 +314,19 @@ def save_order_supplement(order_id: int, payload: dict = Body(...),
     return {"code": 0, "msg": "补录信息已保存", "data": data}
 
 
+@router.post("/orders/{order_id}/bill-freight", summary="工作台列表内联编辑运费 (账单总应收)")
+def update_order_bill_freight(order_id: int, payload: dict = Body(...),
+                              user: dict = EDIT_DEP):
+    try:
+        data = FulfillmentService.update_bill_freight(
+            order_id, str(payload.get("bill_freight") or ""))
+    except HTTPException:
+        raise
+    except Exception as exc:      # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"code": 0, "msg": "运费已保存", "data": data}
+
+
 @router.post("/orders/{order_id}/purchase-price", summary="工作台列表内联编辑采购价")
 def update_order_purchase_price(order_id: int, payload: dict = Body(...),
                                 user: dict = EDIT_DEP):

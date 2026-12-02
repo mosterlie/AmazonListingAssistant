@@ -166,7 +166,22 @@ class MailIngestService:
                 datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
 
     @staticmethod
-    def _insert(conn, rec: Dict[str, Any], update: bool = False) -> None:
+    def _apply_order(conn, rec: Dict[str, Any]) -> None:
+        """税费/积分/佣金/收益 → 订单层 (fm_orders, 按订单号)"""
+        sn = (rec.get("order_sn") or "").strip()
+        if not sn:
+            return
+        if not (rec.get("tax") or rec.get("points") or rec.get("amazon_fee")
+                or rec.get("net_profit")):
+            return
+        conn.execute(
+            "UPDATE fm_orders SET mail_tax = ?, mail_points = ?, mail_commission = ?, "
+            "mail_profit = ? WHERE order_sn = ?",
+            (rec.get("tax", ""), int(rec.get("points") or 0), rec.get("amazon_fee", ""),
+             rec.get("net_profit", ""), sn))
+
+    @staticmethod
+    def _insert(conn, rec: Dict[str, Any], update: bool = False) -> str:
         mid = _norm_mid(rec.get("message_id"))
         # 同一封邮件可能同时出现在 IMAP 与本地缓存: 按 Message-ID 归并
         if update and mid:
@@ -188,10 +203,24 @@ class MailIngestService:
                      rec.get("net_profit", ""), rec.get("body", "")[:20000],
                      json.dumps(rec.get("raw") or {}, ensure_ascii=False)[:2000],
                      datetime.now().strftime("%Y-%m-%d %H:%M:%S"), row[0]))
-                return
+                MailIngestService._apply_order(conn, rec)
+                return "updated"
         sql = (f"INSERT OR IGNORE INTO mail_messages ({MailIngestService._COLS}) "
                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        conn.execute(sql, MailIngestService._vals(rec))
+        cur = conn.execute(sql, MailIngestService._vals(rec))
+        if cur.rowcount:
+            MailIngestService._apply_order(conn, rec)
+            return "inserted"
+        return "skipped"
+        # 订单层级落库: 税费/积分/佣金/收益 写回 fm_orders (按订单号)
+        sn = (rec.get("order_sn") or "").strip()
+        if sn and (rec.get("tax") or rec.get("points") or rec.get("amazon_fee")
+                   or rec.get("net_profit")):
+            conn.execute(
+                "UPDATE fm_orders SET mail_tax = ?, mail_points = ?, mail_commission = ?, "
+                "mail_profit = ? WHERE order_sn = ?",
+                (rec.get("tax", ""), int(rec.get("points") or 0),
+                 rec.get("amazon_fee", ""), rec.get("net_profit", ""), sn))
 
     # ───────────── 抓取 ─────────────
     @staticmethod
@@ -277,8 +306,11 @@ class MailIngestService:
                            "received_at": _parse_date(m.get("date", "")),
                            "body": body, "raw": {"from": m.get("from"), "to": m.get("to")}}
                     rec.update(parse_mail(m.get("subject", ""), body))
-                    MailIngestService._insert(conn, rec, update=force)
-                    got += 1
+                    act = MailIngestService._insert(conn, rec, update=force)
+                    if act == "inserted":
+                        got += 1
+                    elif act == "skipped":
+                        stats["skipped"] += 1
                 conn.commit()
                 stats["imap"] = {"checked": len(imap_items), "inserted": got,
                                  "total": data.get("total")}
@@ -313,8 +345,11 @@ class MailIngestService:
                                "received_at": _parse_date(m.get("date", "")),
                                "body": body, "raw": {"from": m.get("from")}}
                         rec.update(parse_mail(m.get("subject", ""), body))
-                        MailIngestService._insert(conn, rec, update=force)
-                        got += 1
+                        act = MailIngestService._insert(conn, rec, update=force)
+                        if act == "inserted":
+                            got += 1
+                        elif act == "skipped":
+                            stats["skipped"] += 1
                     conn.commit()
                     stats["local"] = {"checked": len(ld.get("items") or []), "inserted": got,
                                       "total": ld.get("total")}
@@ -375,6 +410,60 @@ class MailIngestService:
         return {"total": total, "page": page, "page_size": page_size,
                 "pages": (total + page_size - 1) // page_size, "items": orders,
                 "stats": dict(stats)}
+
+    @staticmethod
+    def backfill_orders() -> Dict[str, Any]:
+        """按已落库的邮件, 汇总回填所有订单的 税费/积分/佣金/收益 (同订单多封累加)"""
+        conn = get_db_connection()
+        try:
+            rows = conn.execute(
+                "SELECT order_sn, COUNT(1) cnt, "
+                "SUM(CAST(IFNULL(NULLIF(tax,''),'0') AS REAL)) tax, "
+                "SUM(CAST(IFNULL(points,0) AS INTEGER)) points, "
+                "SUM(CAST(IFNULL(NULLIF(amazon_fee,''),'0') AS REAL)) fee, "
+                "SUM(CAST(IFNULL(NULLIF(net_profit,''),'0') AS REAL)) profit "
+                "FROM mail_messages WHERE order_sn <> '' GROUP BY order_sn").fetchall()
+
+            def _fmt(v, integer=False):
+                if integer:
+                    return int(v or 0)
+                n = float(v or 0)
+                return "" if n == 0 else (str(int(n)) if abs(n - round(n)) < 1e-9 else f"{n:.2f}")
+
+            updated = 0
+            for r in rows:
+                cur = conn.execute(
+                    "UPDATE fm_orders SET mail_tax = ?, mail_points = ?, mail_commission = ?, "
+                    "mail_profit = ? WHERE order_sn = ?",
+                    (_fmt(r["tax"]), int(r["points"] or 0), _fmt(r["fee"]),
+                     _fmt(r["profit"]), r["order_sn"]))
+                if cur.rowcount:
+                    updated += 1
+            conn.commit()
+            total = conn.execute(
+                "SELECT COUNT(1) c FROM fm_orders WHERE IFNULL(mail_profit,'') <> ''").fetchone()["c"]
+        finally:
+            conn.close()
+        return {"mail_orders": len(rows), "orders_updated": updated,
+                "orders_with_profit": total}
+
+    @staticmethod
+    def by_order(order_sn: str) -> Dict[str, Any]:
+        """按平台订单号取关联邮件 (订单详情联动展示)"""
+        sn = (order_sn or "").strip()
+        if not sn:
+            return {"order_sn": "", "count": 0, "items": []}
+        conn = get_db_connection()
+        try:
+            rows = conn.execute(
+                "SELECT id, source, received_at, sender_name, sender_email, subject, order_sn, "
+                "sku, product_title, qty, amount, item_condition, tax, points, amazon_fee, "
+                "net_profit FROM mail_messages WHERE order_sn = ? "
+                "ORDER BY received_at DESC", (sn,)).fetchall()
+        finally:
+            conn.close()
+        items = [dict(r) for r in rows]
+        return {"order_sn": sn, "count": len(items), "items": items}
 
     @staticmethod
     def get(msg_id: int) -> Dict[str, Any]:

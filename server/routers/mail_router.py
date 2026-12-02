@@ -115,6 +115,19 @@ def list_mail_orders(page: int = Query(1, ge=1),
     return {"code": 0, "msg": "success", "data": data}
 
 
+@router.post("/backfill-orders", summary="按已落库邮件回填订单收益/税费/积分/佣金")
+def mail_backfill_orders(user: dict = Depends(get_current_user)):
+    from server.services.mail_ingest_service import MailIngestService
+    data = MailIngestService.backfill_orders()
+    return {"code": 0, "msg": f"已回填 {data['orders_updated']} 个订单", "data": data}
+
+
+@router.get("/by-order/{order_sn}", summary="按订单号查关联邮件 (订单详情联动)")
+def mail_by_order(order_sn: str, user: dict = Depends(get_current_user)):
+    from server.services.mail_ingest_service import MailIngestService
+    return {"code": 0, "msg": "success", "data": MailIngestService.by_order(order_sn)}
+
+
 @router.get("/orders/{msg_id}", summary="邮件订单详情 (含正文)")
 def get_mail_order(msg_id: int, user: dict = Depends(get_current_user)):
     from server.services.mail_ingest_service import MailIngestService

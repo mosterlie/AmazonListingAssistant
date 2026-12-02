@@ -897,7 +897,11 @@
         <div style="margin-top:16px;">
           <div style="font-weight:700; font-size:0.85rem; color:#334155; margin-bottom:8px;">📦 商品明细（${items.length}）</div>
           ${itemCards || `<div style="color:#94a3b8; font-size:0.8rem;">无商品明细</div>`}
-        </div>`;
+        </div>
+        <div id="fmMailPanel" style="margin-top:16px;"></div>
+        <div id="fmBillPanel" style="margin-top:16px;"></div>`;
+      loadOrderMailPanel(o.order_sn);
+      loadOrderBillPanel(first.tracking_no);
     } catch (e) {
       document.getElementById("orderDetailSub").innerText = "加载失败";
       bodyEl.innerHTML = `<div style="text-align:center; padding:36px; color:#dc2626;">❌ ${esc(e.message)}</div>`;
@@ -923,4 +927,120 @@
   window.closeFmMaterials = closeFmMaterials;
   window.openFmSupplementForCurrent = openFmSupplementForCurrent;
   window.openFmDetailModal = openFmDetailModal;
+
+  /* 订单详情联动: 按订单号加载「邮件订单」里解析出的邮件参数 */
+  async function loadOrderMailPanel(orderSn) {
+    const box = document.getElementById("fmMailPanel");
+    if (!box) return;
+    if (!orderSn) { box.innerHTML = ""; return; }
+    box.innerHTML = `<div style="color:#94a3b8; font-size:0.78rem;">⏳ 正在关联邮件信息…</div>`;
+    const money = v => (v === "" || v == null) ? "—" : "¥" + v;
+    const cell = (label, val) => `<div>
+      <div style="font-size:0.68rem; color:#94a3b8;">${label}</div>
+      <div style="font-size:0.8rem; color:#0f172a; word-break:break-all;">${val || "—"}</div>
+    </div>`;
+    try {
+      const res = await fetch(`/api/mail/by-order/${encodeURIComponent(orderSn)}`);
+      const d = (await res.json()).data || {};
+      const list = d.items || [];
+      if (!list.length) { box.innerHTML = ""; return; }   // 没有关联邮件就不占位
+      box.innerHTML = `
+        <div style="font-weight:700; font-size:0.85rem; color:#334155; margin-bottom:8px;">
+          📬 邮件信息（${list.length}）</div>
+        ${list.map(m => `
+          <div style="border:1px solid #e2e8f0; border-radius:8px; padding:10px; margin-bottom:8px; background:#fff;">
+            <div style="display:flex; justify-content:space-between; gap:8px; font-size:0.72rem; color:#64748b;">
+              <span>${esc(m.received_at || "")} · ${esc(m.sender_email || "")}</span>
+              <span>${m.source === "local" ? "本地缓存" : "服务器 IMAP"}</span>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:8px 14px; margin-top:8px;">
+              ${cell("商品状况", esc(m.item_condition))}
+              ${cell("数量", esc(m.qty))}
+              ${cell("价格", money(m.amount))}
+              ${cell("税费", money(m.tax))}
+              ${cell("积分", esc(m.points))}
+              ${cell("佣金", money(m.amazon_fee))}
+              ${cell("收益", m.net_profit ? `<b style="color:#16a34a;">${money(m.net_profit)}</b>` : "")}
+              ${cell("SKU", esc(m.sku))}
+            </div>
+          </div>`).join("")}`;
+    } catch (e) {
+      box.innerHTML = "";
+    }
+  }
+
+
+  /* 导入客户账单 Excel (初岛物流结算清单): 按「转单号码」关联订单运单号 */
+  async function importCustomerBill(input) {
+    const file = input && input.files && input.files[0];
+    if (!file) return;
+    const btn = document.getElementById("orderBillImportBtn");
+    const old = btn ? btn.innerText : "";
+    if (btn) { btn.disabled = true; btn.innerText = "⏳ 导入中..."; }
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/customer-bills/import", { method: "POST", body: fd });
+      const body = await res.json();
+      if (body.code !== 0) { alert(body.msg || body.detail || "导入失败"); return; }
+      const d = body.data || {};
+      alert(`✅ 账单导入完成\n文件：${d.filename}\n客户：${d.customer_name || "—"}　结算：${d.settle_date || "—"}\n` +
+        `共 ${d.rows} 行：新增 ${d.inserted} / 更新 ${d.updated}\n已关联订单：${d.linked_orders} 单`);
+    } catch (e) {
+      alert("导入失败: " + e.message);
+    } finally {
+      if (btn) { btn.disabled = false; btn.innerText = old || "📥 导入账单"; }
+      if (input) input.value = "";
+    }
+  }
+
+  window.importCustomerBill = importCustomerBill;   // 供模板内联 onchange 调用
+
+  /* 订单详情联动: 按运单号加载客户账单信息 */
+  async function loadOrderBillPanel(trackingNo) {
+    const box = document.getElementById("fmBillPanel");
+    if (!box) return;
+    if (!trackingNo) { box.innerHTML = ""; return; }
+    box.innerHTML = `<div style="color:#94a3b8; font-size:0.78rem;">⏳ 正在关联客户账单…</div>`;
+    const cell = (label, val) => `<div>
+      <div style="font-size:0.68rem; color:#94a3b8;">${label}</div>
+      <div style="font-size:0.8rem; color:#0f172a; word-break:break-all;">${val || "—"}</div></div>`;
+    try {
+      const res = await fetch(`/api/customer-bills/by-tracking/${encodeURIComponent(trackingNo)}`);
+      const d = (await res.json()).data || {};
+      const list = d.items || [];
+      if (!list.length) { box.innerHTML = ""; return; }
+      box.innerHTML = `
+        <div style="font-weight:700; font-size:0.85rem; color:#334155; margin-bottom:8px;">
+          🧾 客户账单（${list.length}）</div>
+        ${list.map(b => `
+          <div style="border:1px solid #e2e8f0; border-radius:8px; padding:10px; margin-bottom:8px; background:#fff;">
+            <div style="display:flex; justify-content:space-between; gap:8px; font-size:0.72rem; color:#64748b;">
+              <span>${esc(b.customer_name || "")} · ${esc(b.settle_date || "")}</span>
+              <span>转单号 ${esc(b.transfer_no || "")}</span>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:8px 14px; margin-top:8px;">
+              ${cell("业务日期", esc(b.biz_date))}
+              ${cell("客户单号", esc(b.customer_no))}
+              ${cell("收件人", esc(b.receiver))}
+              ${cell("中文品名", esc(b.product_name))}
+              ${cell("件数", esc(b.pieces))}
+              ${cell("件实重", esc(b.actual_weight))}
+              ${cell("尺寸", esc(b.size || [b.length, b.width, b.height].filter(Boolean).join("*")))}
+              ${cell("三边和", esc(b.girth))}
+              ${cell("计费重", esc(b.billing_weight))}
+              ${cell("运费", b.freight ? "¥" + esc(b.freight) : "")}
+              ${cell("偏远/其他附加", b.remote_fee ? "¥" + esc(b.remote_fee) : "")}
+              ${cell("总应收", b.total_receivable ? `<b style="color:#dc2626;">¥${esc(b.total_receivable)}</b>` : "")}
+              ${cell("销售产品", esc(b.sale_product))}
+              ${cell("备注", esc(b.remark))}
+            </div>
+            <div style="margin-top:6px; font-size:0.74rem; color:#475569;">
+              <span style="color:#94a3b8;">收件地址：</span>${esc(b.address || "—")}</div>
+          </div>`).join("")}`;
+    } catch (e) {
+      box.innerHTML = "";
+    }
+  }
+
 })();

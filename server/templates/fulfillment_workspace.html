@@ -264,6 +264,12 @@
         onclick="exportOrdersAppealXlsx()"
         style="padding:5px 14px;">导出</button>
       {% if 'order:sync' in user_perms %}
+      <button class="btn btn-outline btn-sm" type="button" id="orderBillImportBtn"
+        aria-label="导入客户账单 Excel" title="导入客户账单（初岛物流结算清单），按转单号码关联订单运单号"
+        onclick="document.getElementById('orderBillFile').click()"
+        style="padding:5px 14px;">📥 导入账单</button>
+      <input type="file" id="orderBillFile" accept=".xlsx" style="display:none;"
+        onchange="importCustomerBill(this)">
       <button class="btn btn-primary btn-sm" type="button" id="orderSyncBtn"
         aria-label="同步妙手订单并更新运单轨迹" onclick="openSyncModal()"
         style="padding:5px 14px;">同步</button>
@@ -294,7 +300,9 @@
             <th style="width:1%; white-space:nowrap; text-align:center;">运单状态</th>
             <th class="track-desc-col">最新轨迹</th>
             <th class="track-time-col">更新时间</th>
+            <th style="width:86px; text-align:center; white-space:nowrap;">收益</th>
             <th style="width:86px; text-align:center; white-space:nowrap;">采购价</th>
+            <th style="width:86px; text-align:center; white-space:nowrap;">运费</th>
             <th class="doc-col">采购单截图</th>
             <th class="doc-col">转账凭证</th>
             <th class="doc-col">采购发票</th>
@@ -628,6 +636,6 @@
   window.FM_CAN_EDIT = hasPerm('fulfillment:edit');
   window.FM_CAN_DELETE = hasPerm('fulfillment:delete');
 </script>
-<script src="/static/js/orders.js?v=20261201_orders183"></script>
-<script src="/static/js/fulfillment_workspace.js?v=20261128_fm41"></script>
+<script src="/static/js/orders.js?v=20261202_orders186"></script>
+<script src="/static/js/fulfillment_workspace.js?v=20261202_fm45"></script>
 {% endblock %}
