@@ -77,6 +77,10 @@ async def lifespan(app: FastAPI):
     from server.services.order_daily_scheduler import start_order_daily_sync_scheduler
 
     order_daily_task = start_order_daily_sync_scheduler()
+    # 邮件自动同步 (默认 02:30, 近20天): 指定发件人邮件 → 解析 → 落库 mail_messages
+    from server.services.mail_sync_scheduler import start_mail_sync_scheduler
+
+    mail_sync_task = start_mail_sync_scheduler()
     display_host = "127.0.0.1" if SERVER_HOST in ("0.0.0.0", "") else SERVER_HOST
     print(f"🚀 服务已就绪！访问地址: http://{display_host}:{SERVER_PORT}")
     yield
@@ -86,6 +90,7 @@ async def lifespan(app: FastAPI):
     jp_holiday_task.cancel()
     ship_due_task.cancel()
     order_daily_task.cancel()
+    mail_sync_task.cancel()
 
 # 1. 实例化 FastAPI 应用
 app = FastAPI(
@@ -444,6 +449,19 @@ async def render_japan_calendar_page(request: Request):
 
     return render_page(request, "japan_calendar.html", context={
         "active_page": "japan_calendar",
+        "current_user": user
+    })
+
+
+@app.get("/mail-orders", response_class=HTMLResponse, summary="邮件订单页面 (指定发件人邮件落库查询)")
+async def render_mail_orders_page(request: Request):
+    """渲染邮件订单页面 (需登录)"""
+    user, redirect_resp = get_page_auth_user(request, require_admin=False)
+    if redirect_resp:
+        return redirect_resp
+
+    return render_page(request, "mail_orders.html", context={
+        "active_page": "mail_orders",
         "current_user": user
     })
 

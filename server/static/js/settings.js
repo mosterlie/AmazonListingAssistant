@@ -652,6 +652,23 @@ async function loadMailFetchConfig() {
     }
     const len = document.getElementById("mailLocalEnabledCheckbox");
     if (len) len.checked = lc.enabled !== false;
+    // 每日自动同步
+    const sy = c.sync || {};
+    const syEn = document.getElementById("mailSyncEnabledCheckbox");
+    if (syEn) syEn.checked = sy.enabled !== false;
+    const syTime = document.getElementById("mailSyncTimeInput");
+    if (syTime) syTime.value = sy.time || "02:30";
+    const syDays = document.getElementById("mailSyncDaysInput");
+    if (syDays) syDays.value = sy.days || 20;
+    const syHint = document.getElementById("mailSyncHint");
+    if (syHint) {
+      const last = sy.last || {};
+      syHint.innerText = last.started_at
+        ? `上次执行 ${last.started_at}${last.finished_at ? " ~ " + last.finished_at : ""}：新增 ${last.inserted || 0} 封` +
+          (last.ok === false ? `（失败：${last.error || "未知"}）` : "")
+        : "尚未执行过自动同步";
+    }
+
     const hint = document.getElementById("mailLocalHint");
     if (hint) {
       hint.innerText = lc.ok
@@ -675,6 +692,11 @@ function collectMailFetchConfig() {
     local: {
       enabled: !!document.getElementById("mailLocalEnabledCheckbox")?.checked,
       db_path: (document.getElementById("mailLocalDbInput")?.value || "").trim(),
+    },
+    sync: {
+      enabled: !!document.getElementById("mailSyncEnabledCheckbox")?.checked,
+      time: (document.getElementById("mailSyncTimeInput")?.value || "02:30").trim(),
+      days: parseInt(document.getElementById("mailSyncDaysInput")?.value) || 20,
     },
   };
   const pwd = (document.getElementById("mailFetchPasswordInput")?.value || "").trim();

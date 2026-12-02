@@ -659,6 +659,54 @@ def init_db():
     CREATE INDEX IF NOT EXISTS idx_order_sync_logs_started ON order_sync_logs(started_at);
     """)
 
+    # 12bc. 邮件订单落库 (仅指定发件人, 结构化存储; 页面: 订单管理 → 邮件订单)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS mail_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source TEXT DEFAULT '',            -- imap / local
+        uid TEXT DEFAULT '',               -- 来源内唯一 id
+        mailbox TEXT DEFAULT '',
+        sender_name TEXT DEFAULT '',
+        sender_email TEXT DEFAULT '',
+        subject TEXT DEFAULT '',
+        received_at TEXT DEFAULT '',       -- YYYY-MM-DD HH:MM:SS
+        order_sn TEXT DEFAULT '',
+        sku TEXT DEFAULT '',
+        product_title TEXT DEFAULT '',
+        qty INTEGER DEFAULT 0,
+        amount TEXT DEFAULT '',
+        message_id TEXT DEFAULT '',
+        body TEXT DEFAULT '',
+        raw_json TEXT DEFAULT '',
+        fetched_at TEXT DEFAULT '',
+        UNIQUE(source, uid)
+    );
+    """)
+    cursor.execute("""
+    CREATE INDEX IF NOT EXISTS idx_mail_msg_received ON mail_messages(received_at);
+    """)
+    cursor.execute("""
+    CREATE INDEX IF NOT EXISTS idx_mail_msg_sku ON mail_messages(sku);
+    """)
+    cursor.execute("""
+    CREATE INDEX IF NOT EXISTS idx_mail_msg_order ON mail_messages(order_sn);
+    """)
+    # 邮件订单字段扩展 (老库补列): 商品状况/税费/积分/亚马逊所收费用/收益
+    _mail_cols = {r[1] for r in cursor.execute("PRAGMA table_info(mail_messages)")}
+    for _name, _ddl in (
+        ("message_id", "TEXT DEFAULT ''"),
+        ("item_condition", "TEXT DEFAULT ''"),
+        ("tax", "TEXT DEFAULT ''"),
+        ("points", "INTEGER DEFAULT 0"),
+        ("amazon_fee", "TEXT DEFAULT ''"),
+        ("net_profit", "TEXT DEFAULT ''"),
+    ):
+        if _name not in _mail_cols:
+            cursor.execute(f"ALTER TABLE mail_messages ADD COLUMN {_name} {_ddl}")
+    cursor.execute("""
+    CREATE INDEX IF NOT EXISTS idx_mail_msg_mid ON mail_messages(message_id);
+    """)
+
     # 12c. 初道物流运单库 (运单管理: 运单查询/轨迹跟踪页面数据源)
     #      tracking_number=初道运单号(shipper_hawbcode, 查轨迹用); 参考号/尾程/渠道单号独立存储
     #      tracking_number 唯一索引 (NULL 可重复, 空值用 NULL 不用 '')

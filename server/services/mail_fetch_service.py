@@ -317,6 +317,7 @@ class MailFetchService:
             body = plain.strip() or _strip_html(html)
             return {
                 "uid": str(uid),
+                "message_id": (msg.get("Message-ID") or msg.get("Message-Id") or "").strip(),
                 "subject": _decode_header(msg.get("Subject")),
                 "from": _decode_header(msg.get("From")),
                 "to": _decode_header(msg.get("To")),

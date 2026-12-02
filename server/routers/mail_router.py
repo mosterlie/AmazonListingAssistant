@@ -12,6 +12,7 @@ from typing import Any, Dict
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 
+from server.database import get_setting
 from server.dependencies import get_current_user, require_admin_user
 from server.services.mail_fetch_service import MailFetchService
 
@@ -28,6 +29,9 @@ def get_mail_config(user: dict = Depends(get_current_user)):
     cfg["local"] = {"enabled": lcfg["enabled"], "db_path": lcfg["db_path"],
                     "detected": st.get("path", ""), "ok": bool(st.get("ok")),
                     "total": st.get("total", 0), "error": st.get("error", "")}
+    from server.services.mail_ingest_service import MailIngestService
+    cfg["sync"] = MailIngestService.get_sync_config()
+    cfg["sync"]["last"] = get_setting("mail_sync_last") or {}
     return {"code": 0, "msg": "success", "data": cfg}
 
 
@@ -35,9 +39,14 @@ def get_mail_config(user: dict = Depends(get_current_user)):
 def save_mail_config(payload: Dict[str, Any] = Body(...),
                      user: dict = Depends(require_admin_user)):
     from server.services.local_mail_service import LocalMailService
+    from server.services.mail_ingest_service import MailIngestService
     data = dict(payload or {})
     local = data.pop("local", None)
+    sync = data.pop("sync", None)
     cfg = MailFetchService.save_config(data)
+    if isinstance(sync, dict):
+        MailIngestService.save_sync_config(sync)
+        cfg["sync"] = MailIngestService.get_sync_config()
     if isinstance(local, dict):
         LocalMailService.save_config(local)
         raw = MailFetchService.get_config()
@@ -65,6 +74,55 @@ def test_mail_senders(limit: int = Query(5, ge=1, le=20),
             "msg": "命中 %s 封" % data.get("matched") if data.get("ok")
                    else (data.get("error") or data.get("note") or "未命中"),
             "data": data}
+
+
+@router.get("/sync/status", summary="邮件自动同步状态 (配置 + 上次结果)")
+def mail_sync_status(user: dict = Depends(get_current_user)):
+    from server.services.mail_ingest_service import MailIngestService
+    return {"code": 0, "msg": "success", "data": MailIngestService.get_status()}
+
+
+@router.post("/ingest", summary="抓取指定发件人邮件并结构化落库")
+def ingest_mail(limit: int = Query(200, ge=1, le=500),
+                with_local: bool = Query(True, description="是否同时读取本地缓存历史邮件"),
+                force: bool = Query(False, description="true=已存在的邮件也重新解析覆盖"),
+                user: dict = Depends(get_current_user)):
+    from server.services.mail_ingest_service import MailIngestService
+    data = MailIngestService.run(limit=limit, with_local=with_local, force=force)
+    if not data.get("ok"):
+        return {"code": 1, "msg": data.get("error") or "同步失败", "data": data}
+    msg = (f"同步完成: 新增 {data.get('inserted', 0)} 封"
+           f"（服务器 {((data.get('imap') or {}).get('inserted')) or 0} / "
+           f"本地 {((data.get('local') or {}).get('inserted')) or 0}），"
+           f"跳过已存在 {data.get('skipped', 0)} 封")
+    return {"code": 0, "msg": msg, "data": data}
+
+
+@router.get("/orders", summary="邮件订单列表 (已落库, 结构化查询)")
+def list_mail_orders(page: int = Query(1, ge=1),
+                     page_size: int = Query(20, ge=1, le=200),
+                     keyword: str = Query("", max_length=120),
+                     sender: str = Query("", max_length=120),
+                     sku: str = Query("", max_length=120),
+                     order_sn: str = Query("", max_length=60),
+                     date_from: str = Query("", max_length=20),
+                     date_to: str = Query("", max_length=20),
+                     user: dict = Depends(get_current_user)):
+    from server.services.mail_ingest_service import MailIngestService
+    data = MailIngestService.list(page=page, page_size=page_size, keyword=keyword,
+                                  sender=sender, sku=sku, order_sn=order_sn,
+                                  date_from=date_from, date_to=date_to)
+    return {"code": 0, "msg": "success", "data": data}
+
+
+@router.get("/orders/{msg_id}", summary="邮件订单详情 (含正文)")
+def get_mail_order(msg_id: int, user: dict = Depends(get_current_user)):
+    from server.services.mail_ingest_service import MailIngestService
+    try:
+        data = MailIngestService.get(msg_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return {"code": 0, "msg": "success", "data": data}
 
 
 @router.get("/local/status", summary="本地邮件库 (网易邮箱大师) 状态")

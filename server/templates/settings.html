@@ -567,6 +567,23 @@
             </div>
           </div>
           <small id="mailLocalHint" style="color:var(--text-muted); font-size:0.76rem; display:block; margin-bottom:8px;"></small>
+          <div style="display:grid; grid-template-columns:150px 130px 150px; gap:14px; align-items:end;">
+            <div class="form-group" style="margin-bottom:8px;">
+              <label class="form-label">每日自动同步</label>
+              <label style="display:flex; align-items:center; gap:6px; padding:8px 0;">
+                <input type="checkbox" id="mailSyncEnabledCheckbox" checked style="width:16px; height:16px;"> 启用
+              </label>
+            </div>
+            <div class="form-group">
+              <label class="form-label">执行时间</label>
+              <input type="time" class="form-input" id="mailSyncTimeInput" value="02:30" style="width:100%;">
+            </div>
+            <div class="form-group">
+              <label class="form-label">同步近 N 天</label>
+              <input type="number" class="form-input" id="mailSyncDaysInput" value="20" min="1" max="365" style="width:100%;">
+            </div>
+          </div>
+          <small id="mailSyncHint" style="color:var(--text-muted); font-size:0.76rem; display:block; margin-bottom:8px;"></small>
           <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
             <button type="button" class="btn btn-primary btn-sm" onclick="saveMailFetchConfig()" style="padding:8px 16px;">💾 保存收件配置</button>
             <button type="button" class="btn btn-outline btn-sm" onclick="testMailFetch()" style="padding:8px 14px;">🔌 连接测试</button>
@@ -770,5 +787,5 @@ document.addEventListener("DOMContentLoaded", () => {
 <script src="/static/js/alert_tasks.js?v=20260927_at1"></script>
 <script src="/static/js/reminders.js?v=20261122_shipdue2"></script>
 <script src="/static/js/users.js?v=20261101_merge1"></script>
-<script src="/static/js/settings.js?v=20261128_mail5"></script>
+<script src="/static/js/settings.js?v=20261201_mail6"></script>
 {% endblock %}

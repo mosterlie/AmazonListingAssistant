@@ -2800,6 +2800,7 @@ async function startOrderSync() {
   if (days === null) { showToast("请至少选择一个时间范围", "error"); return; }
   const withTrack = !!(document.getElementById("syncWithTrack") || {}).checked;
   const withDomestic = !!(document.getElementById("syncWithDomestic") || {}).checked;
+  const withMail = !!(document.getElementById("syncWithMail") || {}).checked;
   const btn = document.getElementById("syncStartBtn");
   const prog = document.getElementById("syncProgress");
   syncRunning = true;
@@ -2864,14 +2865,40 @@ async function startOrderSync() {
       }
     }
 
+    // ⑤ 同步邮件: 按所选时间范围抓取指定发件人的邮件, 解析后落库「邮件订单」
+    let mailMsg = "";
+    if (withMail) {
+      btn.innerText = "⏳ 同步邮件...";
+      const label = days > 0 ? `近 ${days} 天` : "全部时间";
+      prog.innerHTML = summary
+        + (fmMsg ? `<div style="margin-top:4px;">${escapeHtml(fmMsg)}</div>` : "")
+        + (trackMsg ? `<div style="margin-top:4px;">${escapeHtml(trackMsg)}</div>` : "")
+        + (regMsg ? `<div style="margin-top:4px;">${escapeHtml(regMsg)}</div>` : "")
+        + `<div style="margin-top:4px;">📬 正在同步${label}的邮件（解析后落库）…</div>`;
+      try {
+        // days=0 (不限) 时传 3650 天, 表示不限制
+        const md = await orderApi(
+          `/api/mail/ingest?days=${days > 0 ? days : 3650}&with_local=true`,
+          { method: "POST" });
+        const mdata = md.data || {};
+        mailMsg = md.code === 0
+          ? `📬 邮件同步完成：新增 ${mdata.inserted || 0} 封 / 跳过 ${mdata.skipped || 0} 封`
+          : `📬 邮件同步失败：${md.msg || "未知错误"}`;
+      } catch (e) {
+        if (e.message === "未登录") throw e;
+        mailMsg = "📬 邮件同步失败: " + e.message;
+      }
+    }
+
     await loadOrderFilters();
     orderState.page = 1;
     await loadOrders();
     prog.innerHTML = summary
       + (fmMsg ? `<div style="margin-top:4px;">${escapeHtml(fmMsg)}</div>` : "")
       + (trackMsg ? `<div style="margin-top:4px;">${escapeHtml(trackMsg)}</div>` : "")
-      + (regMsg ? `<div style="margin-top:4px;">${escapeHtml(regMsg)}</div>` : "");
-    showToast(regMsg || trackMsg || fmMsg || body.msg,
+      + (regMsg ? `<div style="margin-top:4px;">${escapeHtml(regMsg)}</div>` : "")
+      + (mailMsg ? `<div style="margin-top:4px;">${escapeHtml(mailMsg)}</div>` : "");
+    showToast(mailMsg || regMsg || trackMsg || fmMsg || body.msg,
       (d.failed && d.failed.length) ? "error" : "success");
     syncDone = true;                 // 转为完成态: 再点按钮只关闭弹窗
     btn.innerText = "完成";

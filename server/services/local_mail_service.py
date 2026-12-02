@@ -9,10 +9,12 @@
 import json
 import os
 import re
+import zlib
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from server.database import get_setting, set_setting
+from server.services.mail_fetch_service import _strip_html
 
 _DATA_DIR = os.path.expanduser(
     "~/Library/Containers/com.netease.macmail/Data/Library/Application Support/data")
@@ -97,6 +99,46 @@ class LocalMailService:
                     "error": f"{exc.__class__.__name__}: {exc}"}
 
     @staticmethod
+    def get_body(local_id: int, account: str = "") -> str:
+        """取本地缓存邮件正文 (正文在 content.db, zlib 解压 HTML → 纯文本)"""
+        mail_db = LocalMailService.db_path(account)
+        if not mail_db:
+            return ""
+        content_db = os.path.join(os.path.dirname(mail_db), "content.db")
+        if not os.path.isfile(content_db):
+            return ""
+        con = LocalMailService._connect(content_db)
+        con.text_factory = bytes
+        try:
+            rows = con.execute(
+                "SELECT ContentType, CompressType, OrigBody FROM MailContent WHERE MailId = ?",
+                (int(local_id),)).fetchall()
+        finally:
+            con.close()
+        plain, html = "", ""
+        for ct, comp, blob in rows:
+            b = blob if isinstance(blob, bytes) else bytes(blob or b"")
+            if not b:
+                continue
+            if int(comp or 0) == 1:
+                try:
+                    b = zlib.decompress(b)
+                except Exception:
+                    continue
+            try:
+                s = b.decode("utf-8", "replace")
+            except Exception:
+                continue
+            if int(ct or 0) == 0 and not plain:
+                plain = s
+            elif int(ct or 0) == 1 and not html:
+                html = s
+        text_plain = plain.strip()
+        text_html = _strip_html(html)
+        # 取更完整的一侧 (纯文本部分常被截断, HTML 才是全文)
+        return (text_html if len(text_html) > len(text_plain) else text_plain)[:20000]
+
+    @staticmethod
     def list_messages(limit: int = 20, mailbox: str = "收件箱", keyword: str = "",
                       senders: Optional[List[str]] = None, since: str = "",
                       account: str = "") -> Dict[str, Any]:
@@ -110,8 +152,10 @@ class LocalMailService:
         try:
             cols = [r[1] for r in con.execute("PRAGMA table_info(MailMeta)")]
             has_summary = "Summary" in cols
+            has_msgid = "MessageId" in cols
             sql = ("SELECT m.LocalId, m.Subject, m.Froms, m.OrigDate, m.Unread, m.Mailbox, "
                    + ("m.Summary" if has_summary else "'' AS Summary")
+                   + (", m.MessageId" if has_msgid else ", '' AS MessageId")
                    + " FROM MailMeta m WHERE IFNULL(m.Deleted,0)=0")
             params: List[Any] = []
             if mailbox and mailbox.upper() != "ALL":
@@ -162,6 +206,7 @@ class LocalMailService:
                 "unread": bool(r[4]),
                 "mailbox": str(r[5] or ""),
                 "summary": str(r[6] or "")[:160],
+                "message_id": str(r[7] or "").strip() if len(r) > 7 else "",
                 "source": "local",
             })
         matched = len(items)
