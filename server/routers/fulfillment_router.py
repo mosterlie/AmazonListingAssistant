@@ -330,6 +330,15 @@ def accounting_feishu_images(payload: dict = Body(default={}), user: dict = EDIT
     return {"code": 0, "msg": f"补图完成：{data.get('filled', 0)} 张", "data": data}
 
 
+@router.get("/accounting/feishu-url", summary="获取某月飞书子表直达链接")
+def accounting_feishu_url(month: str = Query("", max_length=7), user: dict = EDIT_DEP):
+    from server.services.feishu_sheet_service import FeishuSheetService
+    try:
+        return {"code": 0, "msg": "ok", "data": FeishuSheetService.url_for_month(month)}
+    except Exception as exc:      # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"获取链接失败: {exc}")
+
+
 @router.post("/accounting/feishu-export", summary="导出核算到飞书 (按月分子表, 只追加新订单)")
 def accounting_feishu_export(payload: dict = Body(default={}), user: dict = EDIT_DEP):
     from server.services.feishu_sheet_service import FeishuSheetService

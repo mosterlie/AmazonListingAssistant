@@ -12,7 +12,7 @@ import base64
 import json
 import threading
 import time
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Dict, List
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -31,6 +31,15 @@ HEADERS = ["下单日期", "订单号", "图片", "sku", "订单金额", "订单
 # 行内下标: 0日期 1订单号 2图片 3sku 4金额 5收益 6成本 7运费 8广告费 9利润 10发票 11链接
 ZERO_COLS = {"E": 4, "F": 5, "G": 6, "H": 7, "J": 9}   # 0 值标黄列 -> 下标
 LEFT_COLS = ("D", "L")                                  # sku / 优秀产品链接 左对齐
+
+def _date_serial(text: str) -> int:
+    """'2026-12-02' → Excel 日期序列号 (1899-12-30 起)"""
+    try:
+        d = datetime.strptime(str(text)[:10], "%Y-%m-%d").date()
+        return (d - date(1899, 12, 30)).days
+    except Exception:
+        return 0
+
 
 def _amount_key(v: Any) -> str:
     """金额归一化: 2960 / 2,960.00 / 2960.0 → 2960.00"""
@@ -269,22 +278,56 @@ class FeishuSheetService:
             raise ValueError(f"样式设置失败: {r.get('code')} {r.get('msg')}")
 
     @staticmethod
-    def put_image(sheet_token: str, sheet_id: str, row: int, url: str) -> bool:
-        """商品图写入 B{row}"""
+    def put_image(sheet_token: str, sheet_id: str, row: int, url: str,
+                  width: int = 40, height: int = 40) -> bool:
+        """商品图写入「图片」列单元格
+
+        优先: 上传原图素材 + 创建浮动图片 (指定 40x40 显示尺寸, 原图分辨率 => 清晰)
+        兜底: v2 values_image
+        """
         try:
             if url not in _IMG_CACHE:
                 req = Request(url, headers={"User-Agent": "Mozilla/5.0"})
                 with urlopen(req, timeout=10) as resp:
                     _IMG_CACHE[url] = resp.read(5 * 1024 * 1024)
             raw = _IMG_CACHE[url]
+            if not raw:
+                return False
+
+            # 1) 上传原图 (不压缩)
+            try:
+                import requests
+                tok = FeishuSheetService.token()
+                up = requests.post(
+                    f"{API}/drive/v1/medias/upload_all",
+                    headers={"Authorization": f"Bearer {tok}"},
+                    data={"file_name": "p.jpg", "parent_type": "sheet_image",
+                          "parent_node": sheet_token, "size": str(len(raw))},
+                    files={"file": ("p.jpg", raw, "image/jpeg")}, timeout=30)
+                info = up.json() if up.status_code == 200 else {}
+                file_token = (info.get("data") or {}).get("file_token") or ""
+                if file_token:
+                    created = FeishuSheetService._http(
+                        "POST",
+                        f"/sheets/v3/spreadsheets/{sheet_token}/sheets/{sheet_id}/float_images",
+                        token=tok, timeout=30,
+                        body={"float_image_token": file_token,
+                              "range": f"{sheet_id}!C{row}:C{row}",
+                              "width": width, "height": height})
+                    if created.get("code") == 0:
+                        return True
+            except Exception:
+                pass
+
+            # 2) 兜底: 老接口 (显示尺寸由图片本身决定, 先缩到显示尺寸)
             try:
                 import io as _io
 
                 from PIL import Image as _PILImage
                 im = _PILImage.open(_io.BytesIO(raw)).convert("RGB")
-                im.thumbnail((40, 40))
+                im.thumbnail((width, height))
                 buf = _io.BytesIO()
-                im.save(buf, format="JPEG", quality=85)
+                im.save(buf, format="JPEG", quality=95)
                 raw = buf.getvalue()
             except Exception:
                 pass
@@ -296,36 +339,6 @@ class FeishuSheetService:
             return r.get("code") == 0
         except Exception:
             return False
-
-    @staticmethod
-    def put_images(sheet_token: str, sheet_id: str,
-                   tasks: List[tuple], workers: int = 4) -> Dict[str, int]:
-        """并行写图片: tasks = [(row, url)], 返回 {ok, fail}"""
-        if not tasks:
-            return {"ok": 0, "fail": 0}
-        from concurrent.futures import ThreadPoolExecutor
-
-        ok = 0
-        failed: List[tuple] = []
-        if workers <= 1:
-            for row, pic in tasks:
-                if FeishuSheetService.put_image(sheet_token, sheet_id, row, pic):
-                    ok += 1
-                else:
-                    failed.append((row, pic))
-            return {"ok": ok, "fail": len(failed), "failed": failed}
-        with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-            futs = [(task, pool.submit(FeishuSheetService.put_image, sheet_token,
-                                       sheet_id, task[0], task[1])) for task in tasks]
-            for task, f in futs:
-                try:
-                    if f.result():
-                        ok += 1
-                    else:
-                        failed.append(task)
-                except Exception:
-                    failed.append(task)
-        return {"ok": ok, "fail": len(failed), "failed": failed}
 
     # ────────── 数据 ──────────
     @staticmethod
@@ -389,7 +402,8 @@ class FeishuSheetService:
                 sku_cell = name
             out.append({
                 "key": str(o["order_sn"] or "").strip(),
-                "row": [(o["gmt_order"] or "")[:10], str(o["order_sn"] or ""), "",
+                "row": [_date_serial((o["gmt_order"] or "")[:10]),
+                        str(o["order_sn"] or ""), "",
                         sku_cell, amount, income, cost, freight, 0, profit, "", ""],
                 "pic": pic,
             })
@@ -425,12 +439,14 @@ class FeishuSheetService:
         FeishuSheetService._style(sheet_token, f"{sheet_id}!L3:L{end}", {"hAlign": 0})
         FeishuSheetService._style(sheet_token, f"{sheet_id}!E2:J{end}", {
             "formatter": "#,##0.00"})
+        FeishuSheetService._style(sheet_token, f"{sheet_id}!A3:A{end}", {
+            "formatter": "yyyy/MM/dd"})
         # 数据行行高 42
         FeishuSheetService.set_row_height(sheet_token, sheet_id, 3, end, px=42)
         # 列宽: 下单日期 92 / 图片 58
         FeishuSheetService.set_col_width(sheet_token, sheet_id, 1, 1, 92)
         FeishuSheetService.set_col_width(sheet_token, sheet_id, 2, 2, 150)
-        FeishuSheetService.set_col_width(sheet_token, sheet_id, 3, 3, 58)
+        FeishuSheetService.set_col_width(sheet_token, sheet_id, 3, 3, 45)
 
     @staticmethod
     def _highlight_zeros(sheet_token: str, sheet_id: str, rows: List[List[Any]],
@@ -464,6 +480,17 @@ class FeishuSheetService:
         return count
 
     # ────────── 图片补齐 ──────────
+    @staticmethod
+    def _img_mark_key(sheet_id: str) -> str:
+        return f"feishu_img_row_{sheet_id}"
+
+    @staticmethod
+    def _img_mark(sheet_id: str) -> int:
+        try:
+            return int(get_setting(FeishuSheetService._img_mark_key(sheet_id)) or 0)
+        except Exception:
+            return 0
+
     @staticmethod
     def _pic_of(order_no: str) -> str:
         conn = get_db_connection()
@@ -508,12 +535,16 @@ class FeishuSheetService:
             return {"month": month, "filled": 0, "missing": 0, "msg": "子表不存在"}
 
         rows = FeishuSheetService.read_values(sheet_token, sheet_id, "A3:L300")
+        marked = FeishuSheetService._img_mark(sheet_id)   # 已补过图的最大行号
         filled = missing = 0
+        last_filled = marked
         for idx, r in enumerate(rows, start=3):
             if len(r) < 2 or not str(r[1] or "").strip():
                 continue
+            if idx <= marked:               # 该行之前已补过图 (浮动图片单元格没有值)
+                continue
             pic_cell = r[2] if len(r) > 2 else ""
-            if pic_cell:                    # 已有图 (embed-image 对象)
+            if pic_cell:                    # 单元格里已有图
                 continue
             order_no = str(r[1]).strip()
             pic = FeishuSheetService._pic_of(order_no)
@@ -522,11 +553,32 @@ class FeishuSheetService:
                 continue
             if FeishuSheetService.put_image(sheet_token, sheet_id, idx, pic):
                 filled += 1
+                last_filled = max(last_filled, idx)
             else:
                 missing += 1
             time.sleep(delay)               # 控制节奏, 避免触发频控
+        if last_filled > marked:
+            set_setting(FeishuSheetService._img_mark_key(sheet_id), str(last_filled))
         print(f"🖼️ {month}: 补图 {filled} 张, 缺失 {missing} 张")
         return {"month": month, "filled": filled, "missing": missing}
+
+    @staticmethod
+    def url_for_month(month: str = "") -> Dict[str, str]:
+        """返回某月子表的直达链接 (不存在则返回总表链接)"""
+        cfg = FeishuSheetService.config()
+        base = cfg.get("sheet_url") or ""
+        month = (month or datetime.now().strftime("%Y-%m"))[:7]
+        title = month.replace("-", "")
+        sheet_id = ""
+        try:
+            for s in FeishuSheetService.list_sheets(cfg["sheet_token"]):
+                if s["title"] == title:
+                    sheet_id = s["sheet_id"]
+                    break
+        except Exception:
+            pass
+        url = f"{base}?sheet={sheet_id}" if (base and sheet_id) else base
+        return {"month": month, "sheet_id": sheet_id, "url": url}
 
     # ────────── 主流程 ──────────
     @staticmethod
@@ -577,6 +629,9 @@ class FeishuSheetService:
                 res2 = FeishuSheetService.put_images(sheet_token, sheet_id,
                                                      res["failed"], workers=1)
                 res = {"ok": res["ok"] + res2["ok"], "fail": res2["fail"]}
+            if res["fail"] == 0:
+                set_setting(FeishuSheetService._img_mark_key(sheet_id),
+                            str(start + len(tasks) - 1))
             print(f"🖼️ {month}: 图片成功 {res['ok']} / 失败 {res['fail']}")
 
         final_last = max(start + len(new_items) - 1, 2)

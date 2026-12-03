@@ -1127,6 +1127,19 @@
     btn.innerText = "⏳ 导出中...";
     hint.innerText = "正在写入飞书表格…";
     try {
+      // 先在用户手势有效期内拿到链接并复制 (导出耗时较长, 事后复制易被浏览器拦截)
+      let preUrl = "";
+      try {
+        const u = await fetch(`/api/fulfillment/accounting/feishu-url?month=${encodeURIComponent(month)}`);
+        const ub = await u.json();
+        preUrl = (ub && ub.data && ub.data.url) || "";
+      } catch (e) {}
+      let copiedEarly = false;
+      if (preUrl) {
+        copiedEarly = copyTextSync(preUrl);
+        try { if (!copiedEarly && navigator.clipboard) { await navigator.clipboard.writeText(preUrl); copiedEarly = true; } } catch (e) {}
+      }
+
       const res = await fetch("/api/fulfillment/accounting/feishu-export", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1135,9 +1148,8 @@
       const body = await res.json();
       if (!res.ok || body.code !== 0) throw new Error(body.detail || body.msg || "导出失败");
       const d = body.data || {};
-      let copied = "";
-      if (d.url) {
-        // 先同步复制 (保留用户手势, 成功率最高), 再异步 Clipboard API 兜底
+      let copied = copiedEarly ? "（链接已复制）" : "";
+      if (d.url && !copiedEarly) {
         const syncOk = copyTextSync(d.url);
         let asyncOk = false;
         try { if (navigator.clipboard) { await navigator.clipboard.writeText(d.url); asyncOk = true; } } catch (e) {}
