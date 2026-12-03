@@ -1043,4 +1043,169 @@
     }
   }
 
+
+  /* 导出核算: 选择月份 (默认本月), 按《已sold》口径导出 Excel */
+  function openAccountingModal() {
+    const inp = document.getElementById("accountingMonth");
+    if (inp && !inp.value) {
+      const d = new Date();
+      inp.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    }
+    const m = document.getElementById("accountingModal");
+    if (m) m.style.display = "flex";
+  }
+
+  function closeAccountingModal() {
+    const m = document.getElementById("accountingModal");
+    if (m) m.style.display = "none";
+  }
+
+  function doExportAccounting() {
+    const inp = document.getElementById("accountingMonth");
+    const month = (inp && inp.value) || new Date().toISOString().slice(0, 7);
+    closeAccountingModal();
+    window.location.href = `/api/fulfillment/accounting/export?month=${encodeURIComponent(month)}`;
+  }
+
+  window.openAccountingModal = openAccountingModal;
+  window.closeAccountingModal = closeAccountingModal;
+  window.doExportAccounting = doExportAccounting;
+
+
+  /* 同步到飞书电子表格 (按订单号 upsert) */
+  function openFeishuSyncModal() {
+    const inp = document.getElementById("feishuSyncMonth");
+    if (inp && !inp.value) {
+      const d = new Date();
+      inp.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    }
+    document.getElementById("feishuSyncModal").style.display = "flex";
+  }
+
+  function closeFeishuSyncModal() {
+    document.getElementById("feishuSyncModal").style.display = "none";
+  }
+
+  async function doFeishuSync() {
+    const btn = document.getElementById("feishuSyncStartBtn");
+    const hint = document.getElementById("feishuSyncHint");
+    const month = (document.getElementById("feishuSyncMonth").value || "").trim();
+    btn.disabled = true;
+    btn.innerText = "⏳ 同步中...";
+    hint.innerText = "正在写入飞书表格…";
+    try {
+      const res = await fetch("/api/fulfillment/feishu-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ month }),
+      });
+      const body = await res.json();
+      if (!res.ok || body.code !== 0) throw new Error(body.detail || body.msg || "同步失败");
+      hint.innerText = body.msg;
+      showToast(body.msg, "success");
+    } catch (e) {
+      hint.innerText = "同步失败: " + e.message;
+      if (e.message !== "未登录") showToast("同步失败: " + e.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.innerText = "☁️ 开始同步";
+    }
+  }
+
+  window.openFeishuSyncModal = openFeishuSyncModal;
+  window.closeFeishuSyncModal = closeFeishuSyncModal;
+  window.doFeishuSync = doFeishuSync;
+
+
+  /* 导出核算到飞书 (按月分子表, 只追加新订单), 成功后自动复制链接 */
+  async function doFeishuExportAccounting() {
+    const btn = document.getElementById("accountingFeishuBtn");
+    const hint = document.getElementById("accountingHint");
+    const month = (document.getElementById("accountingMonth").value || "").trim()
+      || new Date().toISOString().slice(0, 7);
+    btn.disabled = true;
+    btn.innerText = "⏳ 导出中...";
+    hint.innerText = "正在写入飞书表格…";
+    try {
+      const res = await fetch("/api/fulfillment/accounting/feishu-export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ month }),
+      });
+      const body = await res.json();
+      if (!res.ok || body.code !== 0) throw new Error(body.detail || body.msg || "导出失败");
+      const d = body.data || {};
+      let copied = "";
+      if (d.url) {
+        // 先同步复制 (保留用户手势, 成功率最高), 再异步 Clipboard API 兜底
+        const syncOk = copyTextSync(d.url);
+        let asyncOk = false;
+        try { if (navigator.clipboard) { await navigator.clipboard.writeText(d.url); asyncOk = true; } } catch (e) {}
+        copied = (syncOk || asyncOk) ? "（链接已复制）" : "（复制失败，请手动复制）";
+      }
+      hint.innerHTML = `✅ ${d.month} → 子表「${d.sheet}」：新增 ${d.appended} 行，跳过 ${d.skipped} 行 ${copied}` +
+        (d.url ? `<br><a href="${d.url}" target="_blank" style="color:#2563eb;">${d.url}</a>` +
+                 ` <button type="button" onclick="copyFeishuUrl('${d.url}')" style="border:0;background:transparent;color:#2563eb;cursor:pointer;font-size:0.78rem;">📋 再复制</button>` : "");
+      showToast(body.msg + copied, "success");
+    } catch (e) {
+      hint.innerText = "导出失败: " + e.message;
+      if (e.message !== "未登录") showToast("导出失败: " + e.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.innerText = "☁️ 导出到飞书";
+    }
+  }
+
+  window.doFeishuExportAccounting = doFeishuExportAccounting;
+
+
+  /* 同步复制 (execCommand), 不依赖异步权限, 保留用户手势 */
+  function copyTextSync(text) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      ta.style.top = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, ta.value.length);
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return ok;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function copyFeishuUrl(url) {
+    const ok = copyTextSync(url);
+    if (ok) showToast("链接已复制", "success");
+    else showToast("复制失败，请手动选择链接复制", "error");
+  }
+
+  window.copyFeishuUrl = copyFeishuUrl;
+
+  /* 复制文本: 优先 Clipboard API, 失败回退 execCommand */
+  async function copyToClipboard(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (e) { /* 继续回退 */ }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return ok;
+    } catch (e) { return false; }
+  }
+
 })();

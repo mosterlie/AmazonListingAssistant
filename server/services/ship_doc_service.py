@@ -78,9 +78,10 @@ class ShipDocService:
                 continue
             order_sn = cells[oi]
             cn_no = cells[oi - 2] if oi >= 2 else ""      # 国内单号 / 国际单号 / 订单号
-            if not cn_no or cn_no in INVALID_NOS:
-                continue
             bucket = out.setdefault(order_sn, [])
+            if not cn_no or cn_no in INVALID_NOS:
+                # 文档里登记了该订单, 但缺必要信息 (如国内单号为空/待补录)
+                continue
             if cn_no not in bucket:                        # 多行 → 去重保留顺序
                 bucket.append(cn_no)
         return out
@@ -103,11 +104,12 @@ class ShipDocService:
     def mark_registration() -> Dict[str, Any]:
         """运单状态为「未上网 / 空 / -」的订单, 判断是否已在发货文档登记
 
-        结果写入 fm_orders.online_registered: 1=已登记 / 0=未登记 / -1=未判定
+        结果写入 fm_orders.online_registered:
+          1=已登记  0=未在线登记  2=在线缺信息(文档有此单但缺国内单号)  -1=未判定
         复用 fetch_map() 的 5 分钟缓存, 不会重复起浏览器。
         """
         stats: Dict[str, Any] = {"checked": 0, "registered": 0, "missing": 0,
-                                 "cleared": 0, "error": ""}
+                                 "incomplete": 0, "cleared": 0, "error": ""}
         doc = ShipDocService.fetch_map()
         if not doc:
             stats["error"] = ShipDocService.last_error() or "未采集到发货文档数据"
@@ -147,8 +149,8 @@ class ShipDocService:
                 online_started = ms_online or pkg_online
 
                 if online_started:
-                    # 已上网/运输中: 「未在线登记」不再适用, 直接取消标记
-                    if reg == 0:
+                    # 已上网/运输中: 登记提醒不再适用, 直接取消标记
+                    if reg in (0, 2):
                         conn.execute(
                             "UPDATE fm_orders SET online_registered = -1, online_unreg_ignored = 0, "
                             "online_registered_at = ? WHERE id = ?", (now_str, int(r["id"])))
@@ -157,13 +159,20 @@ class ShipDocService:
 
                 # 仍未上网: 以最新文档为准判定是否已登记
                 stats["checked"] += 1
-                ok = 1 if doc.get(sn) else 0
-                stats["registered" if ok else "missing"] += 1
+                if sn not in doc:
+                    state = 0                    # 文档里没有这条 → 未在线登记
+                    stats["missing"] += 1
+                elif doc.get(sn):                 # 有订单号且有国内单号 → 已登记
+                    state = 1
+                    stats["registered"] += 1
+                else:                             # 有订单号但缺必要信息 → 在线缺信息
+                    state = 2
+                    stats["incomplete"] += 1
                 conn.execute(
                     "UPDATE fm_orders SET online_registered = ?, online_registered_at = ?, "
-                    # 已补登记 → 清掉人工忽略标记, 时刻以最新为准
+                    # 已补齐 → 清掉人工忽略标记, 时刻以最新为准
                     "online_unreg_ignored = CASE WHEN ? = 1 THEN 0 ELSE online_unreg_ignored END "
-                    "WHERE id = ?", (ok, now_str, ok, int(r["id"])))
+                    "WHERE id = ?", (state, now_str, state, int(r["id"])))
             conn.commit()
         finally:
             conn.close()

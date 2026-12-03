@@ -222,10 +222,13 @@ def check_registration(backfill: bool = Query(True, description="是否同时回
     data["registration"] = reg
     if reg.get("error"):
         parts.append(f"登记判定未完成（{reg['error']}）")
-    elif reg.get("missing"):
-        parts.append(f"{reg['missing']} 单未在线登记")
     else:
-        parts.append("已登记全部齐全")
+        if reg.get("missing"):
+            parts.append(f"{reg['missing']} 单未在线登记")
+        if reg.get("incomplete"):
+            parts.append(f"{reg['incomplete']} 单在线缺信息")
+        if not reg.get("missing") and not reg.get("incomplete"):
+            parts.append("已登记全部齐全")
     return {"code": 0, "msg": "；".join(parts), "data": data}
 
 
@@ -312,6 +315,67 @@ def save_order_supplement(order_id: int, payload: dict = Body(...),
                         else str(payload.get("purchase_price") or "")),
     )
     return {"code": 0, "msg": "补录信息已保存", "data": data}
+
+
+@router.post("/accounting/feishu-images", summary="给飞书表格补商品图 (按订单号)")
+def accounting_feishu_images(payload: dict = Body(default={}), user: dict = EDIT_DEP):
+    from server.services.feishu_sheet_service import FeishuSheetService
+    month = str((payload or {}).get("month") or "").strip()[:7]
+    try:
+        data = FeishuSheetService.backfill_images(month)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:      # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"补图失败: {exc}")
+    return {"code": 0, "msg": f"补图完成：{data.get('filled', 0)} 张", "data": data}
+
+
+@router.post("/accounting/feishu-export", summary="导出核算到飞书 (按月分子表, 只追加新订单)")
+def accounting_feishu_export(payload: dict = Body(default={}), user: dict = EDIT_DEP):
+    from server.services.feishu_sheet_service import FeishuSheetService
+    month = str((payload or {}).get("month") or "").strip()[:7]
+    try:
+        data = FeishuSheetService.export_month(month)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:      # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"导出失败: {exc}")
+    msg = (f"{data['month']} 已导出到飞书「{data['sheet']}」："
+           f"新增 {data['appended']} 行 / 跳过已存在 {data['skipped']} 行")
+    return {"code": 0, "msg": msg, "data": data}
+
+
+@router.post("/feishu-sync", summary="同步订单到飞书电子表格 (按订单号 upsert)")
+def feishu_sync(payload: dict = Body(default={}), user: dict = EDIT_DEP):
+    from server.services.feishu_sheet_service import FeishuSheetService
+    month = str((payload or {}).get("month") or "").strip()[:7]
+    try:
+        data = FeishuSheetService.sync_orders(month=month)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:      # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"同步失败: {exc}")
+    msg = (f"飞书同步完成（{data['month']}）：更新 {data['updated']} 行 / "
+           f"新增 {data['appended']} 行")
+    return {"code": 0, "msg": msg, "data": data}
+
+
+@router.get("/accounting/export", summary="导出核算表 (按月份, 参照《已sold》口径)")
+def export_accounting(month: str = Query("", max_length=7,
+                                        description="YYYY-MM, 留空=本月"),
+                      user: dict = EDIT_DEP):
+    from urllib.parse import quote
+
+    from fastapi.responses import StreamingResponse
+
+    from server.services.accounting_export_service import AccountingExportService
+    buf, filename, meta = AccountingExportService.export_xlsx(month)
+    headers = {"Content-Disposition":
+               f"attachment; filename*=UTF-8''{quote(filename)}",
+               "X-Export-Rows": str(meta.get("rows", 0))}
+    return StreamingResponse(
+        buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers=headers)
 
 
 @router.post("/import-purchase-prices", summary="导入采购价 Excel (sku + 采购成本, 按 SKU 关联订单)")

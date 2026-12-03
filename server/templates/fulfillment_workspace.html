@@ -264,6 +264,10 @@
         onclick="exportOrdersAppealXlsx()"
         style="padding:5px 14px;">导出</button>
       {% if 'order:sync' in user_perms %}
+      <button class="btn btn-outline btn-sm" type="button" id="accountingExportBtn"
+        aria-label="导出当月核算表" title="按《已sold》口径导出核算表 (可选月份)"
+        onclick="openAccountingModal()"
+        style="padding:5px 14px;">📤 导出核算</button>
       <button class="btn btn-outline btn-sm" type="button" id="orderBillImportBtn"
         aria-label="导入客户账单 Excel" title="导入客户账单（初岛物流结算清单），按转单号码关联订单运单号"
         onclick="document.getElementById('orderBillFile').click()"
@@ -336,6 +340,35 @@
 </div>
 
 <!-- 订单详情弹窗 (与订单管理一致) -->
+<div id="accountingModal" class="custom-modal" style="display:none;">
+  <div class="custom-modal-backdrop" onclick="closeAccountingModal()"></div>
+  <div class="custom-modal-dialog" style="max-width:420px;">
+    <div class="custom-modal-header">
+      <div style="display:flex; align-items:center; gap:8px;">
+        <span style="font-size:1.2rem;">📤</span>
+        <h3 style="margin:0; font-size:1rem; color:#0f172a; font-weight:700;">导出核算表</h3>
+      </div>
+      <button class="custom-modal-close" onclick="closeAccountingModal()">✕</button>
+    </div>
+    <div class="custom-modal-body" style="padding:16px 20px;">
+      <div style="font-size:0.82rem; color:#64748b; margin-bottom:10px;">
+        导出到飞书：按月份新建子表（如 202611），只追加新订单，重复订单自动跳过，链接自动复制。<br>
+        本地 Excel：同样口径，第二行为明细汇总。
+      </div>
+      <label style="font-size:0.8rem; color:#334155; font-weight:600;">导出月份</label>
+      <input type="month" id="accountingMonth" class="form-input"
+        style="width:100%; margin-top:6px; padding:7px 10px;">
+      <div id="accountingHint" style="font-size:0.76rem; color:#64748b; margin-top:10px; line-height:1.5;"></div>
+    </div>
+    <div class="custom-modal-footer">
+      <button class="btn btn-outline" type="button" onclick="doExportAccounting()"
+        title="下载本地 Excel">⬇️ 本地 Excel</button>
+      <button class="btn btn-primary" type="button" id="accountingFeishuBtn"
+        onclick="doFeishuExportAccounting()">☁️ 导出到飞书</button>
+    </div>
+  </div>
+</div>
+
 <div id="orderDetailModal" class="custom-modal" style="display:none;">
   <div class="custom-modal-backdrop" onclick="closeOrderDetail()"></div>
   <div class="custom-modal-dialog" style="max-width:900px; max-height:88vh; display:flex; flex-direction:column;">
@@ -636,6 +669,6 @@
   window.FM_CAN_EDIT = hasPerm('fulfillment:edit');
   window.FM_CAN_DELETE = hasPerm('fulfillment:delete');
 </script>
-<script src="/static/js/orders.js?v=20261202_orders186"></script>
-<script src="/static/js/fulfillment_workspace.js?v=20261202_fm45"></script>
+<script src="/static/js/orders.js?v=20261203_orders190"></script>
+<script src="/static/js/fulfillment_workspace.js?v=20261202_fm51"></script>
 {% endblock %}

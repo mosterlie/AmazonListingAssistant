@@ -558,7 +558,7 @@ async function loadOrderFilters() {
 }
 
 /* ───────── 运单轨迹 (与运单管理同源: 初道 gettrack) ───────── */
-const trackState = { orderId: 0, data: null };
+const trackState = { orderId: 0, data: null, trackingNo: "" };
 
 /* 轨迹状态徽标: 按关键词着色 (签收=绿 / 异常退回=红 / 运输派送=蓝 / 揽收=靛)
    opts.orderId 存在且未送达时, 点击可人工标记送达
@@ -592,12 +592,20 @@ function trackChip(name, opts) {
   return `<span style="${style}">${escapeHtml(s)}</span>`;
 }
 
-/* 运单状态下方的「未在线登记」红色小字 (与状态胶囊分开渲染, 轨迹刷新时不会被覆盖) */
+/* 运单状态下方的登记提示 (与状态胶囊分开渲染, 轨迹刷新时不会被覆盖)
+   0 = 未在线登记 (红) / 2 = 在线缺信息 (橙, 文档里有单但缺国内单号) */
 function unregInline(o) {
   const d = o || {};
-  if (Number(d.online_registered) !== 0 || Number(d.online_unreg_ignored)) return "";
+  const reg = Number(d.online_registered);
+  if (Number(d.online_unreg_ignored) || (reg !== 0 && reg !== 2)) return "";
+  const oid = Number(d.id || 0);
+  if (reg === 2) {
+    return `<div class="unreg-inline" style="color:#f59e0b;"
+      title="发货文档里有这个订单，但缺少国内单号等必要信息，点击可忽略该提醒"
+      onclick="event.stopPropagation(); confirmDismissUnreg(${oid})">在线缺信息</div>`;
+  }
   return `<div class="unreg-inline" title="发货文档（在线登记表）中没有这个订单，点击取消该提醒"
-    onclick="event.stopPropagation(); confirmDismissUnreg(${Number(d.id || 0)})">未在线登记</div>`;
+    onclick="event.stopPropagation(); confirmDismissUnreg(${oid})">未在线登记</div>`;
 }
 
 /* 取消「未在线登记」提醒: 确认后不再显示 (写入 fm_orders.online_unreg_ignored) */
@@ -612,12 +620,12 @@ function confirmDismissUnreg(orderId) {
       <div class="custom-modal-header" style="padding:10px 16px !important;">
         <div style="display:flex; align-items:center; gap:8px;">
           <span style="font-size:1.1rem;">📋</span>
-          <h3 style="margin:0; font-size:0.92rem; color:#0f172a; font-weight:700;">取消未登记提醒</h3>
+          <h3 style="margin:0; font-size:0.92rem; color:#0f172a; font-weight:700;">取消登记提醒</h3>
         </div>
       </div>
       <div class="custom-modal-body" style="padding:14px 16px !important; font-size:0.84rem;
         color:#334155; line-height:1.7;">
-        确认后，该订单的「未在线登记」提醒将不再显示。<br>
+        确认后，该订单的「未在线登记 / 在线缺信息」提醒将不再显示。<br>
         <span style="color:#64748b; font-size:0.78rem;">此操作只隐藏提醒，不影响订单本身；后续同步也不会再提示该单。</span>
       </div>
       <div class="custom-modal-footer" style="padding:8px 16px !important;">
@@ -933,7 +941,7 @@ function trackSummaryCell(o) {
   const stale = !statusDone && !DELIVERED_RE.test(desc) && staleDays !== null
     && staleDays >= TRACK_STALE_DAYS;
   const tip = stale ? `已 ${staleDays} 天无轨迹更新` : "";
-  return `<div class="track-summary${stale ? " stale" : ""}"${oid ? ` onclick="openOrderTrack(${oid}, '${pdate}')"` : ""}
+  return `<div class="track-summary${stale ? " stale" : ""}"${oid ? ` onclick="openOrderTrack(${oid}, '${pdate}', '${escapeHtml(String(o.tracking_no || ""))}')"` : ""}
       ${tip ? `title="${escapeHtml(tip)}"` : ""}>
     ${stale ? `<span class="stale-badge" title="${escapeHtml(tip)}">停${staleDays}天</span>` : ""}
     <div style="font-size:0.76rem; color:#334155; line-height:1.4; white-space:nowrap; overflow:hidden;
@@ -1100,17 +1108,24 @@ function trackNoItem(label, value) {
     onclick="copyTextValue(this.dataset.v, '${label}')">${escapeHtml(v)}</b>`;
 }
 
-async function openOrderTrack(orderId, purchaseDate) {
+async function openOrderTrack(orderId, purchaseDate, trackingNo) {
   if (!orderId) { showToast("该订单未关联妙手订单，暂无轨迹可查", "error"); return; }
   trackState.orderId = orderId;
   trackState.data = null;
+  trackState.trackingNo = String(trackingNo || "").trim();
   const modal = document.getElementById("orderTrackModal");
   const sub = document.getElementById("orderTrackSub");
   const bodyEl = document.getElementById("orderTrackBody");
   if (!modal || !bodyEl) return;
   sub.innerText = "正在查询初道轨迹...";
   bodyEl.innerHTML = `<div style="text-align:center; padding:34px; color:#94a3b8;">⏳ 查询中...</div>`;
-  document.getElementById("orderTrackJumpBtn").disabled = true;
+  // 17TRACK 按钮不随加载状态变化: 有预置运单号即可直接查
+  const jumpBtn = document.getElementById("orderTrackJumpBtn");
+  if (jumpBtn) {
+    jumpBtn.dataset.loading = "";
+    jumpBtn.innerText = "↗ 17TRACK 查询";
+    jumpBtn.disabled = !trackState.trackingNo;
+  }
   modal.style.display = "flex";
   try {
     const res = await orderApi(`/api/orders/${orderId}/track`);
@@ -1132,7 +1147,9 @@ async function openOrderTrack(orderId, purchaseDate) {
             border-radius:9999px; background:#f1f5f9; color:#64748b; font-size:0.72rem;"
             title="佐川官网暂无该单号数据">佐川 該当なし</span>` : ""),
     ].filter(Boolean).join(" · ") || "—";
-    document.getElementById("orderTrackJumpBtn").disabled = !(crossNo || d.tracking_no);
+    if (jumpBtn) {
+      jumpBtn.disabled = !(crossNo || d.tracking_no || trackState.trackingNo);
+    }
     patchTrackRow(orderId, d);
 
     const details = d.details || [];
@@ -1158,6 +1175,11 @@ async function openOrderTrack(orderId, purchaseDate) {
   } catch (e) {
     if (e.message === "未登录") return;
     sub.innerText = "查询失败";
+    if (jumpBtn) {
+      jumpBtn.dataset.loading = "";
+      jumpBtn.innerText = "↗ 17TRACK 查询";
+      jumpBtn.disabled = true;
+    }
     bodyEl.innerHTML = `<div style="text-align:center; padding:34px; color:#dc2626;">❌ 轨迹查询失败: ${escapeHtml(e.message)}</div>`;
   }
 }
@@ -1225,7 +1247,7 @@ function fallbackCopyTrack(text) {
 /* 17TRACK 查询: 优先用跨境运单号, 没有则退回运单号 */
 function jumpOrderTrack() {
   const d = trackState.data || {};
-  const no = String(d.channel_hawbcode || d.tracking_no || "").trim();
+  const no = String(d.channel_hawbcode || d.tracking_no || trackState.trackingNo || "").trim();
   if (!no) { showToast("该订单没有运单号", "error"); return; }
   window.open("https://t.17track.net/zh-cn#nums=" + encodeURIComponent(no), "_blank");
 }
@@ -1827,7 +1849,7 @@ function renderOrderRows(tbody, rows) {
           </div>
           <div style="display:flex; gap:4px;">
             ${copySplitBtn(o.id)}
-            ${o.tracking_no && trackOrderId(o) ? rowIconBtn("track", "查看运单轨迹", `openOrderTrack(${trackOrderId(o)}, '${purchaseDateArg(o)}')`) : ""}
+            ${o.tracking_no && trackOrderId(o) ? rowIconBtn("track", "查看运单轨迹", `openOrderTrack(${trackOrderId(o)}, '${purchaseDateArg(o)}', '${escapeHtml(String(o.tracking_no || ""))}')`) : ""}
           </div>
         </div>
       </td>

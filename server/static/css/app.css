@@ -1940,3 +1940,8 @@ input[type="text"],
 .unreg-inline { margin-top:1px; font-size:0.62rem; font-weight:700; color:#dc2626;
   line-height:1.2; white-space:nowrap; cursor:pointer; }
 .unreg-inline:hover { color:#b91c1c; text-decoration:underline; }
+
+/* 按钮禁用态: 明确置灰, 避免看起来还能点 */
+.btn:disabled, .btn[disabled] {
+  opacity: .45; cursor: not-allowed; box-shadow: none;
+}
