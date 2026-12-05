@@ -22,8 +22,7 @@
       <nav class="nav-links">
         {% if 'list' in user_menus %}<a href="/list" class="nav-item {% if active_page == 'list' %}active{% endif %}">📋 商品管理</a>{% endif %}
         {% if 'tasks' in user_menus %}<a href="/tasks" class="nav-item {% if active_page == 'tasks' %}active{% endif %}">📌 任务管理</a>{% endif %}
-        {% if 'ads' in user_menus %}<a href="/ads" class="nav-item {% if active_page == 'ads' %}active{% endif %}">📢 广告管理</a>{% endif %}
-        {% if 'ads_analysis' in user_menus %}<a href="/ads-analysis" class="nav-item {% if active_page == 'ads_analysis' %}active{% endif %}">📊 广告分析</a>{% endif %}
+        {% if 'freight_calc' in user_menus %}<a href="/freight-calc" class="nav-item {% if active_page == 'freight_calc' %}active{% endif %}">🧮 运费计算</a>{% endif %}
         {% if 'knowledge' in user_menus %}
         <div class="nav-dropdown">
           <a href="/knowledge" class="nav-item {% if active_page == 'knowledge' %}active{% endif %}">📚 知识库 <span class="nav-caret">▾</span></a>

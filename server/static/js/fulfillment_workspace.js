@@ -1126,6 +1126,9 @@
     btn.disabled = true;
     btn.innerText = "⏳ 导出中...";
     hint.innerText = "正在写入飞书表格…";
+    // 点击瞬间就开新页签 (同步执行, 否则会被浏览器拦截弹窗)
+    let newTab = null;
+    try { newTab = window.open("about:blank", "_blank"); } catch (e) {}
     try {
       // 先在用户手势有效期内拿到链接并复制 (导出耗时较长, 事后复制易被浏览器拦截)
       let preUrl = "";
@@ -1134,6 +1137,10 @@
         const ub = await u.json();
         preUrl = (ub && ub.data && ub.data.url) || "";
       } catch (e) {}
+      // 页签直接跳到该月在线文档
+      if (preUrl && newTab && !newTab.closed) {
+        try { newTab.location.href = preUrl; } catch (e) {}
+      }
       let copiedEarly = false;
       if (preUrl) {
         copiedEarly = copyTextSync(preUrl);
@@ -1158,9 +1165,14 @@
       hint.innerHTML = `✅ ${d.month} → 子表「${d.sheet}」：新增 ${d.appended} 行，跳过 ${d.skipped} 行 ${copied}` +
         (d.url ? `<br><a href="${d.url}" target="_blank" style="color:#2563eb;">${d.url}</a>` +
                  ` <button type="button" onclick="copyFeishuUrl('${d.url}')" style="border:0;background:transparent;color:#2563eb;cursor:pointer;font-size:0.78rem;">📋 再复制</button>` : "");
+      // 兜底: 页签被拦截或早期链接为空时, 用最终链接再开一次
+      if (d.url && (!newTab || newTab.closed)) {
+        try { window.open(d.url, "_blank"); } catch (e) {}
+      }
       showToast(body.msg + copied, "success");
     } catch (e) {
       hint.innerText = "导出失败: " + e.message;
+      if (newTab && !newTab.closed) { try { newTab.close(); } catch (err) {} }
       if (e.message !== "未登录") showToast("导出失败: " + e.message, "error");
     } finally {
       btn.disabled = false;

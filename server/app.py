@@ -44,6 +44,7 @@ from server.routers import (
     jp_holiday_router,
     db_agent_router,
     ads_analysis_router,
+    freight_router,
     order_router,
     invoice_router,
     fulfillment_router,
@@ -197,6 +198,7 @@ app.include_router(mail_router.router)
 app.include_router(customer_bill_router.router)
 # 内嵌「图片服务 / DB Agent」: /ping、/file、/query、/execute (X-DB-Token 鉴权)
 app.include_router(db_agent_router.router)
+app.include_router(freight_router.router)
 
 from fastapi.responses import FileResponse
 from fastapi import HTTPException, Query
@@ -529,6 +531,17 @@ async def render_invoice_parse_page(request: Request):
 
     return render_page(request, "knowledge_invoice_parse.html", context={
         "active_page": "knowledge_invoice",
+        "current_user": user
+    })
+
+
+@app.get("/freight-calc", response_class=HTMLResponse, summary="日本佐川小包运费试算")
+async def render_freight_calc(request: Request):
+    user, redirect_resp = get_page_auth_user(request, require_admin=False)
+    if redirect_resp:
+        return redirect_resp
+    return render_page(request, "freight_calc.html", context={
+        "active_page": "freight_calc",
         "current_user": user
     })
 

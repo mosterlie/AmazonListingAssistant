@@ -18,8 +18,7 @@ from server.services.auth_service import AuthService
 MENU_REGISTRY: List[Dict[str, Any]] = [
     {"key": "list",                   "name": "商品管理", "icon": "📦", "url": "/list",                "pages": ["/list", "/entry"],            "sort": 1},
     {"key": "tasks",                  "name": "任务管理", "icon": "📋", "url": "/tasks",               "pages": ["/tasks"],                     "sort": 2},
-    {"key": "ads",                    "name": "广告管理", "icon": "📣", "url": "/ads",                 "pages": ["/ads"],                       "sort": 3},
-    {"key": "ads_analysis",           "name": "广告分析", "icon": "📊", "url": "/ads-analysis",        "pages": ["/ads-analysis"],              "sort": 4},
+    # 广告管理 / 广告分析 菜单已下线 (页面仍保留, 不再出现在导航)
     {"key": "knowledge",              "name": "知识库",   "icon": "📚", "url": "/knowledge",           "pages": ["/knowledge"],                 "sort": 5},
     # 知识库二级菜单: 发票解析 (导航中嵌套在「知识库」下)
     {"key": "knowledge_invoice",      "name": "发票解析", "icon": "🧾", "url": "/knowledge/invoice-parse", "pages": ["/knowledge/invoice-parse"], "sort": 5, "parent": "knowledge"},
@@ -33,6 +32,7 @@ MENU_REGISTRY: List[Dict[str, Any]] = [
     {"key": "mail_orders",            "name": "邮件订单", "icon": "📬", "url": "/mail-orders",       "pages": ["/mail-orders"],              "sort": 7, "parent": "fulfillment"},
     {"key": "forwarder_integration",  "name": "运单管理", "icon": "🚚", "url": "/forwarder-integration", "pages": ["/forwarder-integration"],   "sort": 7},
     {"key": "forwarder",              "name": "货代管理", "icon": "🛳️", "url": "/forwarder",          "pages": ["/forwarder"],                 "sort": 8},
+    {"key": "freight_calc",           "name": "运费计算", "icon": "🧮", "url": "/freight-calc",        "pages": ["/freight-calc"],              "sort": 8.5},
     {"key": "japan_calendar",         "name": "日本日历", "icon": "📅", "url": "/japan-calendar",      "pages": ["/japan-calendar"],            "sort": 9},
     {"key": "alert_center",           "name": "告警中心", "icon": "🚨", "url": "/alerts",              "pages": ["/alerts"],                    "sort": 10},
     # 用户管理已并入系统管理: 菜单只保留「系统管理」, /users 页面仍独立存在 (仅管理员)
