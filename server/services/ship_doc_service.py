@@ -124,6 +124,13 @@ class ShipDocService:
                        (SELECT mo.track_status_name FROM miaoshou_orders mo
                          WHERE mo.order_sn = o.order_sn
                          ORDER BY mo.id DESC LIMIT 1) AS ms_status,
+                       (SELECT mo.track_desc FROM miaoshou_orders mo
+                         WHERE mo.order_sn = o.order_sn
+                         ORDER BY mo.id DESC LIMIT 1) AS ms_track_desc,
+                       (SELECT p.track_desc FROM fm_order_packages op
+                          JOIN fm_packages p ON p.id = op.package_id
+                         WHERE op.order_id = o.id
+                         ORDER BY IFNULL(p.track_time, '') DESC LIMIT 1) AS pkg_track_desc,
                        (SELECT COUNT(1) FROM fm_order_packages op
                           JOIN fm_packages p ON p.id = op.package_id
                          WHERE op.order_id = o.id
@@ -146,7 +153,10 @@ class ShipDocService:
                 # 运单是否已上网: 妙手状态或任一包裹状态显示已流转 → 视为已上网
                 ms_online = bool(ms_status) and ms_status not in pending_states
                 pkg_online = pkg_cnt > 0 and pending_cnt == 0
-                online_started = ms_online or pkg_online
+                # 最新轨迹已到作业中心等中转节点: 视为已上网, 不再提示未登记/缺信息
+                desc = (str(r["ms_track_desc"] or "") + " " + str(r["pkg_track_desc"] or ""))
+                arrived_center = "作业中心" in desc
+                online_started = ms_online or pkg_online or arrived_center
 
                 if online_started:
                     # 已上网/运输中: 登记提醒不再适用, 直接取消标记
