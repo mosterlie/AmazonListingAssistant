@@ -2719,6 +2719,40 @@ function readSyncDays() {
   return el ? Number(el.value) : null;
 }
 
+/* 简易同步: 只从妙手拉近 1 日的订单并写入履约表, 不做轨迹/登记/邮件 */
+async function quickSyncOrders() {
+  const btn = document.getElementById("orderSyncBtn");
+  const statuses = ["unpaid", "wait_confirmed", "wait_seller_send", "wait_receiver_confirm",
+    "finished", "cancelled", "returned", "refunding"];
+  if (btn) { btn.disabled = true; btn.innerText = "⏳ 同步中"; }
+  try {
+    const body = await orderApi("/api/orders/sync", {
+      method: "POST",
+      body: JSON.stringify({ statuses, days: 1 }),
+    });
+    const d = body.data || {};
+    let msg = `简易同步完成：新增 ${d.inserted || 0} / 更新 ${d.updated || 0}`;
+    if (FM_VARIANT) {
+      try {
+        const fb = await orderApi("/api/fulfillment/orders/sync", {
+          method: "POST",
+          body: JSON.stringify({ days: 1, pull: false, order_sn: "", backfill_domestic: false }),
+        });
+        if (fb && fb.msg) msg += `；${fb.msg}`;
+      } catch (e) {
+        if (e.message === "未登录") throw e;
+        msg += `；履约写入失败: ${e.message}`;
+      }
+    }
+    showToast(msg, "success");
+    await loadOrders();
+  } catch (e) {
+    if (e.message !== "未登录") showToast("同步失败: " + e.message, "error");
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerText = "同步"; }
+  }
+}
+
 function openSyncModal() {
   const box = document.getElementById("syncStatusChecks");
   if (!orderStatusOptions.length) {

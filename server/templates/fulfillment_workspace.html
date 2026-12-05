@@ -274,9 +274,16 @@
         style="padding:5px 14px;">📥 导入账单</button>
       <input type="file" id="orderBillFile" accept=".xlsx" style="display:none;"
         onchange="importCustomerBill(this)">
-      <button class="btn btn-primary btn-sm" type="button" id="orderSyncBtn"
-        aria-label="同步妙手订单并更新运单轨迹" onclick="openSyncModal()"
-        style="padding:5px 14px;">同步</button>
+      <span class="copy-split-top">
+        <button class="btn btn-primary btn-sm" type="button" id="orderSyncBtn"
+          aria-label="简易同步近 1 日订单"
+          onclick="quickSyncOrders()"
+          style="padding:5px 14px;">同步 ▾</button>
+        <span class="copy-split-menu">
+          <button type="button" class="copy-split-item" onclick="quickSyncOrders()">简易</button>
+          <button type="button" class="copy-split-item jump" onclick="openSyncModal()">自定义</button>
+        </span>
+      </span>
       <button class="btn btn-outline btn-sm" type="button" id="orderDailySyncBtn"
         aria-label="查看每日同步执行记录" onclick="openDailySyncModal()"
         title="每日 02:00 自动同步近 30 天的执行记录"
@@ -669,6 +676,6 @@
   window.FM_CAN_EDIT = hasPerm('fulfillment:edit');
   window.FM_CAN_DELETE = hasPerm('fulfillment:delete');
 </script>
-<script src="/static/js/orders.js?v=20261203_orders190"></script>
+<script src="/static/js/orders.js?v=20261203_orders191"></script>
 <script src="/static/js/fulfillment_workspace.js?v=20261203_fm53"></script>
 {% endblock %}
