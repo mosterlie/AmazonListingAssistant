@@ -350,7 +350,8 @@ def accounting_feishu_export(payload: dict = Body(default={}), user: dict = EDIT
     except Exception as exc:      # noqa: BLE001
         raise HTTPException(status_code=400, detail=f"导出失败: {exc}")
     msg = (f"{data['month']} 已导出到飞书「{data['sheet']}」："
-           f"新增 {data['appended']} 行 / 跳过已存在 {data['skipped']} 行")
+           f"新增 {data['appended']} 行 / 更新 {data.get('updated', 0)} 行 / "
+           f"未变 {data['skipped']} 行")
     return {"code": 0, "msg": msg, "data": data}
 
 

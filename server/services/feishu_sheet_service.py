@@ -41,6 +41,17 @@ def _date_serial(text: str) -> int:
         return 0
 
 
+def _norm_cell(v: Any) -> Any:
+    """单元格归一化: 数值保留两位 / 富文本分段拼文本 / 其余去空格"""
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return round(float(v), 2)
+    if isinstance(v, list):
+        return "".join(str(seg.get("text", "")) for seg in v if isinstance(seg, dict)).strip()
+    return str(v or "").strip()
+
+
 def _amount_key(v: Any) -> str:
     """金额归一化: 2960 / 2,960.00 / 2960.0 → 2960.00"""
     try:
@@ -340,6 +351,36 @@ class FeishuSheetService:
         except Exception:
             return False
 
+    @staticmethod
+    def put_images(sheet_token: str, sheet_id: str,
+                   tasks: List[tuple], workers: int = 1) -> Dict[str, Any]:
+        """批量写图片: tasks = [(row, url)], 返回 {ok, fail, failed}"""
+        if not tasks:
+            return {"ok": 0, "fail": 0, "failed": []}
+        ok = 0
+        failed: List[tuple] = []
+        if workers <= 1:
+            for row, pic in tasks:
+                if FeishuSheetService.put_image(sheet_token, sheet_id, row, pic):
+                    ok += 1
+                else:
+                    failed.append((row, pic))
+            return {"ok": ok, "fail": len(failed), "failed": failed}
+
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+            futs = [(task, pool.submit(FeishuSheetService.put_image, sheet_token,
+                                       sheet_id, task[0], task[1])) for task in tasks]
+            for task, f in futs:
+                try:
+                    if f.result():
+                        ok += 1
+                    else:
+                        failed.append(task)
+                except Exception:
+                    failed.append(task)
+        return {"ok": ok, "fail": len(failed), "failed": failed}
+
     # ────────── 数据 ──────────
     @staticmethod
     def _build_rows(month: str = "") -> List[Dict[str, Any]]:
@@ -614,6 +655,25 @@ class FeishuSheetService:
         items = FeishuSheetService._build_rows(month)
         new_items = [it for it in items if it["key"] not in seen]
 
+        # 已有行: 数据发生变化(如采购价从 0 补录)则更新该行
+        row_of: Dict[str, int] = {}
+        for idx, r in enumerate(existing, start=1):
+            if idx >= 3 and len(r) > 1 and str(r[1] or "").strip():
+                row_of[str(r[1]).strip()] = idx
+        update_rows: List[tuple] = []
+        for it in items:
+            r_idx = row_of.get(it["key"])
+            if not r_idx or r_idx - 1 >= len(existing):
+                continue
+            old = existing[r_idx - 1]
+            changed = False
+            for ci in (0, 3, 4, 5, 6, 7, 8, 9):
+                if _norm_cell(old[ci] if len(old) > ci else "") != _norm_cell(it["row"][ci]):
+                    changed = True
+                    break
+            if changed:
+                update_rows.append((r_idx, it["row"]))
+
         start = last_row + 1
         if new_items:
             # 一次写入整块, 避免逐行请求
@@ -633,6 +693,12 @@ class FeishuSheetService:
                 set_setting(FeishuSheetService._img_mark_key(sheet_id),
                             str(start + len(tasks) - 1))
             print(f"🖼️ {month}: 图片成功 {res['ok']} / 失败 {res['fail']}")
+
+        if update_rows:
+            for r_idx, row_vals in update_rows:
+                FeishuSheetService.write_range(sheet_token, sheet_id,
+                                               f"A{r_idx}:L{r_idx}", [row_vals])
+            print(f"♻️ {month}: 更新已有行 {len(update_rows)} 行")
 
         final_last = max(start + len(new_items) - 1, 2)
         style_version = "v4"      # 样式逻辑变化时改这里, 强制重刷
@@ -664,7 +730,8 @@ class FeishuSheetService:
         url = f"{base}?sheet={sheet_id}" if base else ""
         return {"month": month, "sheet": title, "sheet_id": sheet_id, "url": url,
                 "total": len(items), "appended": len(new_items),
-                "skipped": len(items) - len(new_items),
+                "updated": len(update_rows),
+                "skipped": len(items) - len(new_items) - len(update_rows),
                 "synced_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
 
     @staticmethod

@@ -1162,7 +1162,7 @@
         try { if (navigator.clipboard) { await navigator.clipboard.writeText(d.url); asyncOk = true; } } catch (e) {}
         copied = (syncOk || asyncOk) ? "（链接已复制）" : "（复制失败，请手动复制）";
       }
-      hint.innerHTML = `✅ ${d.month} → 子表「${d.sheet}」：新增 ${d.appended} 行，跳过 ${d.skipped} 行 ${copied}` +
+      hint.innerHTML = `✅ ${d.month} → 子表「${d.sheet}」：新增 ${d.appended} 行，更新 ${d.updated || 0} 行，未变 ${d.skipped} 行 ${copied}` +
         (d.url ? `<br><a href="${d.url}" target="_blank" style="color:#2563eb;">${d.url}</a>` +
                  ` <button type="button" onclick="copyFeishuUrl('${d.url}')" style="border:0;background:transparent;color:#2563eb;cursor:pointer;font-size:0.78rem;">📋 再复制</button>` : "");
       // 兜底: 页签被拦截或早期链接为空时, 用最终链接再开一次
