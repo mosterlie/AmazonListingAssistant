@@ -2731,6 +2731,7 @@ async function quickSyncOrders() {
       body: JSON.stringify({ statuses, days: 1 }),
     });
     const d = body.data || {};
+    const ids = Array.isArray(d.ids) ? d.ids : [];
     let msg = `简易同步完成：新增 ${d.inserted || 0} / 更新 ${d.updated || 0}`;
     if (FM_VARIANT) {
       try {
@@ -2742,6 +2743,16 @@ async function quickSyncOrders() {
       } catch (e) {
         if (e.message === "未登录") throw e;
         msg += `；履约写入失败: ${e.message}`;
+      }
+    }
+    // 轨迹: 与每日自动同步保持一致 (初岛 + 佐川)
+    if (ids.length) {
+      try {
+        const trackMsg = await refreshTracksInBatches(ids, null);
+        msg += `；${trackMsg}`;
+      } catch (e) {
+        if (e.message === "未登录") throw e;
+        msg += `；轨迹更新失败: ${e.message}`;
       }
     }
     showToast(msg, "success");

@@ -1945,3 +1945,11 @@ input[type="text"],
 .btn:disabled, .btn[disabled] {
   opacity: .45; cursor: not-allowed; box-shadow: none;
 }
+
+/* 飞书链接胶囊: 展示 + 点击复制 */
+.feishu-link-chip {
+  margin-top: 8px; padding: 6px 10px; border: 1px solid #bfdbfe; background: #eff6ff;
+  color: #1d4ed8; border-radius: 8px; font-size: 0.74rem; line-height: 1.4;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+}
+.feishu-link-chip:hover { background: #dbeafe; }

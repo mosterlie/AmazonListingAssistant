@@ -359,12 +359,13 @@
     </div>
     <div class="custom-modal-body" style="padding:16px 20px;">
       <div style="font-size:0.82rem; color:#64748b; margin-bottom:10px;">
-        导出到飞书：按月份新建子表（如 202611），只追加新订单，重复订单自动跳过，链接自动复制。<br>
-        本地 Excel：同样口径，第二行为明细汇总。
+        打开弹窗即复制该月在线链接；点「导出到飞书」写入数据。
       </div>
       <label style="font-size:0.8rem; color:#334155; font-weight:600;">导出月份</label>
       <input type="month" id="accountingMonth" class="form-input"
-        style="width:100%; margin-top:6px; padding:7px 10px;">
+        style="width:100%; margin-top:6px; padding:7px 10px;"
+        onchange="refreshAccountingLink(false)">
+      <div id="accountingLink" style="margin-top:8px;"></div>
       <div id="accountingHint" style="font-size:0.76rem; color:#64748b; margin-top:10px; line-height:1.5;"></div>
     </div>
     <div class="custom-modal-footer">
@@ -676,6 +677,6 @@
   window.FM_CAN_EDIT = hasPerm('fulfillment:edit');
   window.FM_CAN_DELETE = hasPerm('fulfillment:delete');
 </script>
-<script src="/static/js/orders.js?v=20261203_orders191"></script>
-<script src="/static/js/fulfillment_workspace.js?v=20261205_fm54"></script>
+<script src="/static/js/orders.js?v=20261206_orders192"></script>
+<script src="/static/js/fulfillment_workspace.js?v=20261205_fm56"></script>
 {% endblock %}

@@ -290,6 +290,18 @@ class OrderService:
                     "UPDATE miaoshou_orders SET track_status_name = ?, track_desc = ?, "
                     "track_time = ?, track_refreshed_at = ? WHERE id = ?",
                     (new_status, new_desc, new_time, now, int(order_id)))
+            # 履约包裹同步: 列表读包裹轨迹, 否则手动/自动刷新后显示不一致
+            try:
+                conn.execute(
+                    "UPDATE fm_packages SET "
+                    " track_status_name = (SELECT track_status_name FROM miaoshou_orders WHERE id = ?),"
+                    " track_desc = (SELECT track_desc FROM miaoshou_orders WHERE id = ?),"
+                    " track_time = (SELECT track_time FROM miaoshou_orders WHERE id = ?),"
+                    " updated_at = ?"
+                    " WHERE order_sn = (SELECT order_sn FROM miaoshou_orders WHERE id = ?)",
+                    (int(order_id), int(order_id), int(order_id), now, int(order_id)))
+            except Exception:
+                pass
             conn.commit()
         finally:
             conn.close()

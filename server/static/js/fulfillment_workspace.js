@@ -1053,7 +1053,38 @@
     }
     const m = document.getElementById("accountingModal");
     if (m) m.style.display = "flex";
+    const hint = document.getElementById("accountingHint");
+    if (hint) hint.innerHTML = "";
+    // 打开弹窗即展示并复制该月在线链接
+    refreshAccountingLink(true);
   }
+
+  /* 展示 + 复制该月子表在线链接 (doCopy=true 时一并写入剪贴板) */
+  async function refreshAccountingLink(doCopy) {
+    const box = document.getElementById("accountingLink");
+    if (!box) return;
+    const month = (document.getElementById("accountingMonth").value || "").trim()
+      || new Date().toISOString().slice(0, 7);
+    box.innerHTML = `<div style="font-size:0.72rem; color:#94a3b8;">获取在线链接…</div>`;
+    let url = "";
+    try {
+      const r = await fetch(`/api/fulfillment/accounting/feishu-url?month=${encodeURIComponent(month)}`);
+      const b = await r.json();
+      url = (b && b.data && b.data.url) || "";
+    } catch (e) {}
+    if (!url) {
+      box.innerHTML = `<div style="font-size:0.72rem; color:#94a3b8;">该月暂无在线链接</div>`;
+      return;
+    }
+    const copied = doCopy ? (copyTextSync(url) || false) : false;
+    box.innerHTML = `<div class="feishu-link-chip" title="点击复制链接"
+        data-url="${url}" onclick="copyFeishuUrl(this.dataset.url)">${url}</div>
+      <div style="font-size:0.7rem; color:#94a3b8; margin-top:5px;">
+        ${copied ? "链接已复制" : "点击地址复制"}</div>`;
+  }
+
+  window.refreshAccountingLink = refreshAccountingLink;
+  window.copyFeishuUrl = window.copyFeishuUrl || function () {};
 
   function closeAccountingModal() {
     const m = document.getElementById("accountingModal");
@@ -1141,11 +1172,6 @@
       if (preUrl && newTab && !newTab.closed) {
         try { newTab.location.href = preUrl; } catch (e) {}
       }
-      let copiedEarly = false;
-      if (preUrl) {
-        copiedEarly = copyTextSync(preUrl);
-        try { if (!copiedEarly && navigator.clipboard) { await navigator.clipboard.writeText(preUrl); copiedEarly = true; } } catch (e) {}
-      }
 
       const res = await fetch("/api/fulfillment/accounting/feishu-export", {
         method: "POST",
@@ -1155,21 +1181,14 @@
       const body = await res.json();
       if (!res.ok || body.code !== 0) throw new Error(body.detail || body.msg || "导出失败");
       const d = body.data || {};
-      let copied = copiedEarly ? "（链接已复制）" : "";
-      if (d.url && !copiedEarly) {
-        const syncOk = copyTextSync(d.url);
-        let asyncOk = false;
-        try { if (navigator.clipboard) { await navigator.clipboard.writeText(d.url); asyncOk = true; } } catch (e) {}
-        copied = (syncOk || asyncOk) ? "（链接已复制）" : "（复制失败，请手动复制）";
-      }
-      hint.innerHTML = `✅ ${d.month} → 子表「${d.sheet}」：新增 ${d.appended} 行，更新 ${d.updated || 0} 行，未变 ${d.skipped} 行 ${copied}` +
-        (d.url ? `<br><a href="${d.url}" target="_blank" style="color:#2563eb;">${d.url}</a>` +
-                 ` <button type="button" onclick="copyFeishuUrl('${d.url}')" style="border:0;background:transparent;color:#2563eb;cursor:pointer;font-size:0.78rem;">📋 再复制</button>` : "");
+      hint.innerHTML = `<div style="font-size:0.78rem; color:#0f172a; font-weight:600;">
+          ✅ ${d.month}「${d.sheet}」新增 ${d.appended} / 更新 ${d.updated || 0}</div>`;
+      if (d.url) refreshAccountingLink(false);
       // 兜底: 页签被拦截或早期链接为空时, 用最终链接再开一次
       if (d.url && (!newTab || newTab.closed)) {
         try { window.open(d.url, "_blank"); } catch (e) {}
       }
-      showToast(body.msg + copied, "success");
+      showToast(body.msg, "success");
     } catch (e) {
       hint.innerText = "导出失败: " + e.message;
       if (newTab && !newTab.closed) { try { newTab.close(); } catch (err) {} }
@@ -1204,9 +1223,8 @@
   }
 
   function copyFeishuUrl(url) {
-    const ok = copyTextSync(url);
-    if (ok) showToast("链接已复制", "success");
-    else showToast("复制失败，请手动选择链接复制", "error");
+    const ok = copyTextSync(url) || false;
+    showToast(ok ? "链接已复制" : "复制失败，请手动复制", ok ? "success" : "error");
   }
 
   window.copyFeishuUrl = copyFeishuUrl;
