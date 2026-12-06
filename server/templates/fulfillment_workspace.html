@@ -276,8 +276,8 @@
         onchange="importCustomerBill(this)">
       <span class="copy-split-top">
         <button class="btn btn-primary btn-sm" type="button" id="orderSyncBtn"
-          aria-label="简易同步近 1 日订单"
-          onclick="quickSyncOrders()"
+          aria-label="只拉取近 1 日待发货订单"
+          onclick="simplePullOrders()"
           style="padding:5px 14px;">同步 ▾</button>
         <span class="copy-split-menu">
           <button type="button" class="copy-split-item" onclick="quickSyncOrders()">简易</button>
@@ -677,6 +677,6 @@
   window.FM_CAN_EDIT = hasPerm('fulfillment:edit');
   window.FM_CAN_DELETE = hasPerm('fulfillment:delete');
 </script>
-<script src="/static/js/orders.js?v=20261206_orders192"></script>
+<script src="/static/js/orders.js?v=20261206_orders195"></script>
 <script src="/static/js/fulfillment_workspace.js?v=20261205_fm56"></script>
 {% endblock %}

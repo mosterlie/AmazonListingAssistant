@@ -2719,7 +2719,41 @@ function readSyncDays() {
   return el ? Number(el.value) : null;
 }
 
-/* 简易同步: 只从妙手拉近 1 日的订单并写入履约表, 不做轨迹/登记/邮件 */
+/* 简易拉取: 只从妙手拉近 1 日的「待发货」订单, 不写履约表、不刷轨迹、不做登记/邮件 */
+async function simplePullOrders() {
+  const btn = document.getElementById("orderSyncBtn");
+  const statuses = ["wait_seller_send"];
+  if (btn) { btn.disabled = true; btn.innerText = "⏳ 拉取中"; }
+  try {
+    const body = await orderApi("/api/orders/sync", {
+      method: "POST",
+      body: JSON.stringify({ statuses, days: 1 }),
+    });
+    const d = body.data || {};
+    let msg = `已拉取待发货：新增 ${d.inserted || 0} / 更新 ${d.updated || 0}`;
+    // 落库: 妙手缓存 → 履约订单/包裹, 否则列表刷不出新单
+    if (FM_VARIANT) {
+      try {
+        const fb = await orderApi("/api/fulfillment/orders/sync", {
+          method: "POST",
+          body: JSON.stringify({ days: 1, pull: false, order_sn: "", backfill_domestic: false }),
+        });
+        if (fb && fb.msg) msg += `；${fb.msg}`;
+      } catch (e) {
+        if (e.message === "未登录") throw e;
+        msg += `；落库失败: ${e.message}`;
+      }
+    }
+    showToast(msg, "success");
+    await loadOrders();
+  } catch (e) {
+    if (e.message !== "未登录") showToast("拉取失败: " + e.message, "error");
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerText = "同步 ▾"; }
+  }
+}
+
+/* 完整同步: 妙手拉取 + 写入履约表 + 刷新轨迹 (不做登记/邮件) */
 async function quickSyncOrders() {
   const btn = document.getElementById("orderSyncBtn");
   const statuses = ["unpaid", "wait_confirmed", "wait_seller_send", "wait_receiver_confirm",
@@ -2760,7 +2794,7 @@ async function quickSyncOrders() {
   } catch (e) {
     if (e.message !== "未登录") showToast("同步失败: " + e.message, "error");
   } finally {
-    if (btn) { btn.disabled = false; btn.innerText = "同步"; }
+    if (btn) { btn.disabled = false; btn.innerText = "同步 ▾"; }
   }
 }
 
