@@ -1,12 +1,11 @@
 """每日订单同步 (OrderDailySyncService)
 
-每日 02:00 (可配) 自动执行, 覆盖近 N 天 (默认 30 天), 等价于页面「同步」按钮的完整链路:
-  1. 妙手订单包裹同步        OrderService.sync_orders(days)
-  2. 初岛运单轨迹刷新        OrderService.refresh_tracks(ids)
-  3. 佐川官网轨迹补全        OrderService.apply_sagawa_tracks(ids)
-     (未签收的佐川单号自动查官网; 配達完了 → 运单状态置「派送妥投」)
-  4. 履约订单/包裹同步       FulfillmentService.sync_from_miaoshou(days, pull=False)
-  5. 发货文档回补 + 登记判定  ShipDocService.backfill_domestic / mark_registration
+每日 02:00 (可配) 自动执行, 覆盖近 N 天 (默认 30 天), 与页面「自定义同步」完全同流程:
+  1. 妙手订单同步            OrderService.sync_orders(days)          (8 个状态)
+  2. 履约订单/包裹落库        FulfillmentService.sync_from_miaoshou(days, pull=False)
+  3. 初岛运单轨迹刷新         OrderService.refresh_tracks(ids)
+  4. 发货文档回补 + 登记判定   ShipDocService.backfill_domestic / mark_registration
+  5. 邮件同步                MailIngestService.run(with_local=True)
 
 配置存 system_settings (order_daily_sync_*):
   enabled / time / days / sagawa_limit
@@ -88,7 +87,7 @@ class OrderDailySyncService:
             print(f"[OrderDailySync] {msg}", flush=True)
 
         try:
-            # 1) 妙手同步
+            # 1) 妙手同步 (与「自定义同步」一致: 8 个状态)
             progress(f"① 妙手同步近 {days} 天订单…")
             sync = OrderService.sync_orders(days=days, on_progress=progress)
             ids = sync.get("ids") or []
@@ -98,55 +97,77 @@ class OrderDailySyncService:
                                             "ids": len(ids)}
             progress(f"① 妙手完成: 拉取 {sync.get('fetched', 0)} / 涉及 {len(ids)} 单")
 
-            # 2) 初岛轨迹
+            # 2) 履约订单/包裹落库 (先落库, 与自定义一致)
+            try:
+                progress("② 写入履约订单…")
+                from server.services.fulfillment_service import FulfillmentService
+                fm = FulfillmentService.sync_from_miaoshou(days=days, pull=False, username="system")
+                summary["steps"]["fulfillment"] = {"orders": fm.get("orders", 0),
+                                                   "packages": fm.get("packages", 0)}
+                progress(f"② 履约完成: {fm.get('orders', 0)} 单 / {fm.get('packages', 0)} 包裹")
+
+                # 与 /api/fulfillment/orders/sync 一致: 缺运单号的用店小秘回填 + 刷新发货时限
+                try:
+                    from server.services.dxm_order_service import DxmOrderService as _Dxm
+                    bf = _Dxm.backfill_missing_tracking(limit=20)
+                    summary["steps"]["fulfillment"]["tracking_backfilled"] = bf.get("filled", 0)
+                    progress(f"② 运单号回填 {bf.get('filled', 0)} 单")
+                except Exception as exc:
+                    summary["steps"]["fulfillment"]["backfill_error"] = str(exc)
+                try:
+                    from server.services.dxm_order_service import DxmOrderService as _Dxm2
+                    pending = FulfillmentService.pending_order_sns(limit=20)
+                    dl = _Dxm2.refresh_deadlines(pending) if pending else {}
+                    summary["steps"]["fulfillment"]["deadline_updated"] = dl.get("updated", 0)
+                    progress(f"② 发货时限更新 {dl.get('updated', 0)} 单")
+                except Exception as exc:
+                    summary["steps"]["fulfillment"]["deadline_error"] = str(exc)
+            except Exception as exc:
+                summary["steps"]["fulfillment"] = {"error": f"{exc.__class__.__name__}: {exc}"}
+                progress(f"② 履约同步失败: {exc}")
+
+            # 3) 初岛轨迹 (与自定义一致: 逐单刷新)
             if ids:
-                progress(f"② 刷新初岛轨迹 {len(ids)} 单…")
+                progress(f"③ 刷新初岛轨迹 {len(ids)} 单…")
                 tracks = OrderService.refresh_tracks(ids)
                 summary["steps"]["chudao"] = {"refreshed": len(tracks.get("refreshed") or []),
                                               "failed": len(tracks.get("failed") or [])}
-                progress(f"② 初岛完成: 成功 {summary['steps']['chudao']['refreshed']} / "
+                progress(f"③ 初岛完成: 成功 {summary['steps']['chudao']['refreshed']} / "
                          f"失败 {summary['steps']['chudao']['failed']}")
             else:
                 summary["steps"]["chudao"] = {"refreshed": 0, "failed": 0}
 
-            # 3) 佐川官网轨迹 (配達完了自动置派送妥投)
-            if ids:
-                progress("③ 查询佐川官网轨迹…")
-                sg = OrderService.apply_sagawa_tracks(ids, limit=cfg["sagawa_limit"])
-                summary["steps"]["sagawa"] = sg
-                progress(f"③ 佐川完成: 命中 {sg.get('queried', 0)} 单 / "
-                         f"签收 {sg.get('delivered', 0)} / 更新 {sg.get('updated', 0)}")
-            else:
-                summary["steps"]["sagawa"] = {"checked": 0}
-
-            # 4) 履约订单/包裹
+            # 4) 发货文档: 回补国内单号 + 在线登记判定 (轨迹刷新之后)
             try:
-                progress("④ 同步履约订单…")
-                from server.services.fulfillment_service import FulfillmentService
-                fm = FulfillmentService.sync_from_miaoshou(days=days, pull=False,
-                                                           username="system")
-                summary["steps"]["fulfillment"] = {"orders": fm.get("orders", 0),
-                                                   "packages": fm.get("packages", 0)}
-                progress(f"④ 履约完成: {fm.get('orders', 0)} 单 / {fm.get('packages', 0)} 包裹")
-            except Exception as exc:
-                summary["steps"]["fulfillment"] = {"error": f"{exc.__class__.__name__}: {exc}"}
-                progress(f"④ 履约同步失败: {exc}")
-
-            # 5) 发货文档: 回补国内单号 + 在线登记判定
-            try:
-                progress("⑤ 读取发货文档…")
+                progress("④ 读取发货文档…")
                 from server.services.ship_doc_service import ShipDocService
                 dom = ShipDocService.backfill_domestic(limit=200)
                 reg = ShipDocService.mark_registration()
                 summary["steps"]["ship_doc"] = {
                     "domestic_backfilled": dom.get("updated", 0),
                     "registered_missing": reg.get("missing", 0),
+                    "incomplete": reg.get("incomplete", 0),
                     "error": dom.get("error") or reg.get("error") or "",
                 }
-                progress(f"⑤ 发货文档: 回补 {dom.get('updated', 0)} 单 / "
-                         f"未登记 {reg.get('missing', 0)} 单")
+                progress(f"④ 发货文档: 回补 {dom.get('updated', 0)} 单 / "
+                         f"未登记 {reg.get('missing', 0)} 单 / 缺信息 {reg.get('incomplete', 0)} 单")
             except Exception as exc:
                 summary["steps"]["ship_doc"] = {"error": f"{exc.__class__.__name__}: {exc}"}
+                progress(f"④ 发货文档失败: {exc}")
+
+            # 5) 邮件同步 (自定义弹窗默认勾选)
+            try:
+                progress("⑤ 同步邮件…")
+                from server.services.mail_ingest_service import MailIngestService
+                ml = MailIngestService.run(limit=200, with_local=True)
+                summary["steps"]["mail"] = {"ok": bool(ml.get("ok")),
+                                            "inserted": ml.get("inserted", 0),
+                                            "skipped": ml.get("skipped", 0),
+                                            "error": ml.get("error", "")}
+                progress(f"⑤ 邮件完成: 新增 {ml.get('inserted', 0)} 封")
+            except Exception as exc:
+                summary["steps"]["mail"] = {"error": f"{exc.__class__.__name__}: {exc}"}
+                progress(f"⑤ 邮件同步失败: {exc}")
 
             summary["ok"] = True
         except Exception as exc:

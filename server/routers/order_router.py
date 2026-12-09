@@ -825,7 +825,7 @@ def sync_orders(payload: OrderSyncSchema,
     return {"code": 0, "msg": msg, "data": data}
 
 
-@router.post("/daily-sync", summary="手动执行每日同步 (妙手同步+轨迹+佐川, 需「订单同步」权限)")
+@router.post("/daily-sync", summary="手动执行每日同步 (与自定义同步同流程, 需「订单同步」权限)")
 def run_daily_sync(days: int = Query(0, ge=0, le=365, description="覆盖近 N 天, 0=用默认配置"),
                    user: dict = Depends(require_perm("order:sync"))):
     from server.services.order_daily_sync_service import OrderDailySyncService
@@ -837,8 +837,10 @@ def run_daily_sync(days: int = Query(0, ge=0, le=365, description="覆盖近 N �
         return {"code": 1, "msg": f"同步失败: {data.get('error') or '中断'}", "data": data}
     steps = data.get("steps") or {}
     msg = (f"同步完成(近{data.get('days')}天): 妙手 {steps.get('miaoshou', {}).get('fetched', 0)} 条, "
+           f"履约 {steps.get('fulfillment', {}).get('orders', 0)} 单, "
            f"初岛轨迹 {steps.get('chudao', {}).get('refreshed', 0)} 单, "
-           f"佐川命中 {steps.get('sagawa', {}).get('queried', 0)} 单(签收 {steps.get('sagawa', {}).get('delivered', 0)})")
+           f"回补 {steps.get('ship_doc', {}).get('domestic_backfilled', 0)} 单, "
+           f"邮件 {steps.get('mail', {}).get('inserted', 0)} 封")
     return {"code": 0, "msg": msg, "data": data}
 
 
