@@ -14,3 +14,6 @@ psutil>=5.9.0
 # ── 桌面助手 (unified_app.py 统一版 / sellfox_ad_gui.py 广告独立版) ──
 # pywebview: 原生窗口 + 系统 WebView (Windows 通过 pythonnet 调 WebView2)
 pywebview>=5.0.0
+
+# ── 店小秘类目属性 schema 解析 (执行其下发的 UMD JS 包) ──
+quickjs>=1.19.0

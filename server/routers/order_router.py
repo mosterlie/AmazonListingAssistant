@@ -813,6 +813,7 @@ def download_order_doc(doc_id: int, user: dict = Depends(get_current_user)):
 @router.post("/sync", summary="从妙手同步订单包裹 (需「订单同步」权限)")
 def sync_orders(payload: OrderSyncSchema,
                 user: dict = Depends(require_perm("order:sync"))):
+    print(f"[OrderSync] 路由进入: days={payload.days} statuses={len(payload.statuses or DEFAULT_STATUSES)}", flush=True)
     statuses = payload.statuses or DEFAULT_STATUSES
     valid = {s["value"] for s in STATUS_OPTIONS}
     bad = [s for s in statuses if s not in valid]
@@ -820,7 +821,8 @@ def sync_orders(payload: OrderSyncSchema,
         raise HTTPException(status_code=400, detail=f"未知状态: {bad}")
     try:
         data = OrderService.sync_orders(statuses=statuses, days=payload.days,
-                                        max_packages=payload.max_packages)
+                                        max_packages=payload.max_packages,
+                                        on_progress=lambda m: print(f"[OrderSync] {m}", flush=True))
     except MiaoshouApiError as exc:
         raise HTTPException(status_code=502, detail=f"妙手API调用失败: {exc}")
     msg = (f"同步完成: 拉取 {data['fetched']} 条, 新增 {data['inserted']}, "

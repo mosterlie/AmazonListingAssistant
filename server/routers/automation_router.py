@@ -4,6 +4,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from server.services.erp_bridge import ERPBridgeService
+from server.services.dxm_api_publish import publish_product_via_api
 from server.services.deepseek_service import DeepSeekService
 from server.services.rbac_service import require_perm
 
@@ -28,7 +29,7 @@ def _run_publish_in_thread(product_id: int):
         _publish_tasks[product_id] = {
             "running": True, "done": False,
             "success": False, "msg": "",
-            "logs": ["🚀 后台线程已启动，正在连接 CDP 浏览器..."],
+            "logs": ["🚀 后台线程已启动，正在准备上件..."],
             "seen": 0,
             "started_at": time.time()
         }
@@ -41,7 +42,19 @@ def _run_publish_in_thread(product_id: int):
                 state["logs"].append(line)
 
     try:
-        res = ERPBridgeService.publish_product_to_erp(product_id, log_callback=on_log)
+        # 上件模式：api（默认，直连店小秘保存接口）| browser（旧的页面自动化，兜底用）
+        mode = "api"
+        try:
+            from server.database import get_setting
+            mode = (get_setting("publish_mode", "api") or "api").strip().lower()
+        except Exception:
+            pass
+        if mode == "browser":
+            on_log("⚙️ 上件模式：浏览器自动化（publish_mode=browser）")
+            res = ERPBridgeService.publish_product_to_erp(product_id, log_callback=on_log)
+        else:
+            on_log("⚙️ 上件模式：直连接口（不打开页面）")
+            res = publish_product_via_api(product_id, log_callback=on_log)
         with _task_lock:
             state = _publish_tasks.get(product_id, {})
             state["running"] = False
@@ -79,7 +92,7 @@ def publish_product(product_id: int, user: dict = Depends(require_perm("publish:
             "done": False,
             "success": False,
             "msg": "",
-            "logs": ["🚀 后台线程已启动，正在连接 CDP 浏览器..."],
+            "logs": ["🚀 后台线程已启动，正在准备上件..."],
             "seen": 0,
             "started_at": time.time()
         }

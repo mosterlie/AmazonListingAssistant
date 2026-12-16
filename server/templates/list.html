@@ -292,7 +292,7 @@
         <div>
           <h3 id="publishModalTitle" style="margin:0; font-size:1.15rem; color:#166534; font-weight:700;">店小秘 ERP 自动化上件执行中</h3>
           <div style="font-size:0.82rem; color:#15803d; margin-top:2px;">
-            正在通过原生 CDP 协议接管浏览器执行表单填充与图片装配
+            正在执行上件（默认直连店小秘保存接口，不打开浏览器）
           </div>
         </div>
       </div>
@@ -710,11 +710,57 @@ async function viewProductDetail(productId) {
           </table>
         </div>
       </div>
+
+      <!-- 5. 类目属性 (录入页按分类自动加载并存库的动态属性) -->
+      <div class="detail-section">
+        <div class="detail-section-title">🏷️ 5. 类目属性 (按产品分类动态加载)</div>
+        <div id="detailCategoryAttrs">
+          <div style="color:#64748b; font-size:0.82rem;">⏳ 正在加载类目属性...</div>
+        </div>
+      </div>
     `;
 
     body.innerHTML = html;
+    loadDetailCategoryAttrs(productId);
   } catch (err) {
     body.innerHTML = `<div style="color:#dc2626; padding:20px;">系统异常: ${err.message}</div>`;
+  }
+}
+
+/** 详情页：拉取已保存的类目属性并用中文标签渲染 */
+async function loadDetailCategoryAttrs(productId) {
+  const box = document.getElementById("detailCategoryAttrs");
+  if (!box) return;
+  const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, ch => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]
+  ));
+  try {
+    const res = await fetch(`/api/products/${productId}/category-attributes`);
+    const result = await res.json();
+    if (result.code !== 0 || !result.data) {
+      box.innerHTML = `<div style="color:#b45309; font-size:0.82rem;">类目属性获取失败: ${esc(result.msg || result.detail || "未知错误")}</div>`;
+      return;
+    }
+    const data = result.data || {};
+    const rows = data.rows || [];
+    if (!rows.length) {
+      box.innerHTML = '<div style="color:#64748b; font-size:0.82rem;">该商品还没有保存类目属性。在「录入/编辑」页填写产品分类后，会自动加载并随商品一起保存。</div>';
+      return;
+    }
+    box.innerHTML = `
+      ${data.node_path ? `<div style="font-size:0.76rem; color:#64748b; margin-bottom:10px;">类目节点：<code style="background:#f1f5f9; padding:1px 6px; border-radius:4px;">${esc(data.node_path)}</code></div>` : ""}
+      <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:10px 18px;">
+        ${rows.map(row => `
+          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:8px 10px;">
+            <div style="font-size:0.72rem; color:#64748b; margin-bottom:2px;">
+              ${esc(row.label_zh || row.label || row.path)}
+              ${row.label_zh && row.label ? `<span style="color:#94a3b8;"> ${esc(row.label)}</span>` : ""}
+            </div>
+            <div style="font-size:0.86rem; color:#0f172a; font-weight:600; word-break:break-word;">${esc(row.display)}</div>
+          </div>`).join("")}
+      </div>`;
+  } catch (e) {
+    box.innerHTML = `<div style="color:#b45309; font-size:0.82rem;">类目属性加载失败: ${esc(e.message)}</div>`;
   }
 }
 

@@ -81,28 +81,41 @@
       </div>
     </div>
 
-    <!-- 产品分类 (层级用 › 分隔，上件时自动逐级选择店小秘类目) -->
-    <div class="form-group" style="margin-top:14px;">
-      <label class="form-label">
+  </div>
+</div>
+
+<!-- 2. 产品分类卡片 (独立区域, 动态属性直接展示在该字段下方) -->
+<div class="form-card">
+  <div class="card-header">
+    <div class="card-title">
+      <div class="card-title-icon">2</div>
+      <span>产品分类</span>
+    </div>
+    <span class="tag-badge" style="background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe;">输入分类后自动加载该类目的属性</span>
+  </div>
+  <div class="card-body">
+    <div class="form-group" style="margin-bottom:0;">
+      <label class="form-label required">
         产品分类
-        <span style="font-weight:400; color:var(--text-muted); font-size:0.78rem;">(层级用 › 分隔，上件时自动逐级选择店小秘类目)</span>
+        <span style="font-weight:400; color:var(--text-muted); font-size:0.78rem;">(层级用 › 分隔，也可只填末级名称)</span>
       </label>
-      <input type="text" class="form-input" id="categoryNameInput" placeholder="如: 産業・研究開発用品›物流・保管用品›はしご・脚立›はしご">
+      <input type="text" class="form-input" id="categoryNameInput" placeholder="如: 産業・研究開発用品›物流・保管用品›はしご・脚立›はしご" oninput="scheduleCategoryAttrLoad()" onchange="scheduleCategoryAttrLoad()" onblur="scheduleCategoryAttrLoad()">
+      <div style="margin-top:6px; display:flex; align-items:center; gap:8px;">
+        <div id="categoryAttrHint" style="font-size:0.76rem; color:var(--text-muted);">填写/修改分类后会自动加载该类目的必填属性。</div>
+        <button class="btn btn-outline btn-sm" type="button" onclick="loadCategoryAttributes(true)" style="padding:2px 8px; font-size:0.72rem;" title="重新加载类目属性">🔄 重载属性</button>
+      </div>
     </div>
 
-    <!-- 售卖形式 (拆分为独立字段，单选样式，同店小秘) -->
-    <div class="form-group" style="margin-top:14px;">
-      <label class="form-label required">售卖形式</label>
-      <div style="display:flex; gap:24px; align-items:center; margin-top:6px;">
-        <label class="radio-label" style="font-weight:600; cursor:pointer;">
-          <input type="radio" name="saleTypeRadio" value="variation" checked>
-          <span>多变体 (多变种)</span>
-        </label>
-        <label class="radio-label" style="font-weight:600; cursor:pointer;">
-          <input type="radio" name="saleTypeRadio" value="single">
-          <span>单品</span>
+    <!-- 类目属性 (随分类自动加载, 直接展示在分类字段下方) -->
+    <div id="categoryAttrSection" style="display:none; margin-top:16px; border-top:1px dashed #e2e8f0; padding-top:12px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:10px;">
+        <span class="tag-badge" id="categoryAttrBadge" style="background:#f0fdf4; color:#15803d; border-color:#bbf7d0;">-</span>
+        <label style="font-size:0.78rem; color:var(--text-muted); cursor:pointer; display:flex; align-items:center; gap:4px;">
+          <input type="checkbox" id="categoryAttrShowAll" onchange="renderCategoryAttrs()"> 显示全部字段
         </label>
       </div>
+      <div id="categoryAttrBody" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:14px 18px;"></div>
+      <div id="categoryAttrEmpty" style="display:none; padding:14px; color:var(--text-muted); font-size:0.85rem; background:#f8fafc; border:1px dashed #e2e8f0; border-radius:8px;"></div>
     </div>
   </div>
 </div>
@@ -111,7 +124,7 @@
 <div class="form-card">
   <div class="card-header">
     <div class="card-title">
-      <div class="card-title-icon">2</div>
+      <div class="card-title-icon">3</div>
       <span>商品链接</span>
     </div>
     <span class="tag-badge" style="background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe;">粘贴源链接自动识别 1688 / 拼多多</span>
@@ -146,7 +159,7 @@
 <div class="form-card">
   <div class="card-header">
     <div class="card-title">
-      <div class="card-title-icon">3</div>
+      <div class="card-title-icon">4</div>
       <span>产品信息</span>
     </div>
     <span class="tag-badge" style="background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe;">对标店小秘产品信息规范</span>
@@ -166,7 +179,7 @@
 <div class="form-card">
   <div class="card-header">
     <div class="card-title">
-      <div class="card-title-icon">4</div>
+      <div class="card-title-icon">5</div>
       <span>产品属性 (Amazon 核心属性)</span>
     </div>
     <span class="tag-badge" style="background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe;">对标店小秘 Amazon 属性规范</span>
@@ -263,7 +276,7 @@
 <div class="form-card">
   <div class="card-header">
     <div class="card-title">
-      <div class="card-title-icon">5</div>
+      <div class="card-title-icon">6</div>
       <span>产品图片 (主图与附图)</span>
     </div>
     <span class="tag-badge" style="background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe;">对标 Amazon 图库标准</span>
@@ -310,12 +323,27 @@
 <div class="form-card">
   <div class="card-header">
     <div class="card-title">
-      <div class="card-title-icon">6</div>
+      <div class="card-title-icon">7</div>
       <span>变体属性设定 (颜色 & 尺寸)</span>
     </div>
     <span style="font-size:0.85rem; color:var(--text-muted);">每项默认展示 5 个输入框，不足可点击右侧 ➕ 新增，空值自动忽略，提交以 “-” 拼接</span>
   </div>
   <div class="card-body">
+    <!-- 售卖形式 (拆分单选, 与店小秘一致; 放在变种主题上方) -->
+    <div class="form-group" style="margin-bottom:20px; max-width:420px;">
+      <label class="form-label required">售卖形式</label>
+      <div style="display:flex; gap:24px; align-items:center; margin-top:6px;">
+        <label class="radio-label" style="font-weight:600; cursor:pointer;">
+          <input type="radio" name="saleTypeRadio" value="variation" checked>
+          <span>多变体 (多变种)</span>
+        </label>
+        <label class="radio-label" style="font-weight:600; cursor:pointer;">
+          <input type="radio" name="saleTypeRadio" value="single">
+          <span>单品</span>
+        </label>
+      </div>
+    </div>
+
     <!-- 第一个字段：变种主题 (Variation Theme) -->
     <div class="form-group" style="margin-bottom:20px; max-width:420px;">
       <label class="form-label required">变种主题 (Variation Theme)</label>
@@ -360,7 +388,7 @@
 <div class="form-card">
   <div class="card-header">
     <div class="card-title">
-      <div class="card-title-icon">7</div>
+      <div class="card-title-icon">8</div>
       <span>变体 SKU 图片录入 (按属性维度快捷配置)</span>
     </div>
     <!-- 维度切换开关 -->
@@ -389,7 +417,7 @@
 <div class="form-card">
   <div class="card-header">
     <div class="card-title">
-      <div class="card-title-icon">8</div>
+      <div class="card-title-icon">9</div>
       <span>变体明细表格与精准配置</span>
       <span class="tag-badge" id="variationCountBadge" style="background:#f1f5f9; color:#475569; border:none; margin-left:8px;">0 个组合</span>
     </div>
@@ -484,7 +512,7 @@
 <div class="form-card">
   <div class="card-header">
     <div class="card-title" style="display:flex; align-items:center; gap:8px;">
-      <div class="card-title-icon">9</div>
+      <div class="card-title-icon">10</div>
       <span>描述信息 (商品描述 / 五点描述)</span>
       <button class="btn btn-outline btn-sm js-view-prompt" data-mode="bullets" type="button" style="flex-shrink:0; padding:2px 8px; font-size:0.72rem; color:#475569; border-color:#cbd5e1; background:#f8fafc;" title="查看五点描述生成使用的大模型提示词">📝</button>
     </div>
@@ -579,7 +607,7 @@
 <div class="form-card">
   <div class="card-header">
     <div class="card-title">
-      <div class="card-title-icon">10</div>
+      <div class="card-title-icon">11</div>
       <span>运输信息 (Shipping Information)</span>
     </div>
     <span class="tag-badge" style="background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe;">对标店小秘 Amazon 运输标准</span>
@@ -598,7 +626,7 @@
 <div class="form-card">
   <div class="card-header">
     <div class="card-title">
-      <div class="card-title-icon">11</div>
+      <div class="card-title-icon">12</div>
       <span>关键词信息 (Keywords)</span>
     </div>
     <span class="tag-badge" style="background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe;">对标店小秘 Amazon 关键词标准</span>

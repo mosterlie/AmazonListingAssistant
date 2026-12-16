@@ -46,6 +46,8 @@ class ProductCreateSchema(BaseModel):
     brand: Optional[str] = Field("", description="品牌")
     category_name: Optional[str] = Field("", description="产品分类")
     category_type: Optional[str] = Field("", description="平台推荐产品类型代码 (如 LITTER_BOX)")
+    category_node_path: Optional[str] = Field("", description="店小秘类目节点路径 (nodePathId, 建品/属性绑定用)")
+    category_attrs: Optional[Dict[str, Any]] = Field(default_factory=dict, description="类目动态属性值 {属性路径: 值}")
     model_number: Optional[str] = Field("", description="品番・型番(型号)")
     model_name: Optional[str] = Field("", description="モデル名(型号名称)")
     product_identifier: Optional[str] = Field("", description="商品标识 (标题翻译内容提炼成的一个中文词)")

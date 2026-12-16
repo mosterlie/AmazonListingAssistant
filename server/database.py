@@ -112,6 +112,11 @@ def init_db():
         cursor.execute("ALTER TABLE product_items ADD COLUMN category_name TEXT DEFAULT '';")
     if "category_type" not in existing_items_cols:
         cursor.execute("ALTER TABLE product_items ADD COLUMN category_type TEXT DEFAULT '';")
+
+    if "category_node_path" not in existing_items_cols:
+        cursor.execute("ALTER TABLE product_items ADD COLUMN category_node_path TEXT DEFAULT '';")
+    if "category_attrs_json" not in existing_items_cols:
+        cursor.execute("ALTER TABLE product_items ADD COLUMN category_attrs_json TEXT DEFAULT '{}';")
     if "amazon_link" not in existing_items_cols:
         cursor.execute("ALTER TABLE product_items ADD COLUMN amazon_link TEXT DEFAULT '';")
     if "source_link" not in existing_items_cols:

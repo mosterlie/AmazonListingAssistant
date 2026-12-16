@@ -61,6 +61,30 @@ class MiaoshouService:
         return app_id, app_secret
 
     @staticmethod
+    def check_reachable(timeout: int = 5) -> tuple:
+        """快速探测妙手域名能否解析（DNS 挂起时 30s 才失败，这里限制在 timeout 内）
+
+        返回 (ok, detail)。用线程包住 getaddrinfo：DNS 卡住时超时返回，不阻塞调用方。
+        """
+        import concurrent.futures as _cf
+        import socket as _socket
+        from urllib.parse import urlparse as _urlparse
+
+        host = _urlparse(MIAOSHOU_BASE_URL).hostname or ""
+        pool = _cf.ThreadPoolExecutor(max_workers=1)
+        fut = pool.submit(_socket.getaddrinfo, host, 443, 0, _socket.SOCK_STREAM)
+        try:
+            fut.result(timeout=timeout)
+            ok, detail = True, host
+        except _cf.TimeoutError:
+            ok, detail = False, f"DNS 解析 {host} 超过 {timeout}s 未返回"
+        except Exception as exc:  # noqa: BLE001
+            ok, detail = False, f"DNS 解析 {host} 失败: {exc}"
+        finally:
+            pool.shutdown(wait=False)
+        return ok, detail
+
+    @staticmethod
     def call(path: str, body: Optional[dict] = None,
              max_retries: int = 3, timeout: int = 30) -> Dict[str, Any]:
         """签名调用妙手开放平台 (POST JSON + 3次重试间隔2s)"""

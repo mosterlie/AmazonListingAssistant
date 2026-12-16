@@ -5,7 +5,7 @@ from typing import Optional, Dict, Any
 from fastapi import APIRouter, HTTPException, Query, Request, Depends
 from server.models.product_schemas import ProductCreateSchema, GenerateMatrixRequest
 from server.services.product_service import ProductService
-from server.dependencies import get_current_user_from_request
+from server.dependencies import get_current_user, get_current_user_from_request
 from server.services.rbac_service import require_perm
 
 router = APIRouter(prefix="/api/products", tags=["商品维护"])
@@ -37,6 +37,35 @@ async def get_product_filter_options():
     """返回已录入商品的店铺、品牌与维护人列表，用于前端筛选器下拉菜单"""
     opts = ProductService.get_filter_options()
     return {"code": 0, "msg": "获取成功", "data": opts}
+
+
+@router.post("/category-attributes", summary="按产品分类加载该类目的动态属性表单 (店小秘 schema)")
+async def load_category_attributes(request: Request,
+                                     user: Dict[str, Any] = Depends(get_current_user)):
+    """录入页输入/修改「产品分类」时调用：解析分类 → 拉取店小秘该类目的属性定义
+
+    请求体: {"category_name": "产业›物流›…›はしご", "site": "JP"}
+    返回:   {"code":0,"data":{"category":{...},"groups":[...],"suggested":[...]}}
+    """
+    from server.services.dxm_category_service import describe as describe_category
+
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="请求体必须为 JSON")
+
+    name = (body.get("category_name") or "").strip()
+    node_path = (body.get("node_path") or "").strip()
+    site = (body.get("site") or "JP").strip()
+    if not name and not node_path:
+        return {"code": 400, "msg": "请先填写产品分类", "data": None}
+    try:
+        data = describe_category(name, site, node_path=node_path)
+    except ValueError as ve:
+        return {"code": 400, "msg": str(ve), "data": None}
+    except Exception as exc:  # noqa: BLE001 - 网络/登录态/引擎问题统一提示
+        return {"code": 500, "msg": f"类目属性加载失败: {exc}", "data": None}
+    return {"code": 0, "msg": "加载成功", "data": data}
 
 
 @router.post("/ai-prompt", summary="查看 AI 字段当前使用的 Ollama 提示词")
@@ -479,6 +508,21 @@ async def list_parent_skus():
         return {"code": 0, "msg": "获取成功", "data": [dict(r) for r in rows]}
     finally:
         conn.close()
+
+
+@router.get("/{product_id}/category-attributes", summary="商品已保存的类目属性 (中文标签, 详情页展示)")
+async def get_product_category_attributes(product_id: int,
+                                          user: Dict[str, Any] = Depends(get_current_user)):
+    """读取商品保存的 category_node_path / category_attrs，用类目 schema 翻译成中文标签"""
+    from server.services.dxm_category_service import attr_rows
+
+    product = ProductService.get_product_by_id(product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail=f"ID 为 {product_id} 的商品不存在")
+    node_path = product.get("category_node_path") or ""
+    attrs = product.get("category_attrs") or {}
+    return {"code": 0, "msg": "获取成功",
+            "data": {"node_path": node_path, "rows": attr_rows(node_path, attrs)}}
 
 
 @router.get("/{product_id}", summary="获取商品详情")

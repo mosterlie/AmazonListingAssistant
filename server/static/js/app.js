@@ -1732,6 +1732,10 @@ async function saveProduct() {
 
   // 产品属性
   const category_name = document.getElementById("categoryNameInput")?.value.trim() || "";
+  // 分类已填写但属性还没加载完时，先补一次加载（拿到 node_path 才能带上属性）
+  if ((category_name || categoryAttrState.node_path) && !categoryAttrState.groups.length) {
+    try { await loadCategoryAttributes(true, categoryAttrState.node_path || ""); } catch (e) { console.warn("类目属性加载失败", e); }
+  }
   const model_number = document.getElementById("modelNumberInput")?.value.trim() || "";
   const model_name = document.getElementById("modelNameInput")?.value.trim() || "";
   const item_length = parseFloat(document.getElementById("itemLengthInput")?.value) || 0;
@@ -1854,7 +1858,9 @@ async function saveProduct() {
     identifier_translation,
     brand: document.getElementById("brandInput")?.value.trim() || "",
     category_name,
-    category_type: "LITTER_BOX",
+    category_node_path: categoryAttrState.node_path || "",
+    category_attrs: collectCategoryAttrs(),
+    category_type: categoryAttrState.category?.productType || "LITTER_BOX",
     model_number,
     model_name,
     item_length,
@@ -2040,6 +2046,11 @@ async function loadProductForEdit(productId) {
     // 3. 产品属性
     const categoryNameInp = document.getElementById("categoryNameInput");
     if (categoryNameInp) categoryNameInp.value = p.category_name || "";
+    // 编辑模式：按库里的类目节点加载属性并回填（比按名称匹配更稳）
+    if (p.category_node_path || (p.category_name || "").trim()) {
+      loadCategoryAttributes(true, p.category_node_path || "")
+        .then(() => setCategoryAttrValues(p.category_attrs || {}));
+    }
     const modelNumInp = document.getElementById("modelNumberInput");
     if (modelNumInp) modelNumInp.value = p.model_number || "";
     const modelNameInp = document.getElementById("modelNameInput");
@@ -2799,6 +2810,13 @@ document.addEventListener("DOMContentLoaded", async () => {
   // 商品链接输入联动: Amazon 链接跳转按钮显隐 (源链接由模板 oninput 直接绑定)
   const amazonLinkInp = document.getElementById("amazonLinkInput");
   if (amazonLinkInp) amazonLinkInp.addEventListener("input", updateAmazonLinkBadge);
+
+  // 类目属性：分类输入变化后自动加载该类目的属性定义
+  const catInputEl = document.getElementById("categoryNameInput");
+  if (catInputEl) {
+    catInputEl.addEventListener("change", scheduleCategoryAttrLoad);
+    catInputEl.addEventListener("blur", scheduleCategoryAttrLoad);
+  }
 });
 
 /**
@@ -2978,3 +2996,258 @@ function showPromptModal(mode, promptText) {
   document.addEventListener("scroll", hide, true);
   window.addEventListener("blur", hide);
 })();
+
+/* ═══════════════ 类目属性：按「产品分类」自动加载店小秘类目 schema ═══════════════ */
+window.categoryAttrState = {
+  loading: false,
+  lastQuery: "",
+  lastNode: "",
+  node_path: "",
+  category: null,
+  groups: [],
+  suggested: new Set(),
+  values: {},
+  original: {}
+};
+let categoryAttrTimer = null;
+
+function catAttrEsc(v) {
+  return String(v == null ? "" : v).replace(/[&<>"']/g, ch => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]
+  ));
+}
+
+function setCategoryAttrHint(text, color) {
+  const hint = document.getElementById("categoryAttrHint");
+  if (!hint) return;
+  hint.textContent = text;
+  hint.style.color = color || "var(--text-muted)";
+}
+
+function hideCategoryAttrCard() {
+  // 分类卡片常驻，只折叠下面的属性区域
+  const section = document.getElementById("categoryAttrSection");
+  if (section) section.style.display = "none";
+}
+
+function scheduleCategoryAttrLoad() {
+  clearTimeout(categoryAttrTimer);
+  categoryAttrTimer = setTimeout(() => loadCategoryAttributes(), 900);
+}
+
+async function loadCategoryAttributes(force = false, nodePath = "") {
+  const name = (document.getElementById("categoryNameInput")?.value || "").trim();
+  const node = (nodePath || "").trim();
+  if (!name && !node) {
+    categoryAttrState.node_path = "";
+    categoryAttrState.category = null;
+    categoryAttrState.groups = [];
+    categoryAttrState.suggested = new Set();
+    categoryAttrState.lastQuery = "";
+    categoryAttrState.lastNode = "";
+    categoryAttrState.values = {};
+    categoryAttrState.original = {};
+    hideCategoryAttrCard();
+    setCategoryAttrHint("填写/修改分类后会自动加载该类目的必填属性。");
+    return;
+  }
+  if (categoryAttrState.loading) return;
+  if (!force && name === categoryAttrState.lastQuery && node === categoryAttrState.lastNode) return;
+
+  categoryAttrState.loading = true;
+  setCategoryAttrHint("正在加载类目属性…", "#2563eb");
+  try {
+    const res = await fetch("/api/products/category-attributes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ category_name: name, node_path: node, site: "JP" })
+    });
+    const result = await res.json();
+    if (result.code !== 0 || !result.data) {
+      setCategoryAttrHint(result.msg || result.detail || "类目属性加载失败", "#b91c1c");
+      hideCategoryAttrCard();
+      return;
+    }
+    const data = result.data;
+    const prevNode = categoryAttrState.node_path;
+    categoryAttrState.node_path = data.node_path || "";
+    categoryAttrState.category = data.category || null;
+    categoryAttrState.groups = data.groups || [];
+    categoryAttrState.suggested = new Set(data.suggested || []);
+    categoryAttrState.lastQuery = name;
+    categoryAttrState.lastNode = node;
+    if (prevNode !== categoryAttrState.node_path) categoryAttrState.values = {};
+    renderCategoryAttrs();
+    const reqCount = categoryAttrState.suggested.size;
+    const leafWarn = data.category && data.category.leaf === false ? "（该分类仍有子类，请确认）" : "";
+    setCategoryAttrHint(
+      `已识别类目「${data.category?.name || ""}」，该类目必填属性 ${reqCount} 项${leafWarn}`,
+      "#15803d"
+    );
+  } catch (e) {
+    setCategoryAttrHint("类目属性加载失败: " + e.message, "#b91c1c");
+  } finally {
+    categoryAttrState.loading = false;
+  }
+}
+
+function collectCategoryAttrs() {
+  const out = {};
+  const rendered = new Set();
+  document.querySelectorAll("#categoryAttrBody [data-path]").forEach(el => {
+    rendered.add(el.dataset.path);
+    const val = (el.value ?? "").toString();
+    if (val === "") return;
+    // 单位字段：对应的数值没填就不提交单位（避免只存一个孤立的 centimeters）
+    if (el.dataset.path.endsWith(".unit")) {
+      const pairPath = el.dataset.path.replace(/\.unit$/, ".value");
+      const pairEl = document.querySelector(`#categoryAttrBody [data-path="${pairPath}"]`);
+      if (!pairEl || (pairEl.value || "") === "") return;
+    }
+    out[el.dataset.path] = el.dataset.type === "boolean" ? (val === "true") : val;
+  });
+  // 未渲染出来的历史属性（例如之前保存过、但当前模式看不到的可选项）原样保留，避免编辑保存时丢字段
+  Object.entries(categoryAttrState.original || {}).forEach(([key, value]) => {
+    if (!rendered.has(key) && out[key] === undefined) out[key] = value;
+  });
+  return out;
+}
+
+function setCategoryAttrValues(attrs) {
+  const saved = { ...(attrs || {}) };
+  categoryAttrState.original = saved;
+  categoryAttrState.values = { ...saved };
+
+  // 已存属性里只要有一项不在默认必填集里，就自动勾选「显示全部字段」，保证都能看到并修改
+  const suggested = categoryAttrState.suggested || new Set();
+  const extra = Object.keys(saved).filter(path =>
+    !suggested.has(path) && !path.endsWith(".unit") &&
+    !path.endsWith(".marketplace_id") && !path.endsWith(".language_tag")
+  );
+  if (extra.length) {
+    const box = document.getElementById("categoryAttrShowAll");
+    if (box) box.checked = true;
+  }
+  renderCategoryAttrs();
+}
+
+function buildCategoryAttrControl(field, value, isUnit) {
+  const current = value == null ? "" : String(value);
+  const opts = field.options || [];
+  if (field.type === "boolean" || (opts.length && typeof opts[0] === "boolean")) {
+    const list = opts.length ? opts : [false, true];
+    const sel = document.createElement("select");
+    sel.className = "form-select";
+    sel.style.cssText = isUnit ? "width:auto; min-width:118px; max-width:48%" : "flex:1; min-width:0; width:auto";
+    sel.setAttribute("data-path", field.path);
+    sel.dataset.type = "boolean";
+    sel.innerHTML = '<option value="">请选择</option>' + list.map(o => {
+      const s = String(o);
+      const text = (field.option_labels || {})[s] || s;
+      return `<option value="${catAttrEsc(s)}"${s === current ? " selected" : ""}>${catAttrEsc(text)}</option>`;
+    }).join("");
+    return sel;
+  }
+  if (opts.length) {
+    const sel = document.createElement("select");
+    sel.className = "form-select";
+    sel.style.cssText = isUnit ? "width:auto; min-width:118px; max-width:48%" : "flex:1; min-width:0; width:auto";
+    sel.setAttribute("data-path", field.path);
+    sel.dataset.type = field.type || "string";
+    // 只有「单位」在单选项时才自动选中（如日本站长宽高的 centimeters）；普通枚举不代选
+    const only = (isUnit && opts.length === 1) ? String(opts[0]) : "";
+    const picked = current || only;
+    sel.title = (field.option_labels || {})[picked] || picked || "";
+    sel.innerHTML = '<option value="">请选择</option>' + opts.map(o => {
+      const s = String(o);
+      const text = (field.option_labels || {})[s] || s;
+      return `<option value="${catAttrEsc(s)}"${s === picked ? " selected" : ""}>${catAttrEsc(text)}</option>`;
+    }).join("");
+    return sel;
+  }
+  const inp = document.createElement("input");
+  inp.className = "form-input";
+  inp.type = (field.type === "number" || field.type === "integer") ? "number" : "text";
+  inp.style.cssText = isUnit ? "width:auto; min-width:118px; max-width:48%" : "flex:1; min-width:0; width:auto";
+  inp.setAttribute("data-path", field.path);
+  inp.dataset.type = field.type || "string";
+  inp.value = current;
+  if (field.max_length) inp.maxLength = field.max_length;
+  return inp;
+}
+
+function buildCategoryAttrField(field, unitField, values) {
+  const box = document.createElement("div");
+  const label = document.createElement("label");
+  label.className = "form-label";
+  label.style.cssText = "font-size:0.8rem; margin-bottom:4px; display:block;";
+
+  const title = document.createElement("span");
+  title.textContent = field.label_zh || field.label || field.path;
+  label.appendChild(title);
+  if (field.required) {
+    const star = document.createElement("span");
+    star.textContent = " *";
+    star.style.color = "#ef4444";
+    label.appendChild(star);
+  }
+  if (field.label && field.label_zh) {
+    const jp = document.createElement("span");
+    jp.textContent = field.label;
+    jp.style.cssText = "font-weight:400; color:var(--text-muted); font-size:0.72rem; margin-left:6px;";
+    label.appendChild(jp);
+  }
+  box.appendChild(label);
+
+  const row = document.createElement("div");
+  row.style.cssText = "display:flex; gap:6px; align-items:center;";
+  row.appendChild(buildCategoryAttrControl(field, values[field.path], false));
+  if (unitField) row.appendChild(buildCategoryAttrControl(unitField, values[unitField.path], true));
+  box.appendChild(row);
+  return box;
+}
+
+function renderCategoryAttrs() {
+  const section = document.getElementById("categoryAttrSection");
+  const body = document.getElementById("categoryAttrBody");
+  const emptyEl = document.getElementById("categoryAttrEmpty");
+  const badge = document.getElementById("categoryAttrBadge");
+  if (!section || !body) return;
+
+  // 重渲染前先收回当前已填的值（勾选「显示全部字段」会触发重渲染）
+  if (body.children.length) {
+    categoryAttrState.values = { ...categoryAttrState.values, ...collectCategoryAttrs() };
+  }
+
+  const groups = categoryAttrState.groups || [];
+  if (!groups.length) { section.style.display = "none"; return; }
+
+  const showAll = !!document.getElementById("categoryAttrShowAll")?.checked;
+  const values = categoryAttrState.values || {};
+  body.innerHTML = "";
+
+  // 所有分组摊平到同一个网格：分组多为一两个字段，按组换行会非常浪费纵向空间
+  let rendered = 0;
+  groups.forEach(group => {
+    const units = {};
+    (group.fields || []).forEach(f => { if (f.kind === "unit" && f.unit_of) units[f.unit_of] = f; });
+    (group.fields || []).forEach(field => {
+      if (field.kind === "unit") return;
+      if (!showAll && !categoryAttrState.suggested.has(field.path)) return;
+      body.appendChild(buildCategoryAttrField(field, units[field.path], values));
+      rendered += 1;
+    });
+  });
+
+  section.style.display = "";
+  if (!rendered) {
+    if (emptyEl) {
+      emptyEl.style.display = "block";
+      emptyEl.textContent = "该类目没有额外必填属性，可勾选右上角「显示全部字段」查看可选项。";
+    }
+    if (badge) badge.textContent = "无必填项";
+  } else {
+    if (emptyEl) emptyEl.style.display = "none";
+    if (badge) badge.textContent = `属性 ${rendered} 项`;
+  }
+}

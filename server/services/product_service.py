@@ -421,7 +421,7 @@ class ProductService:
                 is_parent, parent_sku, sku,
                 store_account, brand, title, sale_type,
                 model_number, model_name, product_identifier, title_translation, identifier_translation,
-                category_name, category_type,
+                category_name, category_type, category_node_path, category_attrs_json,
                 item_length, item_width, item_height, item_dim_unit,
                 package_length, package_width, package_height, package_dim_unit,
                 package_weight, package_weight_unit,
@@ -432,12 +432,12 @@ class ProductService:
                 fulfillment_channel, search_terms,
                 amazon_link, source_link,
                 status, created_by, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
             """, (
                 1, parent_sku, parent_sku,
                 data.store_account or "", data.brand or "", data.title or "", data.sale_type or "variation",
                 data.model_number or "", data.model_name or "", data.product_identifier or "", data.title_translation or "", data.identifier_translation or "",
-                data.category_name or "", data.category_type or "",
+                data.category_name or "", data.category_type or "", data.category_node_path or "", json.dumps(data.category_attrs or {}, ensure_ascii=False),
                 float(data.item_length or 0.0), float(data.item_width or 0.0), float(data.item_height or 0.0), data.item_dimension_unit or "cm",
                 float(data.package_length or 0.0), float(data.package_width or 0.0), float(data.package_height or 0.0), data.package_dimension_unit or "cm",
                 float(data.package_weight or 0.0), data.package_weight_unit or "kg",
@@ -599,6 +599,8 @@ class ProductService:
                     identifier_translation = ?,
                     category_name = ?,
                     category_type = ?,
+                    category_node_path = ?,
+                    category_attrs_json = ?,
                     item_length = ?,
                     item_width = ?,
                     item_height = ?,
@@ -630,7 +632,7 @@ class ProductService:
                     parent_sku, parent_sku,
                     data.store_account or "", data.brand or "", data.title or "", data.sale_type or "variation",
                     data.model_number or "", data.model_name or "", data.product_identifier or "", data.title_translation or "", data.identifier_translation or "",
-                    data.category_name or "", data.category_type or "",
+                    data.category_name or "", data.category_type or "", data.category_node_path or "", json.dumps(data.category_attrs or {}, ensure_ascii=False),
                     float(data.item_length or 0.0), float(data.item_width or 0.0), float(data.item_height or 0.0), data.item_dimension_unit or "cm",
                     float(data.package_length or 0.0), float(data.package_width or 0.0), float(data.package_height or 0.0), data.package_dimension_unit or "cm",
                     float(data.package_weight or 0.0), data.package_weight_unit or "kg",
@@ -650,7 +652,7 @@ class ProductService:
                     id, is_parent, parent_sku, sku,
                     store_account, brand, title, sale_type,
                     model_number, model_name, product_identifier, title_translation, identifier_translation,
-                    category_name, category_type,
+                    category_name, category_type, category_node_path, category_attrs_json,
                     item_length, item_width, item_height, item_dim_unit,
                     package_length, package_width, package_height, package_dim_unit,
                     package_weight, package_weight_unit,
@@ -661,12 +663,12 @@ class ProductService:
                     fulfillment_channel, search_terms,
                     amazon_link, source_link,
                     status, created_by, created_at, updated_at
-                ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
                 """, (
                     product_id, parent_sku, parent_sku,
                     data.store_account or "", data.brand or "", data.title or "", data.sale_type or "variation",
                     data.model_number or "", data.model_name or "", data.product_identifier or "", data.title_translation or "", data.identifier_translation or "",
-                    data.category_name or "", data.category_type or "",
+                    data.category_name or "", data.category_type or "", data.category_node_path or "", json.dumps(data.category_attrs or {}, ensure_ascii=False),
                     float(data.item_length or 0.0), float(data.item_width or 0.0), float(data.item_height or 0.0), data.item_dimension_unit or "cm",
                     float(data.package_length or 0.0), float(data.package_width or 0.0), float(data.package_height or 0.0), data.package_dimension_unit or "cm",
                     float(data.package_weight or 0.0), data.package_weight_unit or "kg",
@@ -843,6 +845,7 @@ class ProductService:
                 product["variant_dimension_images"] = json.loads(product.get("variant_dimension_images_json") or "{}")
                 product["bullet_points"] = json.loads(product.get("bullet_points_json") or "[]")
                 product["chinese_translations"] = json.loads(product.get("chinese_translations_json") or "[]")
+                product["category_attrs"] = json.loads(product.get("category_attrs_json") or "{}")
 
                 # 查询变体子记录 (is_parent = 0)
                 cursor.execute("""
