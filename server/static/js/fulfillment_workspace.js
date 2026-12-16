@@ -1098,6 +1098,127 @@
     window.location.href = `/api/fulfillment/accounting/export?month=${encodeURIComponent(month)}`;
   }
 
+  /* ───────── 核算统计 (按在线表格模板口径从本地库汇总) ───────── */
+  function escHtml(v) {
+    return String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function money(v) {
+    return Number(v || 0).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  async function openAccountingStats() {
+    const modal = document.getElementById("accountingStatsModal");
+    if (!modal) return;
+    modal.style.display = "flex";
+    const month = (document.getElementById("accountingMonth")?.value || "").trim()
+      || new Date().toISOString().slice(0, 7);
+    await loadAccountingStats(month);
+  }
+  window.openAccountingStats = openAccountingStats;
+
+  function closeAccountingStats() {
+    const modal = document.getElementById("accountingStatsModal");
+    if (modal) modal.style.display = "none";
+  }
+  window.closeAccountingStats = closeAccountingStats;
+
+  async function loadAccountingStats(month) {
+    const body = document.getElementById("accountingStatsBody");
+    const sub = document.getElementById("accountingStatsSub");
+    sub.innerText = `${month} · 按在线表格模板汇总…`;
+    body.innerHTML = `<div style="text-align:center; padding:40px; color:#94a3b8;">⏳ 正在汇总…</div>`;
+    try {
+      const r = await fetch(`/api/fulfillment/accounting/feishu-stats?month=${encodeURIComponent(month)}`);
+      const b = await r.json();
+      if (!r.ok || b.code !== 0) throw new Error(b.detail || b.msg || "统计失败");
+      const d = b.data || {};
+      const t = d.totals || {};
+      sub.innerText = `${d.month} · 子表「${d.sheet_title || ""}」口径 · ${d.count} 单`;
+      const cards = [
+        ["订单数", `${d.count} 单`, "#0f172a"],
+        ["订单金额", `¥${money(t.amount)}`, "#0f172a"],
+        ["订单收益", `¥${money(t.income)}`, "#16a34a"],
+        ["采购成本", `¥${money(t.cost)}`, "#334155"],
+        ["运费", `¥${money(t.freight)}`, "#334155"],
+        ["其他扣费", `¥${money(t.other)}`, "#334155"],
+        ["广告费", `¥${money(t.ad)}`, "#334155"],
+        ["利润", `¥${money(t.profit)}`, Number(t.profit) < 0 ? "#dc2626" : "#2563eb"],
+      ].map(([k, v, c]) => `<div style="border:1px solid var(--border); border-radius:8px; padding:8px 10px; background:#fff;">
+          <div style="font-size:0.7rem; color:#94a3b8;">${k}</div>
+          <div style="font-size:1rem; font-weight:800; color:${c};">${v}</div>
+        </div>`).join("");
+      const warn = (d.warnings || []).length
+        ? `<div style="margin-top:10px; padding:8px 10px; background:#fffbeb; border:1px solid #fde68a;
+             border-radius:8px; font-size:0.74rem; color:#92400e;">
+             ⚠️ 提示 ${d.warning_count} 项：${(d.warnings || []).slice(0, 8).map(w =>
+               `${escHtml(w.order_sn)} ${escHtml(w.field)}`).join("；")}${d.warning_count > 8 ? " …" : ""}
+           </div>` : "";
+      const rows = (d.rows || []).map(x => `<tr>
+          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${escHtml(x.date)}</td>
+          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${escHtml(x.order_sn)}</td>
+          <td style="padding:4px 6px; border-bottom:1px solid #f1f5f9; text-align:center;">${
+            x.pic ? `<img src="${escHtml(x.pic)}" loading="lazy" referrerpolicy="no-referrer"
+              style="width:36px; height:36px; object-fit:cover; border-radius:4px; border:1px solid #e2e8f0;"
+              onerror="this.style.visibility='hidden'">` : ""}</td>
+          <td title="${escHtml(x.sku)}" style="padding:6px 8px; border-bottom:1px solid #f1f5f9; vertical-align:middle;">
+            <div style="max-height:2.7em; overflow:hidden; white-space:normal; word-break:break-word;
+              overflow-wrap:anywhere; line-height:1.35;">${escHtml(x.sku)}</div></td>
+          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.amount)}</td>
+          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.income)}</td>
+          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.cost)}</td>
+          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.freight)}</td>
+          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.other)}</td>
+          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.ad)}</td>
+          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;
+             font-weight:700; color:${Number(x.profit) < 0 ? "#dc2626" : "#0f172a"};">${money(x.profit)}</td>
+        </tr>`).join("");
+      const th = (t, right) => `<th style="padding:7px 8px; white-space:nowrap; ${right ? "text-align:right;" : "text-align:left;"}">${t}</th>`;
+      body.innerHTML = `
+        <div style="display:flex; align-items:center; gap:8px; margin-bottom:10px;">
+          <label style="font-size:0.76rem; color:#64748b;">月份</label>
+          <input type="month" value="${escHtml(d.month)}" id="acStatsMonth" class="form-input"
+            style="padding:4px 8px; font-size:0.78rem; width:130px;"
+            onchange="loadAccountingStats(this.value)">
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:8px;">${cards}</div>
+        ${warn}
+        <div style="margin-top:12px; overflow:auto; max-height:46vh; border:1px solid var(--border); border-radius:8px;">
+          <table style="width:100%; min-width:1060px; border-collapse:collapse; font-size:0.76rem; color:#334155; table-layout:fixed;">
+            <colgroup>
+              <col style="width:96px;"><col style="width:150px;"><col style="width:56px;">
+              <col style="width:210px;"><col style="width:96px;"><col style="width:96px;">
+              <col style="width:92px;"><col style="width:92px;"><col style="width:92px;">
+              <col style="width:88px;"><col style="width:96px;">
+            </colgroup>
+            <thead>
+              <tr style="background:#deebf7; color:#1e3a5f; font-weight:700;">
+                ${th("下单日期")}${th("订单号")}${th("图片")}${th("sku")}
+                ${th("订单金额", 1)}${th("订单收益", 1)}${th("采购成本", 1)}${th("运费", 1)}
+                ${th("其他扣费", 1)}${th("广告费", 1)}${th("利润", 1)}
+              </tr>
+              <tr style="background:#deebf7; color:#1e3a5f; font-weight:800;">
+                <td style="padding:6px 8px;"></td><td style="padding:6px 8px;"></td>
+                <td style="padding:6px 8px;"></td><td style="padding:6px 8px;"></td>
+                <td style="padding:6px 8px; text-align:right; white-space:nowrap;">${money(t.amount)}</td>
+                <td style="padding:6px 8px; text-align:right; white-space:nowrap;">${money(t.income)}</td>
+                <td style="padding:6px 8px; text-align:right; white-space:nowrap;">${money(t.cost)}</td>
+                <td style="padding:6px 8px; text-align:right; white-space:nowrap;">${money(t.freight)}</td>
+                <td style="padding:6px 8px; text-align:right; white-space:nowrap;">${money(t.other)}</td>
+                <td style="padding:6px 8px; text-align:right; white-space:nowrap;">${money(t.ad)}</td>
+                <td style="padding:6px 8px; text-align:right; white-space:nowrap; color:${Number(t.profit) < 0 ? "#dc2626" : "#1e3a5f"};">${money(t.profit)}</td>
+              </tr>
+            </thead>
+            <tbody>${rows || `<tr><td colspan="11" style="text-align:center; padding:24px; color:#94a3b8;">暂无数据</td></tr>`}</tbody>
+          </table>
+        </div>`;
+    } catch (e) {
+      sub.innerText = "";
+      body.innerHTML = `<div style="text-align:center; padding:40px; color:#dc2626;">❌ ${escHtml(e.message)}</div>`;
+    }
+  }
+  window.loadAccountingStats = loadAccountingStats;
+
   window.openAccountingModal = openAccountingModal;
   window.closeAccountingModal = closeAccountingModal;
   window.doExportAccounting = doExportAccounting;

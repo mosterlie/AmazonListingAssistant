@@ -1055,6 +1055,8 @@ def init_db():
         ("mail_commission TEXT DEFAULT ''", "mail_commission"),
         ("mail_profit TEXT DEFAULT ''", "mail_profit"),
         ("bill_freight TEXT DEFAULT ''", "bill_freight"),
+        # 其他扣费: 核算时从利润中扣除 (列表可编辑)
+        ("other_fee TEXT DEFAULT ''", "other_fee"),
     ]:
         if _col_name not in _fm_order_cols:
             cursor.execute(f"ALTER TABLE fm_orders ADD COLUMN {_col_def};")

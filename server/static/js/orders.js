@@ -1287,7 +1287,7 @@ async function loadOrders() {
     page: orderState.page,
     page_size: orderState.page_size,
   });
-  tbody.innerHTML = `<tr><td colspan="20" style="text-align:center; padding:40px; color:var(--text-muted);">⏳ 加载中...</td></tr>`;
+  tbody.innerHTML = `<tr><td colspan="24" style="text-align:center; padding:40px; color:var(--text-muted);">⏳ 加载中...</td></tr>`;
   try {
     // 履约工作台: 列表数据来自履约模块 (fm_orders + 包裹/采购/发票/清关报税), 字段与订单管理同构
     const body = await orderApi((FM_VARIANT ? "/api/fulfillment/orders?" : "/api/orders?") + params.toString());
@@ -1304,7 +1304,7 @@ async function loadOrders() {
     renderOrderPager();
   } catch (e) {
     if (e.message !== "未登录") {
-      tbody.innerHTML = `<tr><td colspan="20" style="text-align:center; padding:40px; color:#dc2626;">
+      tbody.innerHTML = `<tr><td colspan="24" style="text-align:center; padding:40px; color:#dc2626;">
         ❌ 加载失败: ${escapeHtml(e.message)}</td></tr>`;
     }
   } finally {
@@ -1440,6 +1440,74 @@ function billFreightCell(o) {
     placeholder="-" title="运费：可直接输入，失焦或回车保存（不影响账单表）"
     onkeydown="if(event.key==='Enter'){this.blur();}"
     onblur="saveBillFreight(this)">`;
+}
+
+/* 其他扣费 (核算时从利润扣除; 列表可直接改) */
+function otherFeeDash(oid) {
+  return `<span class="fm-doc-none" title="其他扣费：未填（点击填写）"
+    data-oid="${Number(oid)}" style="cursor:pointer; font-size:0.76rem;"
+    onclick="startOtherFeeEdit(this)">-</span>`;
+}
+
+function otherFeeCell(o) {
+  const v = String((o && o.other_fee) || "").trim();
+  return `<input class="pp-input" type="number" step="0.01" min="0"
+    value="${escapeHtml(v)}" data-oid="${Number(o.id)}" data-old="${escapeHtml(v)}"
+    placeholder="-" title="其他扣费：失焦或回车保存（利润会扣除该金额）"
+    onkeydown="if(event.key==='Enter'){this.blur();}"
+    onblur="saveOtherFee(this)">`;
+}
+
+function startOtherFeeEdit(el) {
+  const oid = Number(el.dataset.oid || 0);
+  if (!oid) return;
+  const td = el.parentElement;
+  if (!td) return;
+  td.innerHTML = `<input class="pp-input" type="number" step="0.01" min="0"
+    data-oid="${oid}" data-old="" placeholder="-"
+    title="其他扣费：失焦或回车保存（Esc 取消）">`;
+  const input = td.querySelector("input");
+  input.onkeydown = (e) => {
+    if (e.key === "Enter") input.blur();
+    else if (e.key === "Escape") { input.dataset.old = "__cancel__"; input.blur(); }
+  };
+  input.onblur = () => {
+    if (input.dataset.old === "__cancel__") { td.innerHTML = otherFeeDash(oid); return; }
+    saveOtherFee(input);
+  };
+  input.focus();
+}
+
+async function saveOtherFee(el) {
+  const oid = Number(el.dataset.oid || 0);
+  if (!oid) return;
+  const td = el.parentElement;
+  const val = String(el.value || "").trim();
+  const old = String(el.dataset.old || "");
+  if (val === old) { el.value = old; return; }
+  if (val && !/^\d{1,8}(\.\d{1,2})?$/.test(val)) {
+    el.classList.add("err");
+    showToast("其他扣费需为数字（最多两位小数）", "error");
+    setTimeout(() => el.classList.remove("err"), 1500);
+    return;
+  }
+  el.classList.add("saving");
+  try {
+    const r = await orderApi(`/api/fulfillment/orders/${oid}/other-fee`, {
+      method: "POST", body: JSON.stringify({ other_fee: val }),
+    });
+    const saved = String((r.data && r.data.other_fee) || "");
+    if (!saved) { el.value = ""; el.dataset.old = ""; showToast("其他扣费已清空", "success"); return; }
+    el.value = saved;
+    el.dataset.old = saved;
+    showToast(`其他扣费已保存：${saved}`, "success");
+  } catch (e) {
+    el.value = old;
+    el.dataset.old = old;
+    if (e.message !== "未登录") showToast("保存失败: " + e.message, "error");
+  } finally {
+    el.classList.remove("saving");
+  }
 }
 
 function startBillFreightEdit(el) {
@@ -1786,7 +1854,7 @@ function copySplitBtn(orderId) {
 
 function renderOrderRows(tbody, rows) {
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="20" style="text-align:center; padding:40px; color:var(--text-muted);">
+    tbody.innerHTML = `<tr><td colspan="24" style="text-align:center; padding:40px; color:var(--text-muted);">
       🧾 暂无订单数据，点击右上角「🔄 批量更新」拉取</td></tr>`;
     syncOrderSelectionUI();
     return;
@@ -1838,6 +1906,7 @@ function renderOrderRows(tbody, rows) {
       <td style="text-align:center; white-space:nowrap; font-size:0.76rem;">${mailProfitCell(o)}</td>
       <td style="text-align:center; white-space:nowrap; font-size:0.76rem; color:#334155;">${purchasePriceCell(o)}</td>
       <td style="text-align:center; white-space:nowrap; font-size:0.76rem; color:#334155;">${billFreightCell(o)}</td>
+      <td style="text-align:center; white-space:nowrap; font-size:0.76rem; color:#334155;">${otherFeeCell(o)}</td>
       ${DOC_TYPES.map(dt => `<td class="doc-cell">${docCell(o, dt.key)}</td>`).join("")}
       <td style="text-align:center; padding:2px 2px;">
         <div style="display:flex; flex-direction:column; gap:2px; align-items:center;">
@@ -2815,6 +2884,10 @@ function openSyncModal() {
   renderSyncDayChips(1);
   document.getElementById("syncProgress").style.display = "none";
   document.getElementById("syncProgress").innerHTML = "";
+  ["syncWithTrack", "syncWithDomestic", "syncWithMail"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el && !el.dataset.touched) el.checked = true;
+  });
   document.getElementById("syncStartBtn").disabled = false;
   document.getElementById("syncStartBtn").innerText = "开始更新";
   syncDone = false;
@@ -2954,7 +3027,19 @@ function openDailySyncDetail(i) {
 /* 批量更新轨迹: 按批次调用 /api/orders/tracks/refresh, 进度写回弹窗 */
 async function refreshTracksInBatches(ids, progEl) {
   const list = (ids || []).slice(0, TRACK_MAX_PER_RUN);
-  if (!list.length) return "没有需要更新轨迹的订单";
+  if (!list.length) {
+    // 妙手同步返回 0 条时也不能跳过: 由后端兜底取近 30 天未签收订单
+    try {
+      const res = await orderApi("/api/orders/tracks/refresh", {
+        method: "POST", body: JSON.stringify({ ids: [] }),
+      });
+      const d = res.data || {};
+      return `轨迹更新完成（兜底）：成功 ${(d.refreshed || []).length} 单`;
+    } catch (e) {
+      if (e.message === "未登录") return "轨迹更新中断：登录已失效";
+      return "轨迹更新失败: " + e.message;
+    }
+  }
   let ok = 0, fail = 0;
   for (let i = 0; i < list.length; i += TRACK_BATCH_SIZE) {
     const chunk = list.slice(i, i + TRACK_BATCH_SIZE);
@@ -2962,7 +3047,7 @@ async function refreshTracksInBatches(ids, progEl) {
     if (progEl) progEl.innerHTML = `② 正在更新运单轨迹 ${done} / ${list.length} …`;
     try {
       const res = await orderApi("/api/orders/tracks/refresh", {
-        method: "POST", body: JSON.stringify({ ids: chunk }),
+        method: "POST", body: JSON.stringify({ ids: chunk, with_sagawa: true }),
       });
       const d = res.data || {};
       ok += (d.refreshed || []).length;

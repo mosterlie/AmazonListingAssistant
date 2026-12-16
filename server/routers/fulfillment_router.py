@@ -330,6 +330,17 @@ def accounting_feishu_images(payload: dict = Body(default={}), user: dict = EDIT
     return {"code": 0, "msg": f"补图完成：{data.get('filled', 0)} 张", "data": data}
 
 
+@router.get("/accounting/feishu-stats", summary="核算统计 (按在线表格模板口径汇总本地库)")
+def accounting_feishu_stats(month: str = Query("", max_length=7), user: dict = EDIT_DEP):
+    from server.services.feishu_sheet_service import FeishuSheetService
+    try:
+        return {"code": 0, "msg": "ok", "data": FeishuSheetService.stats_month(month)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:      # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"统计失败: {exc}")
+
+
 @router.get("/accounting/feishu-url", summary="获取某月飞书子表直达链接")
 def accounting_feishu_url(month: str = Query("", max_length=7), user: dict = EDIT_DEP):
     from server.services.feishu_sheet_service import FeishuSheetService
@@ -431,6 +442,19 @@ def update_order_bill_freight(order_id: int, payload: dict = Body(...),
     except Exception as exc:      # noqa: BLE001
         raise HTTPException(status_code=400, detail=str(exc))
     return {"code": 0, "msg": "运费已保存", "data": data}
+
+
+@router.post("/orders/{order_id}/other-fee", summary="工作台列表内联编辑其他扣费")
+def update_order_other_fee(order_id: int, payload: dict = Body(...),
+                           user: dict = EDIT_DEP):
+    try:
+        data = FulfillmentService.update_other_fee(
+            order_id, str(payload.get("other_fee") or ""))
+    except HTTPException:
+        raise
+    except Exception as exc:      # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"code": 0, "msg": "其他扣费已保存", "data": data}
 
 
 @router.post("/orders/{order_id}/purchase-price", summary="工作台列表内联编辑采购价")

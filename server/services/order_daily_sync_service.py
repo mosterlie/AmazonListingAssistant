@@ -89,7 +89,8 @@ class OrderDailySyncService:
         try:
             # 1) 妙手同步 (与「自定义同步」一致: 8 个状态)
             progress(f"① 妙手同步近 {days} 天订单…")
-            sync = OrderService.sync_orders(days=days, on_progress=progress)
+            sync = OrderService.sync_orders(days=days, on_progress=progress,
+                                           budget_s=300, max_retries=2)
             ids = sync.get("ids") or []
             summary["steps"]["miaoshou"] = {"fetched": sync.get("fetched", 0),
                                             "inserted": sync.get("inserted", 0),
@@ -126,16 +127,13 @@ class OrderDailySyncService:
                 summary["steps"]["fulfillment"] = {"error": f"{exc.__class__.__name__}: {exc}"}
                 progress(f"② 履约同步失败: {exc}")
 
-            # 3) 初岛轨迹 (与自定义一致: 逐单刷新)
-            if ids:
-                progress(f"③ 刷新初岛轨迹 {len(ids)} 单…")
-                tracks = OrderService.refresh_tracks(ids)
-                summary["steps"]["chudao"] = {"refreshed": len(tracks.get("refreshed") or []),
-                                              "failed": len(tracks.get("failed") or [])}
-                progress(f"③ 初岛完成: 成功 {summary['steps']['chudao']['refreshed']} / "
-                         f"失败 {summary['steps']['chudao']['failed']}")
-            else:
-                summary["steps"]["chudao"] = {"refreshed": 0, "failed": 0}
+            # 3) 初岛轨迹 (ids 为空时服务层自动兜底近 30 天未签收订单)
+            progress(f"③ 刷新初岛轨迹 (妙手同步 {len(ids)} 单)…")
+            tracks = OrderService.refresh_tracks(ids)
+            summary["steps"]["chudao"] = {"refreshed": len(tracks.get("refreshed") or []),
+                                          "failed": len(tracks.get("failed") or [])}
+            progress(f"③ 初岛完成: 成功 {summary['steps']['chudao']['refreshed']} / "
+                     f"失败 {summary['steps']['chudao']['failed']}")
 
             # 4) 发货文档: 回补国内单号 + 在线登记判定 (轨迹刷新之后)
             try:

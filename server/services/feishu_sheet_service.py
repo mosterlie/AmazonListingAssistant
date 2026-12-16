@@ -13,7 +13,7 @@ import json
 import threading
 import time
 from datetime import date, datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -27,10 +27,10 @@ from server.services.accounting_export_service import (
 
 API = "https://open.feishu.cn/open-apis"
 HEADERS = ["下单日期", "订单号", "图片", "sku", "订单金额", "订单收益", "采购成本",
-           "运费", "广告费", "利润", "发票", "优秀产品链接"]
-# 行内下标: 0日期 1订单号 2图片 3sku 4金额 5收益 6成本 7运费 8广告费 9利润 10发票 11链接
-ZERO_COLS = {"E": 4, "F": 5, "G": 6, "H": 7, "J": 9}   # 0 值标黄列 -> 下标
-LEFT_COLS = ("D", "L")                                  # sku / 优秀产品链接 左对齐
+           "运费", "其他扣费", "广告费", "利润", "发票", "优秀产品链接"]
+# 下标: 0日期 1订单号 2图片 3sku 4金额 5收益 6成本 7运费 8其他扣费 9广告费 10利润 11发票 12链接
+ZERO_COLS = {"E": 4, "F": 5, "G": 6, "H": 7, "I": 8, "J": 9, "K": 10}   # 0 值标黄列 -> 下标
+LEFT_COLS = ("D", "M")                                  # sku / 优秀产品链接 左对齐
 
 def _date_serial(text: str) -> int:
     """'2026-12-02' → Excel 日期序列号 (1899-12-30 起)"""
@@ -387,7 +387,8 @@ class FeishuSheetService:
         conn = get_db_connection()
         try:
             sql = ("SELECT o.id, o.order_sn, o.gmt_order, o.order_amount, o.purchase_price, "
-                   "o.bill_freight, o.mail_profit, o.order_status, o.order_status_text, "
+                   "o.bill_freight, IFNULL(o.other_fee, '') AS other_fee, o.mail_profit, "
+                   "o.order_status, o.order_status_text, "
                    "o.items_json FROM fm_orders o")
             params: List[Any] = []
             if month:
@@ -428,7 +429,8 @@ class FeishuSheetService:
             income = _round2(float(o["mail_profit"] or 0) / RATE)
             cost = _round2(float(o["purchase_price"] or 0))
             freight = _round2(float(o["bill_freight"] or 0))
-            profit = _round2(income - cost - freight)
+            other = _round2(float(o["other_fee"] or 0))
+            profit = _round2(income - cost - freight - other)
             sku_text = ",".join(skus)
             title = titles[0][:60] if titles else ""
             name = f"{sku_text}\n{title}" if title else sku_text
@@ -445,7 +447,7 @@ class FeishuSheetService:
                 "key": str(o["order_sn"] or "").strip(),
                 "row": [_date_serial((o["gmt_order"] or "")[:10]),
                         str(o["order_sn"] or ""), "",
-                        sku_cell, amount, income, cost, freight, 0, profit, "", ""],
+                        sku_cell, amount, income, cost, freight, other, 0, profit, "", ""],
                 "pic": pic,
             })
         return out
@@ -454,14 +456,15 @@ class FeishuSheetService:
     @staticmethod
     def _ensure_layout(sheet_token: str, sheet_id: str, last_row: int) -> None:
         end = max(last_row, 3)
-        FeishuSheetService.write_range(sheet_token, sheet_id, "A1:L1", [HEADERS])
+        FeishuSheetService.write_range(sheet_token, sheet_id, "A1:M1", [HEADERS])
         formula = lambda txt: {"type": "formula", "text": txt}
-        FeishuSheetService.write_range(sheet_token, sheet_id, "E2:J2", [[
+        FeishuSheetService.write_range(sheet_token, sheet_id, "E2:K2", [[
             formula(f"=SUM(E3:E{end})"), formula(f"=SUM(F3:F{end})"),
             formula(f"=SUM(G3:G{end})"), formula(f"=SUM(H3:H{end})"),
-            formula(f"=SUM(I3:I{end})"), formula("=F2-G2-H2-I2")]])
+            formula(f"=SUM(I3:I{end})"), formula(f"=SUM(J3:J{end})"),
+            formula("=F2-G2-H2-I2-J2")]])
         merged = FeishuSheetService.merged_rects(sheet_token, sheet_id)
-        for col_idx in (0, 1, 2, 3, 10, 11):       # A/B/C/D/K/L 与第2行合并
+        for col_idx in (0, 1, 2, 3, 11, 12):       # A/B/C/D/L/M 与第2行合并
             col = chr(ord("A") + col_idx)
             if (0, 1, col_idx, col_idx) in merged:
                 continue
@@ -471,14 +474,14 @@ class FeishuSheetService:
                 pass
 
         # hAlign: 0=左对齐 1=居中 2=右对齐; vAlign: 1=垂直居中
-        FeishuSheetService._style(sheet_token, f"{sheet_id}!A1:L2", {
+        FeishuSheetService._style(sheet_token, f"{sheet_id}!A1:M2", {
             "font": {"bold": True, "fontFamily": "宋体"},
             "backColor": "#DDEBF7", "hAlign": 1, "vAlign": 1})
-        FeishuSheetService._style(sheet_token, f"{sheet_id}!A3:L{end}", {
+        FeishuSheetService._style(sheet_token, f"{sheet_id}!A3:M{end}", {
             "vAlign": 1, "hAlign": 1, "font": {"fontFamily": "宋体"}})
         FeishuSheetService._style(sheet_token, f"{sheet_id}!D3:D{end}", {"hAlign": 0})
-        FeishuSheetService._style(sheet_token, f"{sheet_id}!L3:L{end}", {"hAlign": 0})
-        FeishuSheetService._style(sheet_token, f"{sheet_id}!E2:J{end}", {
+        FeishuSheetService._style(sheet_token, f"{sheet_id}!M3:M{end}", {"hAlign": 0})
+        FeishuSheetService._style(sheet_token, f"{sheet_id}!E2:K{end}", {
             "formatter": "#,##0.00"})
         FeishuSheetService._style(sheet_token, f"{sheet_id}!A3:A{end}", {
             "formatter": "yyyy/MM/dd"})
@@ -491,11 +494,30 @@ class FeishuSheetService:
 
     @staticmethod
     def _highlight_zeros(sheet_token: str, sheet_id: str, rows: List[List[Any]],
-                         start_row: int = 3) -> int:
-        """0 值单元格标黄, 返回处理数量"""
+                         start_row: int = 3, nonzero_bg: Optional[str] = None) -> int:
+        """0 值单元格标黄; 非 0 恢复为无填充 (backColor=null) 或指定底色, 按连续段批量设置"""
+        if nonzero_bg is None:
+            nonzero_bg = None
         count = 0
         for col, ci in ZERO_COLS.items():
+            cur: Any = None
             run_start = None
+
+            def flush(end_idx: int, is_zero: bool) -> None:
+                nonlocal count
+                if run_start is None or end_idx < run_start:
+                    return
+                # 非 0: 传 null 清除填充 (飞书不支持空串/transparent)
+                bg = "#FFF2CC" if is_zero else nonzero_bg
+                try:
+                    FeishuSheetService._style(
+                        sheet_token, f"{sheet_id}!{col}{run_start}:{col}{end_idx}",
+                        {"backColor": bg})
+                except Exception:
+                    pass
+                if is_zero:
+                    count += end_idx - run_start + 1
+
             for offset, r in enumerate(rows):
                 idx = start_row + offset
                 zero = False
@@ -504,20 +526,13 @@ class FeishuSheetService:
                         zero = float(str(r[ci]).replace(",", "") or 0) == 0
                     except Exception:
                         zero = False
-                if zero and run_start is None:
+                if zero != cur:
+                    if cur is not None:
+                        flush(idx - 1, bool(cur))
+                    cur = zero
                     run_start = idx
-                elif not zero and run_start is not None:
-                    count += idx - run_start
-                    FeishuSheetService._style(
-                        sheet_token, f"{sheet_id}!{col}{run_start}:{col}{idx - 1}",
-                        {"backColor": "#FFF2CC"})
-                    run_start = None
-            if run_start is not None:
-                end_idx = start_row + len(rows) - 1
-                count += end_idx - run_start + 1
-                FeishuSheetService._style(
-                    sheet_token, f"{sheet_id}!{col}{run_start}:{col}{end_idx}",
-                    {"backColor": "#FFF2CC"})
+            if cur is not None:
+                flush(start_row + len(rows) - 1, bool(cur))
         return count
 
     # ────────── 图片补齐 ──────────
@@ -575,7 +590,7 @@ class FeishuSheetService:
         if not sheet_id:
             return {"month": month, "filled": 0, "missing": 0, "msg": "子表不存在"}
 
-        rows = FeishuSheetService.read_values(sheet_token, sheet_id, "A3:L300")
+        rows = FeishuSheetService.read_values(sheet_token, sheet_id, "A3:M300")
         marked = FeishuSheetService._img_mark(sheet_id)   # 已补过图的最大行号
         filled = missing = 0
         last_filled = marked
@@ -602,6 +617,55 @@ class FeishuSheetService:
             set_setting(FeishuSheetService._img_mark_key(sheet_id), str(last_filled))
         print(f"🖼️ {month}: 补图 {filled} 张, 缺失 {missing} 张")
         return {"month": month, "filled": filled, "missing": missing}
+
+    @staticmethod
+    def stats_month(month: str = "") -> Dict[str, Any]:
+        """核算统计: 按在线表格同一模板口径 (_build_rows) 直接从本地库汇总, 不实时读在线文档"""
+        month = (month or datetime.now().strftime("%Y-%m")).strip()[:7]
+        title = month.replace("-", "")
+        items = FeishuSheetService._build_rows(month)
+        rows: List[Dict[str, Any]] = []
+        warnings: List[Dict[str, str]] = []
+        totals = {"amount": 0.0, "income": 0.0, "cost": 0.0, "freight": 0.0,
+                  "other": 0.0, "ad": 0.0, "profit": 0.0}
+        from datetime import timedelta
+        for it in items:
+            r = it["row"]
+            date_txt = str(r[0] or "")
+            try:
+                if date_txt and float(date_txt) > 20000:
+                    date_txt = (date(1899, 12, 30) + timedelta(days=int(float(date_txt)))).strftime("%Y-%m-%d")
+            except Exception:
+                pass
+            sku_raw = r[3]
+            if isinstance(sku_raw, list):
+                sku_txt = "".join(str(x.get("text", "")) for x in sku_raw if isinstance(x, dict))
+            else:
+                sku_txt = str(sku_raw or "")
+            item = {
+                "date": date_txt, "order_sn": str(r[1] or ""),
+                "pic": it.get("pic", "") or "",
+                "sku": sku_txt.replace("\n", " ").strip()[:80],
+                "amount": round(float(r[4] or 0), 2), "income": round(float(r[5] or 0), 2),
+                "cost": round(float(r[6] or 0), 2), "freight": round(float(r[7] or 0), 2),
+                "other": round(float(r[8] or 0), 2), "ad": round(float(r[9] or 0), 2),
+                "profit": round(float(r[10] or 0), 2),
+            }
+            rows.append(item)
+            for k in totals:
+                totals[k] = round(totals[k] + item[k], 2)
+            if item["cost"] == 0:
+                warnings.append({"order_sn": item["order_sn"], "field": "采购成本"})
+            if item["freight"] == 0:
+                warnings.append({"order_sn": item["order_sn"], "field": "运费"})
+            if item["profit"] < 0:
+                warnings.append({"order_sn": item["order_sn"], "field": "利润为负"})
+        return {
+            "month": month, "sheet_title": title,
+            "count": len(rows), "totals": totals,
+            "warnings": warnings[:50], "warning_count": len(warnings),
+            "rows": rows,
+        }
 
     @staticmethod
     def url_for_month(month: str = "") -> Dict[str, str]:
@@ -641,7 +705,7 @@ class FeishuSheetService:
             sheet_id = FeishuSheetService.get_or_create_sheet(sheet_token, title)
             existing = []
         else:
-            existing = FeishuSheetService.read_values(sheet_token, sheet_id, "A1:L300")
+            existing = FeishuSheetService.read_values(sheet_token, sheet_id, "A1:M300")
         seen = set()
         last_row = 2
         for idx, r in enumerate(existing, start=1):
@@ -667,7 +731,7 @@ class FeishuSheetService:
                 continue
             old = existing[r_idx - 1]
             changed = False
-            for ci in (0, 3, 4, 5, 6, 7, 8, 9):
+            for ci in (0, 3, 4, 5, 6, 7, 8, 9, 10):
                 if _norm_cell(old[ci] if len(old) > ci else "") != _norm_cell(it["row"][ci]):
                     changed = True
                     break
@@ -679,7 +743,7 @@ class FeishuSheetService:
             # 一次写入整块, 避免逐行请求
             block = [it["row"] for it in new_items]
             FeishuSheetService.write_range(
-                sheet_token, sheet_id, f"A{start}:L{start + len(block) - 1}", block)
+                sheet_token, sheet_id, f"A{start}:M{start + len(block) - 1}", block)
             # 图片: 随行写入 (顺序 + 节流, 已存在则跳过)
             tasks = [(start + i, it["pic"]) for i, it in enumerate(new_items)
                      if it.get("pic")]
@@ -697,11 +761,11 @@ class FeishuSheetService:
         if update_rows:
             for r_idx, row_vals in update_rows:
                 FeishuSheetService.write_range(sheet_token, sheet_id,
-                                               f"A{r_idx}:L{r_idx}", [row_vals])
+                                               f"A{r_idx}:M{r_idx}", [row_vals])
             print(f"♻️ {month}: 更新已有行 {len(update_rows)} 行")
 
         final_last = max(start + len(new_items) - 1, 2)
-        style_version = "v4"      # 样式逻辑变化时改这里, 强制重刷
+        style_version = "v5"      # 样式逻辑变化时改这里, 强制重刷 (v5: 增加其他扣费列)
         mark_key = f"feishu_style_mark_{sheet_id}"
         mark = f"{style_version}|{final_last}"
         try:
@@ -709,12 +773,13 @@ class FeishuSheetService:
                 FeishuSheetService._ensure_layout(sheet_token, sheet_id, final_last)
                 set_setting(mark_key, mark)
             all_rows = FeishuSheetService.read_values(
-                sheet_token, sheet_id, f"A3:L{max(final_last, 3)}")
+                sheet_token, sheet_id, f"A3:M{max(final_last, 3)}")
             n1 = FeishuSheetService._highlight_zeros(sheet_token, sheet_id, all_rows)
             summary = FeishuSheetService.read_values(
-                sheet_token, sheet_id, "A2:I2", render="FormattedValue")
+                sheet_token, sheet_id, "A2:K2", render="FormattedValue")
             n2 = FeishuSheetService._highlight_zeros(
-                sheet_token, sheet_id, summary, start_row=2) if summary else 0
+                sheet_token, sheet_id, summary, start_row=2,
+                nonzero_bg="#DDEBF7") if summary else 0
             print(f"🟨 {month}: 0 值标黄 {n1 + n2} 个单元格")
         except Exception as exc:
             print(f"⚠️ 飞书样式设置失败: {exc}")

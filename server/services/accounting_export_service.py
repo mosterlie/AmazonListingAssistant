@@ -1,10 +1,10 @@
 """核算导出 — AccountingExportService
 
 按腾讯文档《2026xx月已sold》的口径导出订单核算表:
-  列: 下单日期 | 图片 | sku | 订单金额 | 订单收益 | 采购成本 | 运费 | 广告费 | 利润 | 发票 | 优秀产品链接
+  列: 下单日期 | 图片 | sku | 订单金额 | 订单收益 | 采购成本 | 运费 | 其他扣费 | 广告费 | 利润 | 发票 | 优秀产品链接
   第 2 行 = 各明细行汇总 (SUM)
   明细: 订单收益 = 订单收益字段(mail_profit, 日元) / 24 (两位小数)
-        利润 = 订单收益 - 采购成本 - 运费 - 广告费(行内, 目前无数据为 0)
+        利润 = 订单收益 - 采购成本 - 运费 - 其他扣费 - 广告费(行内, 目前无数据为 0)
         已取消 / 已关闭 / 已退还 / 退款 的订单不导出
 """
 import io
@@ -25,7 +25,7 @@ CANCELLED_STATUSES = {"canceled", "cancelled", "cancel", "closed", "invalid", "v
                       "returned", "refunded", "refund"}
 CANCELLED_TEXT_KEYS = ("取消", "关闭", "作废", "退还", "退款")
 HEADERS = ["下单日期", "图片", "sku", "订单金额", "订单收益",
-           "采购成本", "运费", "广告费", "利润", "发票", "优秀产品链接"]
+           "采购成本", "运费", "其他扣费", "广告费", "利润", "发票", "优秀产品链接"]
 
 
 def _num(v: Any) -> float:
@@ -93,7 +93,8 @@ class AccountingExportService:
         try:
             all_rows = conn.execute(
                 "SELECT id, order_sn, gmt_order, purchase_date, order_amount, purchase_price, "
-                "bill_freight, items_json, mail_profit, order_status, order_status_text "
+                "bill_freight, IFNULL(other_fee, '') AS other_fee, items_json, mail_profit, "
+                "order_status, order_status_text "
                 "FROM fm_orders "
                 "WHERE gmt_order LIKE ? ORDER BY gmt_order", (month + "%",)).fetchall()
         finally:
@@ -115,8 +116,9 @@ class AccountingExportService:
             income = _round2(_num(o["mail_profit"]) / RATE)
             cost = _num(o["purchase_price"])
             freight = _num(o["bill_freight"])
+            other = _num(o["other_fee"])
             ad = 0.0
-            profit = _round2(income - cost - freight - ad)
+            profit = _round2(income - cost - freight - other - ad)
             date = (o["gmt_order"] or "")[:10]          # 下单日期 = 订单下单时间
             pic = ""
             try:
@@ -129,7 +131,8 @@ class AccountingExportService:
                 "date": date, "sku": sku, "title": title, "order_sn": o["order_sn"],
                 "pic": pic,
                 "amount": _round2(amount), "cny": income, "cost": _round2(cost),
-                "freight": _round2(freight), "ad": _round2(ad), "profit": profit,
+                "freight": _round2(freight), "other": _round2(other),
+                "ad": _round2(ad), "profit": profit,
             })
         return out
 
@@ -160,16 +163,17 @@ class AccountingExportService:
         total_income = _round2(sum(r["cny"] for r in items))
         total_cost = _round2(sum(r["cost"] for r in items))
         total_freight = _round2(sum(r["freight"] for r in items))
+        total_other = _round2(sum(r["other"] for r in items))
         total_ad = _round2(sum(r["ad"] for r in items))
-        total_profit = _round2(total_income - total_cost - total_freight - total_ad)
+        total_profit = _round2(total_income - total_cost - total_freight - total_other - total_ad)
         ws.append(["", "", "", total_amount, total_income, total_cost, total_freight,
-                   total_ad, None, "", ""])
+                   total_other, total_ad, None, "", ""])
         for c in range(1, len(HEADERS) + 1):
             ws.cell(row=2, column=c).fill = sum_fill
             ws.cell(row=2, column=c).font = bold
 
-        # 第 2 行利润 = 订单收益 - 采购成本 - 运费 - 广告费 (公式)
-        ws.cell(row=2, column=9).value = "=E2-F2-G2-H2"
+        # 第 2 行利润 = 订单收益 - 采购成本 - 运费 - 其他扣费 - 广告费 (公式)
+        ws.cell(row=2, column=10).value = "=E2-F2-G2-H2-I2"
 
         # 第 2 行没有值的列: 合并第 1、2 行表头
         for c in range(1, len(HEADERS) + 1):
@@ -181,8 +185,8 @@ class AccountingExportService:
         IMG_COLS = {2}
         for idx, r in enumerate(items, start=3):
             ws.append([r["date"], "", f'{r["sku"]}\n{r["title"]}'.strip(),
-                       r["amount"], r["cny"], r["cost"], r["freight"], r["ad"],
-                       r["profit"], "", ""])
+                       r["amount"], r["cny"], r["cost"], r["freight"], r["other"],
+                       r["ad"], r["profit"], "", ""])
             ws.cell(row=idx, column=3).alignment = Alignment(wrap_text=True, vertical="center")
             ws.row_dimensions[idx].height = 42
             # 图片
@@ -199,7 +203,7 @@ class AccountingExportService:
                 if isinstance(cell.value, (int, float)):
                     cell.number_format = "#,##0.00"
         for r in range(2, ws.max_row + 1):
-            for c in (4, 5, 6, 7, 9):
+            for c in (4, 5, 6, 7, 8, 10):
                 cell = ws.cell(row=r, column=c)
                 if isinstance(cell.value, (int, float)) and float(cell.value) == 0:
                     cell.fill = zero_fill
@@ -207,7 +211,7 @@ class AccountingExportService:
         # 对齐: 除 sku(C) 与 优秀产品链接(K) 外, 表头与内容全部上下左右居中
         for row in ws.iter_rows(min_row=1, max_row=ws.max_row):
             for cell in row:
-                if cell.column in (3, 11):
+                if cell.column in (3, 12):
                     cell.alignment = Alignment(horizontal="left", vertical="center",
                                                wrap_text=True)
                     if cell.column == 3 and cell.row >= 3:
@@ -216,7 +220,7 @@ class AccountingExportService:
                     cell.alignment = Alignment(horizontal="center", vertical="center",
                                                wrap_text=(cell.row <= 2))
 
-        widths = [12, 12, 34, 16, 14, 12, 10, 10, 12, 12, 18]
+        widths = [12, 12, 34, 16, 14, 12, 10, 10, 10, 12, 12, 18]
         for i, w in enumerate(widths, 1):
             ws.column_dimensions[get_column_letter(i)].width = w
         ws.row_dimensions[1].height = 26

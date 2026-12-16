@@ -627,8 +627,9 @@ def order_detail(order_id: int, user: dict = Depends(get_current_user)):
 
 
 class TrackRefreshSchema(BaseModel):
-    """批量刷新轨迹: 订单 id 列表 (空则仅刷新当前页时由前端传入)"""
+    """批量刷新轨迹: 订单 id 列表 (空则服务端兜底近 30 天未签收)"""
     ids: List[int] = Field(default_factory=list)
+    with_sagawa: bool = Field(True, description="是否同时查询佐川官网轨迹")
 
 
 @router.post("/{order_id}/mark-delivered", summary="人工标记已送达 (物流未回传时兜底)")
@@ -713,12 +714,23 @@ def refresh_order_track(order_id: int, user: dict = Depends(get_current_user)):
 
 @router.post("/tracks/refresh", summary="批量刷新运单轨迹 (按订单 id)")
 def refresh_order_tracks(payload: TrackRefreshSchema, user: dict = Depends(get_current_user)):
-    if not payload.ids:
-        raise HTTPException(status_code=400, detail="请提供要刷新的订单 id")
-    data = OrderService.refresh_tracks(payload.ids[:200])
+    # ids 为空时由服务层兜底 (近 30 天未签收订单)
+    ids = (payload.ids or [])[:200]
+    data = OrderService.refresh_tracks(ids)
     msg = f"已刷新 {len(data['refreshed'])} 单"
     if data["failed"]:
         msg += f", 失败 {len(data['failed'])} 单"
+    # 佐川官网轨迹: 补全签收状态 (配達完了 → 派送妥投)
+    if payload.with_sagawa:
+        try:
+            sg_ids = ids or [int(x.get("id")) for x in (data.get("refreshed") or [])]
+            sg = OrderService.apply_sagawa_tracks(sg_ids, limit=200)
+            data["sagawa"] = sg
+            if sg.get("updated") or sg.get("delivered"):
+                msg += f"，佐川更新 {sg.get('updated', 0)} 单 (签收 {sg.get('delivered', 0)})"
+        except Exception as exc:
+            data["sagawa"] = {"error": str(exc)}
+            msg += f"，佐川查询失败: {exc}"
     return {"code": 0, "msg": msg, "data": data}
 
 

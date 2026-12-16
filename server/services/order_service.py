@@ -290,6 +290,17 @@ class OrderService:
                     "UPDATE miaoshou_orders SET track_status_name = ?, track_desc = ?, "
                     "track_time = ?, track_refreshed_at = ? WHERE id = ?",
                     (new_status, new_desc, new_time, now, int(order_id)))
+            # 轨迹已流转: 清除「未在线登记 / 在线缺信息」标记 (避免刷新后仍红字)
+            try:
+                online = bool(new_status) and new_status not in ("", "-", "未上网", "未收寄", "待揽收")
+                if online or "作业中心" in new_desc:
+                    conn.execute(
+                        "UPDATE fm_orders SET online_registered = -1, online_unreg_ignored = 0, "
+                        "online_registered_at = ? WHERE order_sn = "
+                        "(SELECT order_sn FROM miaoshou_orders WHERE id = ?)",
+                        (now, int(order_id)))
+            except Exception:
+                pass
             # 履约包裹同步: 列表读包裹轨迹, 否则手动/自动刷新后显示不一致
             try:
                 conn.execute(
@@ -584,8 +595,31 @@ class OrderService:
         }
 
     @staticmethod
+    def _fallback_track_ids(days: int = 30, limit: int = 300) -> List[int]:
+        """兜底: 近 N 天未签收的订单 id (妙手同步返回 0 条时仍能刷轨迹)"""
+        conn = get_db_connection()
+        try:
+            rows = conn.execute(
+                "SELECT id FROM miaoshou_orders "
+                "WHERE IFNULL(track_status_name, '') NOT LIKE '%签收%' "
+                "  AND IFNULL(track_status_name, '') NOT IN ('派送妥投') "
+                "  AND IFNULL(gmt_order, '') >= date('now', ?) "
+                "ORDER BY id DESC LIMIT ?",
+                (f"-{max(1, int(days))} days", max(1, int(limit)))).fetchall()
+            return [int(r["id"]) for r in rows]
+        except Exception:
+            return []
+        finally:
+            conn.close()
+
+    @staticmethod
     def refresh_tracks(order_ids: List[int]) -> Dict[str, Any]:
-        """批量刷新运单轨迹 (逐单查询, 单个失败不影响其余)"""
+        """批量刷新运单轨迹 (逐单查询, 单个失败不影响其余)
+
+        order_ids 为空时自动兜底: 近 30 天未签收订单
+        """
+        if not order_ids:
+            order_ids = OrderService._fallback_track_ids()
         refreshed: List[Dict[str, Any]] = []
         failed: List[Dict[str, str]] = []
         for oid in order_ids or []:
@@ -883,7 +917,9 @@ class OrderService:
     @staticmethod
     def sync_orders(statuses: Optional[List[str]] = None, days: int = 0,
                     max_packages: int = 20000,
-                    on_progress=None) -> Dict[str, Any]:
+                    on_progress=None,
+                    budget_s: int = 60,
+                    max_retries: int = 1) -> Dict[str, Any]:
         """从妙手分状态翻页拉取订单包裹并入库
 
         - statuses: 状态列表, 默认全部 8 种
@@ -899,12 +935,21 @@ class OrderService:
         fetched = inserted = updated = pages = 0
         by_status: Dict[str, int] = {}
         failed: List[Dict[str, str]] = []
+        deadline = (time.time() + budget_s) if budget_s and budget_s > 0 else None
+        # DNS 卡住时 getaddrinfo 要 30s 才失败；先花最多 5s 探测，不通就直接报错，避免整次同步拖十几分钟
+        ok, detail = MiaoshouService.check_reachable(timeout=5)
+        if not ok:
+            raise MiaoshouApiError(f"妙手接口不可达（{detail}），请检查本机 DNS / 网络后重试")
         first_call = True
         synced_pkg_ids: List[str] = []   # 本次同步涉及的包裹 (供批量更新轨迹用)
 
         for status in statuses:
             if fetched >= max_packages:
                 break
+            if deadline and time.time() > deadline:
+                failed.append({"status": status, "page": "-",
+                               "reason": f"超出本次同步时间预算 {budget_s}s，已跳过"})
+                continue
             page = 1
             while page <= MAX_PAGES_PER_STATUS and fetched < max_packages:
                 if not first_call:
@@ -913,9 +958,15 @@ class OrderService:
                 body = {"page": page, "pageSize": PAGE_SIZE, "appPackageStatus": status}
                 if gmt_from:
                     body["gmtCreateFrom"] = gmt_from
+                print(f"[OrderSync] 拉取 {status} 第{page}页 ...", flush=True)
+                if deadline and time.time() > deadline:
+                    failed.append({"status": status, "page": str(page),
+                                   "reason": f"超出本次同步时间预算 {budget_s}s，已中止后续翻页"})
+                    break
                 try:
                     resp = MiaoshouService.call(
-                        "/open/v1/order/package/fetch/search_package_list", body)
+                        "/open/v1/order/package/fetch/search_package_list", body,
+                        max_retries=max_retries)
                 except MiaoshouApiError as exc:
                     msg = str(exc)
                     if "没有符合条件" in msg:
@@ -928,6 +979,7 @@ class OrderService:
                     break
                 rows = [OrderService._row_from_package(p) for p in packages]
                 synced_pkg_ids += [r["package_id"] for r in rows if r.get("package_id")]
+                print(f"[OrderSync] 落库 {len(rows)} 条 ...", flush=True)
                 ins, upd = OrderService._upsert_rows(rows)
                 inserted += ins
                 updated += upd

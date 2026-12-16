@@ -586,6 +586,22 @@ class FulfillmentService:
         return {"id": int(order_id), "bill_freight": val}
 
     @staticmethod
+    def update_other_fee(order_id: int, fee: str = "") -> Dict[str, Any]:
+        """工作台列表内联编辑「其他扣费」(核算时从利润扣除)"""
+        val = str(fee or "").strip()
+        conn = get_db_connection()
+        try:
+            cur = conn.execute(
+                "UPDATE fm_orders SET other_fee = ?, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = ?", (val, order_id))
+            conn.commit()
+            if not cur.rowcount:
+                raise HTTPException(status_code=404, detail="履约订单不存在")
+        finally:
+            conn.close()
+        return {"id": int(order_id), "other_fee": val}
+
+    @staticmethod
     def materials_summary(order_ids: List[int] = None,
                           order_sns: List[str] = None) -> Dict[str, Any]:
         """按妙手订单 id / 订单号汇总履约素材数量, 供工作台列表图标展示。
