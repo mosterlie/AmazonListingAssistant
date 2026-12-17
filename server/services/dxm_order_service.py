@@ -482,14 +482,27 @@ class DxmOrderService:
             return stats
         now_ts = time.time()
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        failed = 0
         conn = get_db_connection()
         try:
             for no in nos:
                 stats["checked"] += 1
                 try:
                     item = DxmOrderService._http_item(no, cookie, ua)
-                except Exception:
-                    continue
+                except Exception as exc:
+                    # 登录态过期 (code=2001 验证失败了) → 强制重读浏览器 cookie 再试一次
+                    msg = str(exc)
+                    if "验证失败" in msg or "code=2001" in msg:
+                        try:
+                            cookie, ua = _load_cookie(force=True)
+                            item = DxmOrderService._http_item(no, cookie, ua)
+                        except Exception as exc2:
+                            failed += 1
+                            stats["error"] = f"店小秘登录态失效且重读失败: {str(exc2)[:80]}"
+                            continue
+                    else:
+                        failed += 1
+                        continue
                 if not item or item.get("isVoided") or item.get("isRemoved"):
                     continue
                 try:
@@ -518,6 +531,10 @@ class DxmOrderService:
             conn.commit()
         finally:
             conn.close()
+        if failed:
+            stats["failed"] = failed
+            if not stats["error"]:
+                stats["error"] = f"{failed}/{len(nos)} 单查询失败"
         return stats
 
     @staticmethod

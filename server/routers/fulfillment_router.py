@@ -88,7 +88,8 @@ class InvoiceUpdateSchema(BaseModel):
 
 class InvoiceLinkSchema(BaseModel):
     owner_type: str = Field(..., description="order/package/purchase_order")
-    owner_id: int = Field(..., ge=1)
+    owner_id: int = Field(0, ge=0, description="对象内部 ID (与 owner_key 二选一)")
+    owner_key: str = Field("", description="对象业务号: 亚马逊订单号 / 包裹运单号 / 采购单号")
     allocated_amount: float = 0
 
 
@@ -663,7 +664,7 @@ def upload_tax_cert_document(cert_id: int, file: UploadFile = File(...),
 @router.get("/invoices", summary="发票列表 (含明细与关联对象)")
 def list_invoices(keyword: str = Query("", max_length=120),
                   parse_status: str = Query("", max_length=20),
-                  page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+                  page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=500),
                   user: dict = READ_DEP):
     return {"code": 0, "msg": "success",
             "data": FulfillmentService.list_invoices(keyword, parse_status, page, page_size)}
@@ -713,7 +714,8 @@ def delete_invoice(invoice_id: int, user: dict = DELETE_DEP):
 @router.post("/invoices/{invoice_id}/links", summary="发票追加关联订单/包裹/采购单")
 def add_invoice_link(invoice_id: int, payload: InvoiceLinkSchema, user: dict = EDIT_DEP):
     data = FulfillmentService.add_invoice_link(
-        invoice_id, payload.owner_type, payload.owner_id, payload.allocated_amount)
+        invoice_id, payload.owner_type, payload.owner_id, payload.allocated_amount,
+        owner_key=payload.owner_key)
     return {"code": 0, "msg": "关联已添加", "data": data}
 
 

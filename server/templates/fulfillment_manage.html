@@ -4,7 +4,7 @@
 {% endblock %}
 
 {% block extra_head %}
-<link rel="stylesheet" href="/static/css/fulfillment.css?v=20261106_fm12">
+<link rel="stylesheet" href="/static/css/fulfillment.css?v=20261217_fm17">
 {% endblock %}
 
 {% block content %}
@@ -50,5 +50,5 @@
   window.FM_CAN_DELETE = {{ 'true' if (current_user and current_user.role == 'admin') or 'fulfillment:delete' in user_perms else 'false' }};
 </script>
 <script src="/static/js/fulfillment_common.js?v=20261106_fm5"></script>
-<script src="/static/js/fulfillment_manage.js?v=20261106_fm9"></script>
+<script src="/static/js/fulfillment_manage.js?v=20261217_fm18"></script>
 {% endblock %}

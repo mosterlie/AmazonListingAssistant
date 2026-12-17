@@ -9,6 +9,7 @@
 """
 import io
 import json
+import os
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List
@@ -169,14 +170,14 @@ class AccountingExportService:
         月份取 track_time 的 YYYY-MM。
         字段: amazon 订单号/商品图/商品标识/SKU/订单金额/下单时间/订单状态/运单号/运单状态/
               最新轨迹/更新时间/收益/采购价/运费/其他扣费/税费/佣金/积分
-        (税费、佣金: 日元 ÷24 折算人民币)
+        (税费/佣金/积分/订单收益JPY 按日元原值展示; 额外一列订单收益(CNY)=日元÷24)
         """
         month = (month or datetime.now().strftime("%Y-%m")).strip()[:7]
         conn = get_db_connection()
         try:
             rows = conn.execute(
                 """
-                SELECT o.order_sn, o.gmt_order, o.order_status_text, o.order_amount,
+                SELECT o.id AS fm_order_id, o.order_sn, o.gmt_order, o.order_status_text, o.order_amount,
                        o.mail_profit, o.purchase_price, o.bill_freight,
                        IFNULL(o.other_fee, '') AS other_fee,
                        IFNULL(o.mail_tax, '') AS tax,
@@ -232,6 +233,7 @@ class AccountingExportService:
                 # 回退: 库内已有 product_label
                 label_zh = title[:20]
             out.append({
+                "order_id": int(r["fm_order_id"] or 0),
                 "order_sn": sn,
                 "pic": pic,
                 "label_zh": label_zh,
@@ -244,19 +246,22 @@ class AccountingExportService:
                 "track_status_name": str(r["track_status_name"] or ""),
                 "track_desc": str(r["track_desc"] or ""),
                 "track_time": str(r["track_time"] or ""),
+                # 订单收益: JPY 原值 + CNY 折算(÷24)
+                "income_jpy": _round2(_num(r["mail_profit"])),
                 "income": _round2(_num(r["mail_profit"]) / RATE),
                 "purchase_price": _round2(_num(r["purchase_price"])),
                 "bill_freight": _round2(_num(r["bill_freight"])),
                 "other_fee": _round2(_num(r["other_fee"])),
-                # 税费/佣金: 日元 → 人民币 (÷24)
-                "tax": _round2(_num(r["tax"]) / RATE),
-                "commission": _round2(_num(r["commission"]) / RATE),
+                # 税费/佣金/积分: 日元原值
+                "tax": _round2(_num(r["tax"])),
+                "commission": _round2(_num(r["commission"])),
                 "points": r["points"] or 0,
             })
 
         totals = {
             "count": len(out),
             "order_amount": _round2(sum(x["order_amount"] for x in out)),
+            "income_jpy": _round2(sum(x["income_jpy"] for x in out)),
             "income": _round2(sum(x["income"] for x in out)),
             "purchase_price": _round2(sum(x["purchase_price"] for x in out)),
             "bill_freight": _round2(sum(x["bill_freight"] for x in out)),
@@ -276,7 +281,8 @@ class AccountingExportService:
         rows = data["rows"]
         headers = ["amazon订单号", "商品图", "商品标识", "SKU", "订单金额(JPY)", "下单时间",
                    "订单状态", "运单号", "运单状态", "最新轨迹", "更新时间",
-                   "税费", "佣金", "积分", "订单收益", "采购价", "运费", "其他扣费"]
+                   "税费(JPY)", "佣金(JPY)", "积分(JPY)", "订单收益(JPY)", "订单收益(CNY)",
+                   "采购价(CNY)", "运费(CNY)", "其他扣费(CNY)", "发票附件"]
         wb = Workbook()
         ws = wb.active
         ws.title = f"{month.replace('-', '')}送达明细"
@@ -298,14 +304,15 @@ class AccountingExportService:
                 r["order_sn"], "", label, r["sku"], r["order_amount"], r["gmt_order"],
                 r["order_status_text"], r["tracking_no"], r["track_status_name"],
                 r["track_desc"], r["track_time"], r["tax"], r["commission"], r["points"],
-                r["income"], r["purchase_price"], r["bill_freight"], r["other_fee"],
+                r["income_jpy"], r["income"], r["purchase_price"], r["bill_freight"],
+                r["other_fee"], "",
             ])
             ws.row_dimensions[idx].height = 36
             # 商品图列: 预留下居中样式, 图片稍后以 WPS「嵌入单元格图片」写入 (DISPIMG)
             ws.cell(row=idx, column=2).alignment = center
 
         # 样式: 全部居中; 数值两位小数
-        money_cols = (5, 12, 13, 15, 16, 17, 18)
+        money_cols = (5, 12, 13, 15, 16, 17, 18, 19)
         for row in ws.iter_rows(min_row=2, max_row=ws.max_row):
             for cell in row:
                 cell.alignment = Alignment(horizontal="center", vertical="center",
@@ -314,7 +321,11 @@ class AccountingExportService:
                     cell.number_format = "#,##0.00"
         for c in range(1, len(headers) + 1):
             ws.cell(row=1, column=c).alignment = head_center
-        widths = [24, 9, 16, 26, 17, 18, 10, 18, 10, 18, 20, 10, 10, 8, 12, 10, 10, 10]
+        # CNY 列标题换色 (订单收益/采购价/运费/其他扣费, 第 16-19 列)
+        cny_font = Font(bold=True, color="B45309")
+        for c in (16, 17, 18, 19):
+            ws.cell(row=1, column=c).font = cny_font
+        widths = [24, 9, 16, 26, 17, 18, 10, 18, 10, 18, 20, 11, 11, 10, 14, 14, 12, 12, 13, 14]
         for i, w in enumerate(widths, 1):
             ws.column_dimensions[get_column_letter(i)].width = w
         ws.freeze_panes = "A2"
@@ -344,7 +355,65 @@ class AccountingExportService:
                 raw = insert_cell_images(raw, cell_images)
             except Exception as exc:
                 print(f"⚠️ 核算明细嵌入图片失败(保留无图导出): {exc}")
+
+        # 发票附件: 订单关联的发票以 OLE 附件对象嵌入 Excel (第 20 列「发票附件」)
+        try:
+            raw = AccountingExportService._embed_invoice_attachments(raw, rows, widths)
+        except Exception as exc:
+            print(f"⚠️ 核算明细嵌入发票附件失败(保留无附件导出): {exc}")
         return io.BytesIO(raw), f"核算明细_{month.replace('-', '')}.xlsx", data
+
+    @staticmethod
+    def _embed_invoice_attachments(raw: bytes, rows: List[Dict[str, Any]],
+                                   widths: List[float]) -> bytes:
+        """把订单直接关联的发票原件 (OLE Package) 嵌入明细 Excel 的「发票附件」列"""
+        oids = [int(r.get("order_id") or 0) for r in rows if int(r.get("order_id") or 0)]
+        if not oids:
+            return raw
+        conn = get_db_connection()
+        try:
+            marks = ",".join("?" * len(oids))
+            doc_rows = conn.execute(f"""
+                SELECT l.owner_id AS order_id, i.invoice_number, d.id AS doc_id,
+                       d.owner_id AS doc_owner_id, d.file_name, d.stored_name, d.mime_type
+                FROM fm_invoice_links l
+                JOIN fm_invoices i ON i.id = l.invoice_id
+                JOIN fm_documents d ON d.owner_type = 'invoice' AND d.owner_id = l.invoice_id
+                                   AND d.category = 'invoice'
+                WHERE l.owner_type = 'order' AND l.owner_id IN ({marks})
+                ORDER BY i.invoice_date, i.id
+            """, oids).fetchall()
+        finally:
+            conn.close()
+        if not doc_rows:
+            return raw
+        from server.services.fulfillment_doc_service import UPLOADS_DIR
+        by_order: Dict[int, List[Any]] = {}
+        for r in doc_rows:
+            by_order.setdefault(int(r["order_id"]), []).append(r)
+
+        attachments = []
+        for idx, r in enumerate(rows, start=2):          # 数据行从第 2 行开始
+            docs = by_order.get(int(r.get("order_id") or 0)) or []
+            for d in docs:
+                path = os.path.join(UPLOADS_DIR, "fulfillment", "invoice",
+                                    str(d["doc_owner_id"]), d["stored_name"] or "")
+                if not os.path.isfile(path):
+                    continue
+                try:
+                    with open(path, "rb") as fh:
+                        content = fh.read()
+                except Exception:
+                    continue
+                ext = os.path.splitext(str(d["file_name"] or ""))[1] or ".bin"
+                attachments.append({
+                    "row": idx, "col": 20, "filename": str(d["file_name"] or "invoice" + ext),
+                    "data": content, "ext": ext})
+        if not attachments:
+            return raw
+        from server.services.xlsx_ole_package import add_ole_attachments
+        return add_ole_attachments(raw, attachments, col_widths=widths,
+                                   row_height_pt=36, row1_pt=26, row2_pt=15)
 
     @staticmethod
     def export_xlsx(month: str = "") -> tuple:

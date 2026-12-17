@@ -7,6 +7,15 @@
   const canEdit = !!window.FM_CAN_EDIT;
   const canDelete = !!window.FM_CAN_DELETE;
   const M = { page: 1, keyword: "", data: null };
+  const INV_PAGE_SIZES = [20, 50, 100, 200];
+  const INV_PS_KEY = "fmInvoicePageSize";
+  M.pageSize = (() => {
+    try {
+      const v = Number(localStorage.getItem(INV_PS_KEY) || 0);
+      if (INV_PAGE_SIZES.includes(v)) return v;
+    } catch (e) { /* ignore */ }
+    return 20;
+  })();
   const $ = sel => document.querySelector(sel);
   const fileAccept = ".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,.xls,.xlsx,.zip";
 
@@ -21,6 +30,47 @@
       const label = { purchase_order_shot: "采购单截图", transfer_voucher: "转账凭证", delivery_note: "发货单", receipt: "签收单", tax_cert: "证明" }[k] || k;
       return `${label} ${counts[k] || 0}`;
     }).join(" · ");
+  }
+
+  window.downloadInvoiceFile = function (docId) {
+    const id = Number(docId) || 0;
+    if (!id) { FM.toast("该发票没有可下载的原件", "error"); return; }
+    const a = document.createElement("a");
+    a.href = `/api/fulfillment/documents/${id}/download`;
+    a.download = "";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+  window.copyInvOwner = function (el) {
+    const txt = String((el && (el.dataset.no || el.innerText)) || "").trim();
+    if (!txt || txt === "—") return;
+    const done = () => FM.toast("已复制：" + txt);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(done).catch(() => fallbackCopy(txt, done));
+    } else {
+      fallbackCopy(txt, done);
+    }
+  };
+  window.copyInvNo = function (el) {
+    const txt = String((el && (el.dataset.no || el.innerText)) || "").trim();
+    if (!txt || txt === "—") return;
+    const done = () => FM.toast("已复制发票号：" + txt);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(done).catch(() => fallbackCopy(txt, done));
+    } else {
+      fallbackCopy(txt, done);
+    }
+  };
+  function fallbackCopy(txt, done) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = txt; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      done();
+    } catch (e) { FM.toast("复制失败，请手动选择", "error"); }
   }
 
   function actionsHtml(items) {
@@ -73,26 +123,39 @@
 
   function renderInvoices(data) {
     if (!data.items.length) return '<div class="fm-doc-empty" style="padding:30px; text-align:center;">暂无发票</div>';
-    return `<div class="fm-table-scroll"><table class="fm-table"><thead><tr>
-      <th>类型</th><th>发票号</th><th>开票日期</th><th>开票公司</th><th>购买方公司</th><th>金额</th>
-      <th>解析</th><th>关联对象</th><th>文件</th><th>操作</th></tr></thead><tbody>
+    const widths = invColWidths();
+    const colgroup = `<colgroup>${widths.map(w => `<col style="width:${w}px;">`).join("")}</colgroup>`;
+    const ths = ["类型", "发票号", "开票日期", "开票公司", "购买方公司", "金额", "解析", "关联对象", "文件", "操作"]
+      .map(t => `<th>${t}<span class="inv-col-resize" title="拖动调整列宽（双击恢复默认）"></span></th>`).join("");
+    return `<div class="fm-table-scroll"><table class="fm-table inv-table"
+      style="table-layout:fixed; width:100%; min-width:${widths.reduce((a, b) => a + b, 0)}px;">${colgroup}<thead><tr>${ths}</tr></thead><tbody>
       ${data.items.map(inv => `<tr>
         <td><b>${FM.esc(inv.invoice_kind || "发票")}</b></td>
-        <td class="fm-monospace">${FM.esc(inv.invoice_number || "—")}</td>
+        <td class="fm-monospace inv-ellip inv-half inv-no" title="点击复制：${FM.esc(inv.invoice_number || "")}"
+          data-no="${FM.esc(inv.invoice_number || "")}"
+          onclick="copyInvNo(this)">${FM.esc(inv.invoice_number || "—")}</td>
         <td>${FM.esc(inv.invoice_date || "—")}</td>
-        <td>${FM.esc(inv.seller_name || "—")}</td>
-        <td>${FM.esc(inv.buyer_name || "—")}</td>
-        <td class="fm-money">${FM.money(inv.total_amount, inv.currency)}</td>
-        <td>${FM.parseChip(inv.parse_status)}<br>${inv.verified ? '<span class="fm-chip ok">已确认</span>' : '<span class="fm-chip warn">待确认</span>'}</td>
-        <td>${(inv.links || []).map(l => `<span class="fm-chip info">${FM.esc(l.owner_label || l.owner_type)}</span>`).join(" ") || '<span class="fm-muted">未关联</span>'}</td>
+        <td class="inv-ellip" title="${FM.esc(inv.seller_name || "")}">${FM.esc(inv.seller_name || "—")}</td>
+        <td class="inv-ellip inv-half" title="${FM.esc(inv.buyer_name || "")}">${FM.esc(inv.buyer_name || "—")}</td>
+        <td class="fm-money">${FM.money(inv.total_amount)}</td>
+        <td><span class="inv-status">${FM.parseChip(inv.parse_status)}</span></td>
+        <td>${(inv.links || []).map(l => {
+          const raw = String(l.owner_label || l.owner_type || "").trim();
+          const key = raw.replace(/^(订单|包裹|采购单)\s*/, "");
+          return `<span class="inv-owner-key" data-no="${FM.esc(key)}" title="点击复制：${FM.esc(key)}"
+            onclick="copyInvOwner(this)">${FM.esc(key)}</span>`;
+        }).join(" ") || '<span class="fm-muted">未关联</span>'}</td>
         <td><span class="fm-chip">${(inv.documents || []).length}</span></td>
         <td>${actionsHtml([
-          `<button class="fm-btn" data-act="inv-view" data-id="${inv.id}">🔍 核对</button>`,
-          canEdit ? `<button class="fm-btn" data-act="inv-edit" data-id="${inv.id}">✏️</button>` : "",
-          canEdit && window.FM_CAN_PARSE ? `<button class="fm-btn" data-act="inv-reparse" data-id="${inv.id}">🔄</button>` : "",
-          canEdit ? `<button class="fm-btn" data-act="inv-link" data-id="${inv.id}">🔗 关联</button>` : "",
-          canEdit ? `<button class="fm-btn" data-act="inv-unlink" data-id="${inv.id}">✖ 解除</button>` : "",
-          canDelete ? `<button class="fm-btn danger" data-act="inv-delete" data-id="${inv.id}">🗑</button>` : "",
+          (inv.documents || []).length
+            ? `<button class="fm-btn" title="下载发票原件" data-act-download="${(inv.documents[0] || {}).id || 0}"
+                 onclick="downloadInvoiceFile(${Number((inv.documents[0] || {}).id) || 0})">⬇️</button>`
+            : "",
+          `<button class="fm-btn" title="核对" data-act="inv-view" data-id="${inv.id}">🔍</button>`,
+          canEdit ? `<button class="fm-btn" title="编辑" data-act="inv-edit" data-id="${inv.id}">✏️</button>` : "",
+          canEdit ? `<button class="fm-btn" title="关联" data-act="inv-link" data-id="${inv.id}">🔗</button>` : "",
+          canEdit ? `<button class="fm-btn" title="解除关联" data-act="inv-unlink" data-id="${inv.id}">✖</button>` : "",
+          canDelete ? `<button class="fm-btn danger" title="删除" data-act="inv-delete" data-id="${inv.id}">🗑</button>` : "",
         ])}</td>
       </tr>`).join("")}</tbody></table></div>`;
   }
@@ -117,23 +180,94 @@
       </tr>`).join("")}</tbody></table>`;
   }
 
+  /* ── 发票列表: 表头列宽可拖动调整 (记忆到 localStorage) ── */
+  const INV_COL_KEY = "fmInvoiceColWidths";
+  const INV_COL_DEFAULTS = [100, 115, 105, 210, 115, 95, 95, 95, 58, 380];
+  function invColWidths() {
+    try {
+      const a = JSON.parse(localStorage.getItem(INV_COL_KEY) || "[]");
+      if (Array.isArray(a) && a.length === INV_COL_DEFAULTS.length && a.every(n => Number(n) >= 40)) {
+        return a.map(n => Math.round(Number(n)));
+      }
+    } catch (e) { /* ignore */ }
+    return INV_COL_DEFAULTS.slice();
+  }
+  function initInvoiceColResize(body) {
+    const table = body.querySelector("table.inv-table");
+    if (!table) return;
+    const cols = [...table.querySelectorAll("colgroup col")];
+    const ths = [...table.querySelectorAll("thead th")];
+    if (cols.length !== ths.length) return;
+    const syncMin = (ws) => { table.style.minWidth = ws.reduce((a, b) => a + b, 0) + "px"; };
+    ths.forEach((th, i) => {
+      const handle = th.querySelector(".inv-col-resize");
+      if (!handle) return;
+      handle.addEventListener("mousedown", e => {
+        e.preventDefault(); e.stopPropagation();
+        const startX = e.clientX;
+        const startW = cols[i].getBoundingClientRect().width || Number(cols[i].style.width) || 100;
+        const widths = invColWidths();
+        const onMove = ev => {
+          const w = Math.max(40, Math.round(startW + ev.clientX - startX));
+          cols[i].style.width = w + "px";
+          widths[i] = w;
+          syncMin(widths);
+        };
+        const onUp = () => {
+          document.removeEventListener("mousemove", onMove);
+          document.removeEventListener("mouseup", onUp);
+          document.body.style.userSelect = "";
+          try { localStorage.setItem(INV_COL_KEY, JSON.stringify(widths)); } catch (err) {}
+        };
+        document.body.style.userSelect = "none";
+        document.addEventListener("mousemove", onMove);
+        document.addEventListener("mouseup", onUp);
+      });
+      handle.addEventListener("dblclick", e => {
+        e.preventDefault(); e.stopPropagation();
+        try { localStorage.removeItem(INV_COL_KEY); } catch (err) {}
+        const ws = INV_COL_DEFAULTS.slice();
+        cols.forEach((c, idx) => { c.style.width = ws[idx] + "px"; });
+        syncMin(ws);
+        FM.toast("已恢复默认列宽");
+      });
+    });
+  }
+
   async function load() {
     try {
       const q = encodeURIComponent(M.keyword);
       let url = "";
       if (mode === "purchase") url = `/api/fulfillment/purchase-orders?keyword=${q}&page=${M.page}&page_size=20`;
       if (mode === "packages") url = `/api/fulfillment/packages?keyword=${q}&page=${M.page}&page_size=20`;
-      if (mode === "invoices") url = `/api/fulfillment/invoices?keyword=${q}&page=${M.page}&page_size=20`;
+      if (mode === "invoices") url = `/api/fulfillment/invoices?keyword=${q}&page=${M.page}&page_size=${Number(M.pageSize) || 20}`;
       if (mode === "tax") url = `/api/fulfillment/tax-certs?keyword=${q}&page=${M.page}&page_size=20`;
       const res = await FM.api(url);
       M.data = res.data;
       const body = $("#fmManageBody");
       if (mode === "purchase") body.innerHTML = renderPurchase(res.data);
       if (mode === "packages") body.innerHTML = renderPackages(res.data);
-      if (mode === "invoices") body.innerHTML = renderInvoices(res.data);
+      if (mode === "invoices") { body.innerHTML = renderInvoices(res.data); initInvoiceColResize(body); }
       if (mode === "tax") body.innerHTML = renderTax(res.data);
       $("#fmManagePager").innerHTML = "";
-      $("#fmManagePager").appendChild(FM.pager(res.data, p => { M.page = p; load(); }));
+      const pagerEl = FM.pager(res.data, p => { M.page = p; load(); });
+      $("#fmManagePager").appendChild(pagerEl);
+      if (mode === "invoices") {
+        // 每页展示条数配置 (持久化)
+        const wrap = document.createElement("span");
+        wrap.style.cssText = "display:inline-flex; align-items:center; gap:5px; margin-left:10px; font-size:0.76rem; color:#64748b;";
+        wrap.innerHTML = `每页
+          <select id="fmInvPageSize" class="fm-input" style="padding:3px 6px; font-size:0.76rem; height:auto;">
+            ${INV_PAGE_SIZES.map(n => `<option value="${n}"${n === Number(M.pageSize) ? " selected" : ""}>${n}</option>`).join("")}
+          </select> 条`;
+        wrap.querySelector("select").addEventListener("change", e => {
+          M.pageSize = Number(e.target.value) || 20;
+          M.page = 1;
+          try { localStorage.setItem(INV_PS_KEY, String(M.pageSize)); } catch (err) {}
+          load();
+        });
+        pagerEl.appendChild(wrap);
+      }
       FM.bindDocs(body, load);
     } catch (err) {
       $("#fmManageBody").innerHTML = `<div class="fm-empty" style="border:none; color:#b91c1c;">${FM.esc(err.message)}</div>`;
@@ -386,12 +520,17 @@
       fields: [
         { key: "owner_type", label: "关联类型", type: "select", value: "order",
           options: [{ value: "order", label: "订单" }, { value: "package", label: "包裹" }, { value: "purchase_order", label: "采购单" }] },
-        { key: "owner_id", label: "对象 ID", type: "number", required: true, placeholder: "如 12（可在工作台链接中查看）" },
+        { key: "owner_key", label: "对象号（订单号 / 运单号 / 采购单号）", required: true,
+          placeholder: "如 503-1234567-1234567（亚马逊订单号），也支持内部 ID" },
         { key: "allocated_amount", label: "分摊金额（可选）", type: "number", step: "0.01", value: 0 },
       ],
       submitText: "添加关联",
       onSubmit: async values => {
-        await FM.api(`/api/fulfillment/invoices/${id}/links`, { method: "POST", body: values });
+        await FM.api(`/api/fulfillment/invoices/${id}/links`, { method: "POST", body: {
+          owner_type: values.owner_type,
+          owner_key: String(values.owner_key || "").trim(),
+          allocated_amount: Number(values.allocated_amount || 0),
+        } });
         FM.toast("关联已添加");
         await load();
       },

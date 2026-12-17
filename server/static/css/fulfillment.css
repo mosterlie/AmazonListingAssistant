@@ -190,3 +190,34 @@
 /* 列较多的表格: 容器内横向滚动 */
 .fm-table-scroll { overflow-x:auto; }
 .fm-table-scroll .fm-table { min-width:1060px; }
+
+/* 发票管理: 每条记录单行展示 */
+.inv-table td { white-space:nowrap; vertical-align:middle; padding:6px 8px; }
+.inv-table .inv-ellip { max-width:230px; overflow:hidden; text-overflow:ellipsis; }
+.inv-table .inv-status { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+.inv-table .fm-actions { flex-wrap:nowrap; }
+.inv-table .fm-btn { padding:3px 8px; font-size:0.74rem; border-radius:6px; }
+.inv-table .fm-chip { white-space:nowrap; }
+/* 发票列表: 发票号 / 购买方公司 宽度缩短一半, 超出省略 */
+.inv-table .inv-half { max-width:115px; width:115px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* 发票列表: 表头居中; 发票号可点击复制 */
+.inv-table thead th { text-align:center; }
+.inv-table .inv-no { cursor:pointer; }
+.inv-table .inv-no:hover { color:#2563eb; text-decoration-line:underline; }
+
+/* 发票列表: 表头列宽可拖动调整 */
+.inv-table thead th { position:relative; user-select:none; }
+.inv-table .inv-col-resize { position:absolute; top:0; right:-4px; width:8px; height:100%;
+  cursor:col-resize; z-index:3; }
+.inv-table .inv-col-resize::after { content:""; position:absolute; top:22%; bottom:22%; left:3px;
+  border-left:1px dashed #cbd5e1; }
+.inv-table .inv-col-resize:hover { background:rgba(37,99,235,.18); }
+.inv-table .inv-col-resize:hover::after { border-left-color:#2563eb; }
+.inv-table td { overflow:hidden; text-overflow:ellipsis; }
+.inv-table td:last-child { overflow:visible; }
+.inv-table .inv-half { max-width:none; width:auto; }
+
+/* 发票列表「关联对象」: 仅订单号纯文本, 点击复制 */
+.inv-table .inv-owner-key { cursor:pointer; color:#334155; }
+.inv-table .inv-owner-key:hover { text-decoration:underline; }

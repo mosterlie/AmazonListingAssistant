@@ -140,20 +140,21 @@
   }
   /* 履约素材: 列表展示快照 (点击放大) + 图标入口, 不支持直接上传 */
   #orderTable .order-doc-cell {
-    display:inline-flex; flex-wrap:wrap; align-items:center; justify-content:center;
-    gap:3px; max-width:100%;
+    display:inline-flex; flex-wrap:nowrap; align-items:center; justify-content:center;
+    gap:2px; max-width:100%; white-space:nowrap;
   }
+  /* 单据缩略图: 缩小到 20px 并单行排布, 上传后不超过正常行高 */
   #orderTable .fm-doc-thumb {
-    width:30px; height:30px; border-radius:5px; object-fit:cover; display:block;
-    border:1px solid #e2e8f0; background:#fff; cursor:zoom-in;
+    width:20px; height:20px; border-radius:4px; object-fit:cover; display:block;
+    border:1px solid #e2e8f0; background:#fff; cursor:zoom-in; flex-shrink:0;
   }
   #orderTable .fm-doc-thumb:hover { border-color:#93c5fd; box-shadow:0 0 0 2px rgba(147,197,253,.35); }
   #orderTable .fm-doc-icon {
-    display:inline-flex; align-items:center; gap:1px; padding:1px 4px;
-    border:none; background:#f1f5f9; border-radius:6px; cursor:pointer;
-    font-size:0.76rem; line-height:1.3; color:#475569;
+    display:inline-flex; align-items:center; gap:1px; padding:0 3px; height:20px;
+    border:none; background:#f1f5f9; border-radius:5px; cursor:pointer;
+    font-size:0.72rem; line-height:1; color:#475569; flex-shrink:0;
   }
-  #orderTable .fm-doc-icon b { font-size:0.62rem; font-weight:700; color:#1d4ed8; }
+  #orderTable .fm-doc-icon b { font-size:0.6rem; font-weight:700; color:#1d4ed8; }
   #orderTable .fm-doc-icon:hover { background:#dbeafe; }
   #orderTable .fm-doc-none { color:#cbd5e1; font-size:0.8rem; }
   /* 补录弹窗内的商品信息 */
@@ -375,7 +376,7 @@
 <!-- 核算明细 (按月份列出当月送达订单) -->
 <div id="accountingDetailModal" class="custom-modal" style="display:none;">
   <div class="custom-modal-backdrop" onclick="closeAccountingDetail()"></div>
-  <div class="custom-modal-dialog" style="max-width:1620px; width:96vw; max-height:88vh; display:flex; flex-direction:column;">
+  <div class="custom-modal-dialog" style="max-width:1900px; width:96vw; max-height:88vh; display:flex; flex-direction:column;">
     <div class="custom-modal-header">
       <div style="display:flex; align-items:center; gap:8px; min-width:0;">
         <span style="font-size:1.2rem;">📋</span>
@@ -748,5 +749,5 @@
   window.FM_CAN_DELETE = hasPerm('fulfillment:delete');
 </script>
 <script src="/static/js/orders.js?v=20261217_orders203"></script>
-<script src="/static/js/fulfillment_workspace.js?v=20261217_fm68"></script>
+<script src="/static/js/fulfillment_workspace.js?v=20261217_fm73"></script>
 {% endblock %}

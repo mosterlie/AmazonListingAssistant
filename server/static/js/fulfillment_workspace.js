@@ -295,12 +295,15 @@
       (pkg ? pkg.documents || [] : []).forEach(d => push(d.category, d));
       (data.tax_certs || []).forEach(tc =>
         (tc.documents || []).forEach(d => push(d.category, d)));
+      const orderId = Number((data.order || {}).id || 0);
       (data.invoices || []).forEach(inv => {
         const links = inv.links || [];
         const onPkg = links.some(l => l.owner_type === "package" && Number(l.owner_id) === Number(SUP.pkgId));
         const onPo = links.some(l => l.owner_type === "purchase_order" && Number(l.owner_id) === Number(SUP.poId));
-        if (!onPkg && !onPo) return;
-        // 归到哪一类由挂靠对象决定: 挂包裹=货代发票, 挂采购单=采购发票
+        // 直接关联到订单的发票 (自动/追加关联 owner_type='order') 同样算采购发票显示
+        const onOrder = !!orderId && links.some(l => l.owner_type === "order" && Number(l.owner_id) === orderId);
+        if (!onPkg && !onPo && !onOrder) return;
+        // 归到哪一类由挂靠对象决定: 挂包裹=货代发票, 挂采购单/订单=采购发票
         const cat = onPkg ? "invoice_forwarder" : "invoice_purchase";
         (inv.documents || []).forEach(d => push(cat, d));
       });
@@ -1268,13 +1271,14 @@
           <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.tax)}</td>
           <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.commission)}</td>
           <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${escHtml(x.points)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.income_jpy)}</td>
           <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.income)}</td>
           <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.purchase_price)}</td>
           <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.bill_freight)}</td>
           <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.other_fee)}</td>
         </tr>`;
       }).join("");
-      const th = (t2) => `<th style="padding:7px 8px; white-space:nowrap; word-break:keep-all; text-align:center;">${t2}</th>`;
+      const th = (t2, cny) => `<th style="padding:7px 8px; white-space:nowrap; word-break:keep-all; text-align:center;${cny ? " color:#b45309;" : ""}">${t2}</th>`;
       body.innerHTML = `
         <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px;">
           <label style="font-size:0.76rem; color:#64748b;">月份</label>
@@ -1284,17 +1288,18 @@
           <span style="font-size:0.72rem; color:#94a3b8;">送达口径：运单状态为派送妥投（配達日期）或标记送达（登记日期）</span>
         </div>
         <div style="overflow:auto; max-height:58vh; border:1px solid var(--border); border-radius:8px;">
-          <table style="width:100%; min-width:1530px; border-collapse:collapse; font-size:0.72rem; color:#334155;">
+          <table style="width:100%; min-width:1720px; border-collapse:collapse; font-size:0.72rem; color:#334155;">
             <thead>
               <tr style="background:#deebf7; color:#1e3a5f; font-weight:700; position:sticky; top:0;">
                 ${th("amazon订单号")}${th("商品图")}${th("商品标识")}${th("SKU")}
                 ${th("订单金额(JPY)")}${th("下单时间")}${th("订单状态")}${th("运单号")}
                 ${th("运单状态")}${th("最新轨迹")}${th("更新时间")}
-                ${th("税费")}${th("佣金")}${th("积分")}
-                ${th("订单收益")}${th("采购价")}${th("运费")}${th("其他扣费")}
+                ${th("税费(JPY)")}${th("佣金(JPY)")}${th("积分(JPY)")}
+                ${th("订单收益(JPY)")}${th("订单收益(CNY)", 1)}
+                ${th("采购价(CNY)", 1)}${th("运费(CNY)", 1)}${th("其他扣费(CNY)", 1)}
               </tr>
             </thead>
-            <tbody>${rows || `<tr><td colspan="18" style="text-align:center; padding:24px; color:#94a3b8;">该月暂无送达订单</td></tr>`}</tbody>
+            <tbody>${rows || `<tr><td colspan="19" style="text-align:center; padding:24px; color:#94a3b8;">该月暂无送达订单</td></tr>`}</tbody>
           </table>
         </div>`;
     } catch (e) {

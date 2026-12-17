@@ -711,6 +711,21 @@ class FulfillmentService:
             """, fm_ids):
                 # 挂在包裹上的发票统一算货代(物流)发票
                 bump(r["oid"], "invoice_forwarder", r["c"])
+            # 发票: 直接挂在订单上的 (追加关联/自动关联 owner_type='order')
+            for r in conn.execute(f"""
+                SELECT l.owner_id oid,
+                       CASE WHEN IFNULL(i.invoice_kind,'') LIKE '%物流%'
+                              OR IFNULL(i.invoice_kind,'') LIKE '%货代%'
+                            THEN 'invoice_forwarder' ELSE 'invoice_purchase' END cat,
+                       COUNT(DISTINCT d.id) c
+                FROM fm_invoice_links l
+                JOIN fm_invoices i ON i.id = l.invoice_id
+                JOIN fm_documents d ON d.owner_type = 'invoice' AND d.owner_id = l.invoice_id
+                                  AND d.category = 'invoice'
+                WHERE l.owner_type = 'order' AND l.owner_id IN ({marks})
+                GROUP BY l.owner_id, cat
+            """, fm_ids):
+                bump(r["oid"], r["cat"], r["c"])
             # 清关报税
             for r in conn.execute(f"""
                 SELECT tc.order_id oid, COUNT(1) c
@@ -777,6 +792,21 @@ class FulfillmentService:
                 WHERE l.owner_type = 'package' AND op.order_id IN ({marks})
                 ORDER BY d.id DESC
             """, lambda r: "invoice_forwarder")
+            # 发票 (直接挂在订单上的)
+            sweep(f"""
+                SELECT l.owner_id oid, d.id did, d.category cat, d.file_name fname,
+                       d.stored_name sname, d.thumb_name tname, d.mime_type mime,
+                       d.owner_type otype, d.owner_id oid2,
+                       CASE WHEN IFNULL(i.invoice_kind,'') LIKE '%物流%'
+                              OR IFNULL(i.invoice_kind,'') LIKE '%货代%'
+                            THEN 'invoice_forwarder' ELSE 'invoice_purchase' END kind
+                FROM fm_invoice_links l
+                JOIN fm_invoices i ON i.id = l.invoice_id
+                JOIN fm_documents d ON d.owner_type = 'invoice' AND d.owner_id = l.invoice_id
+                                  AND d.category = 'invoice'
+                WHERE l.owner_type = 'order' AND l.owner_id IN ({marks})
+                ORDER BY d.id DESC
+            """, lambda r: r["kind"])
             # 清关报税
             sweep(f"""
                 SELECT tc.order_id oid, d.id did, d.category cat, d.file_name fname,
@@ -2192,8 +2222,49 @@ class FulfillmentService:
         return FulfillmentService.get_invoice(invoice_id)
 
     @staticmethod
-    def add_invoice_link(invoice_id: int, owner_type: str, owner_id: int,
-                         allocated_amount: float = 0) -> Dict[str, Any]:
+    def resolve_link_owner(owner_type: str, owner_key: str = "", owner_id: int = 0) -> int:
+        """按业务号解析关联对象 id: 亚马逊订单号 / 包裹运单号(或包裹号) / 采购单号; 纯数字也兼容内部 id"""
+        key = str(owner_key or "").strip()
+        if owner_id:
+            return int(owner_id)
+        if not key:
+            raise HTTPException(status_code=400, detail="请填写订单号/包裹号/采购单号 或对象 ID")
+        tables = {"order": "fm_orders", "package": "fm_packages",
+                  "purchase_order": "fm_purchase_orders"}
+        if owner_type not in tables:
+            raise HTTPException(status_code=400, detail="关联类型只能是 order/package/purchase_order")
+        conn = get_db_connection()
+        try:
+            rid = 0
+            if owner_type == "order":
+                r = conn.execute("SELECT id FROM fm_orders WHERE order_sn = ? LIMIT 1", (key,)).fetchone()
+                if not r and key.isdigit():
+                    r = conn.execute("SELECT id FROM fm_orders WHERE id = ? LIMIT 1", (int(key),)).fetchone()
+                label = "亚马逊订单"
+            elif owner_type == "package":
+                r = conn.execute(
+                    "SELECT id FROM fm_packages WHERE tracking_no = ? OR app_package_no = ? "
+                    "ORDER BY id DESC LIMIT 1", (key, key)).fetchone()
+                if not r and key.isdigit():
+                    r = conn.execute("SELECT id FROM fm_packages WHERE id = ? LIMIT 1", (int(key),)).fetchone()
+                label = "包裹"
+            else:
+                r = conn.execute("SELECT id FROM fm_purchase_orders WHERE purchase_no = ? LIMIT 1", (key,)).fetchone()
+                if not r and key.isdigit():
+                    r = conn.execute("SELECT id FROM fm_purchase_orders WHERE id = ? LIMIT 1", (int(key),)).fetchone()
+                label = "采购单"
+            if not r:
+                raise HTTPException(status_code=404, detail=f"未找到对应{label}：{key}")
+            rid = int(r["id"])
+            return rid
+        finally:
+            conn.close()
+
+    @staticmethod
+    def add_invoice_link(invoice_id: int, owner_type: str, owner_id: int = 0,
+                         allocated_amount: float = 0, owner_key: str = "") -> Dict[str, Any]:
+        if not owner_id and str(owner_key or "").strip():
+            owner_id = FulfillmentService.resolve_link_owner(owner_type, owner_key)
         FulfillmentService._link_invoice(invoice_id, owner_type, owner_id, allocated_amount)
         return FulfillmentService.get_invoice(invoice_id)
 
