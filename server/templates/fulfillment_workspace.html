@@ -70,6 +70,20 @@
   .copy-split-top .copy-split-menu::before {
     content:""; position:absolute; left:0; right:0; top:-8px; height:8px;
   }
+  /* 自定义同步: 建议的时间范围芯片 (蓝底描边 + 「建议」角标) */
+  #syncDayChips label.sync-day-suggest {
+    border-color: #2563eb !important;
+    background: #eff6ff !important;
+    color: #1d4ed8 !important;
+    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.16);
+    font-weight: 700;
+  }
+  #syncDayChips label.sync-day-suggest input { accent-color: #2563eb; }
+  #syncDayChips .sync-day-badge {
+    display: inline-block; padding: 1px 5px; border-radius: 9999px;
+    background: #2563eb; color: #fff; font-size: 0.62rem; font-weight: 700;
+    line-height: 1.4; letter-spacing: 0.5px;
+  }
   /* 靠右的按钮: 下拉菜单右对齐, 避免超出工具栏右边缘被裁 */
   .copy-split-top.copy-split-right .copy-split-menu {
     left: auto; right: 0; transform: none;
@@ -276,6 +290,7 @@
           style="padding:5px 14px;">核算 ▾</button>
         <span class="copy-split-menu">
           <button type="button" class="copy-split-item" onclick="openAccountingStats()">核算统计</button>
+          <button type="button" class="copy-split-item" onclick="openAccountingDetail()">核算明细</button>
           <button type="button" class="copy-split-item jump" onclick="openAccountingModal()">导出</button>
         </span>
       </span>
@@ -357,6 +372,29 @@
 </div>
 
 <!-- 订单详情弹窗 (与订单管理一致) -->
+<!-- 核算明细 (按月份列出当月送达订单) -->
+<div id="accountingDetailModal" class="custom-modal" style="display:none;">
+  <div class="custom-modal-backdrop" onclick="closeAccountingDetail()"></div>
+  <div class="custom-modal-dialog" style="max-width:1620px; width:96vw; max-height:88vh; display:flex; flex-direction:column;">
+    <div class="custom-modal-header">
+      <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+        <span style="font-size:1.2rem;">📋</span>
+        <div style="min-width:0;">
+          <h3 style="margin:0; font-size:1rem; color:#0f172a; font-weight:700;">核算明细</h3>
+          <div id="accountingDetailSub" style="font-size:0.74rem; color:var(--text-muted); margin-top:2px;">当月送达订单（派送妥投 / 标记送达）</div>
+        </div>
+      </div>
+      <button class="custom-modal-close" onclick="closeAccountingDetail()">✕</button>
+    </div>
+    <div class="custom-modal-body" id="accountingDetailBody" style="padding:12px 18px 14px !important; overflow:auto;"></div>
+    <div class="custom-modal-footer">
+      <button type="button" class="btn btn-outline" id="acDetailExportBtn"
+        onclick="exportAccountingDetail()">⬇️ 导出 Excel</button>
+      <button type="button" class="btn btn-primary" onclick="closeAccountingDetail()">关闭</button>
+    </div>
+  </div>
+</div>
+
 <!-- 核算统计 (按在线表格模板口径, 本地库汇总) -->
 <div id="accountingStatsModal" class="custom-modal" style="display:none;">
   <div class="custom-modal-backdrop" onclick="closeAccountingStats()"></div>
@@ -625,6 +663,7 @@
       <div style="font-size:0.82rem; font-weight:700; color:#334155; margin-bottom:8px;">
         时间范围（按妙手创建时间，单选）</div>
       <div id="syncDayChips" style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:4px;"></div>
+      <div id="syncSuggestHint" style="font-size:0.74rem; color:#64748b; margin:6px 0 2px; line-height:1.5;"></div>
       <label style="display:flex; align-items:center; gap:6px; margin-top:14px; font-size:0.82rem; color:#334155; cursor:pointer;">
         <input type="checkbox" id="syncWithTrack" checked style="width:15px; height:15px;">
         同时更新运单轨迹（每单约 1 秒，数量多时较慢）
@@ -708,6 +747,6 @@
   window.FM_CAN_EDIT = hasPerm('fulfillment:edit');
   window.FM_CAN_DELETE = hasPerm('fulfillment:delete');
 </script>
-<script src="/static/js/orders.js?v=20261214_orders197"></script>
-<script src="/static/js/fulfillment_workspace.js?v=20261214_fm61"></script>
+<script src="/static/js/orders.js?v=20261217_orders203"></script>
+<script src="/static/js/fulfillment_workspace.js?v=20261217_fm68"></script>
 {% endblock %}

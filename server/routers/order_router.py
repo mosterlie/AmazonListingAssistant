@@ -16,7 +16,7 @@ from typing import List, Optional
 from urllib.parse import quote, urlparse
 
 import requests
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from openpyxl import Workbook
 from openpyxl.comments import Comment
@@ -633,9 +633,11 @@ class TrackRefreshSchema(BaseModel):
 
 
 @router.post("/{order_id}/mark-delivered", summary="人工标记已送达 (物流未回传时兜底)")
-def mark_delivered(order_id: int, user: dict = Depends(get_current_user)):
+def mark_delivered(order_id: int, payload: dict = Body(default={}),
+                   user: dict = Depends(get_current_user)):
     try:
-        data = OrderService.mark_delivered(order_id)
+        data = OrderService.mark_delivered(
+            order_id, str((payload or {}).get("delivered_date") or ""))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"code": 0, "msg": "已标记为送达", "data": data}
@@ -808,6 +810,16 @@ def download_order_doc(doc_id: int, user: dict = Depends(get_current_user)):
     if not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="文件已丢失")
     return FileResponse(path, filename=doc["file_name"], media_type=doc["mime_type"] or None)
+
+
+@router.get("/sync/suggest", summary="按最早未配达订单建议同步时间范围 (仅提示)")
+def sync_suggest_days(user: dict = Depends(get_current_user)):
+    from server.services.order_service import OrderService as _OS
+    try:
+        data = _OS.suggest_sync_days()
+    except Exception as exc:      # noqa: BLE001
+        return {"code": 1, "msg": f"计算失败: {exc}", "data": {}}
+    return {"code": 0, "msg": data.get("message", ""), "data": data}
 
 
 @router.post("/sync", summary="从妙手同步订单包裹 (需「订单同步」权限)")

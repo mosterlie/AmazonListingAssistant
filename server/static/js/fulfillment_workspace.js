@@ -1219,6 +1219,122 @@
   }
   window.loadAccountingStats = loadAccountingStats;
 
+  /* ───────── 核算明细 (按月份展示当月送达订单) ───────── */
+  function openAccountingDetail() {
+    const modal = document.getElementById("accountingDetailModal");
+    if (!modal) return;
+    modal.style.display = "flex";
+    const month = (document.getElementById("accountingMonth")?.value || "").trim()
+      || new Date().toISOString().slice(0, 7);
+    loadAccountingDetail(month);
+  }
+  window.openAccountingDetail = openAccountingDetail;
+
+  function closeAccountingDetail() {
+    const modal = document.getElementById("accountingDetailModal");
+    if (modal) modal.style.display = "none";
+  }
+  window.closeAccountingDetail = closeAccountingDetail;
+
+  async function loadAccountingDetail(month) {
+    const body = document.getElementById("accountingDetailBody");
+    const sub = document.getElementById("accountingDetailSub");
+    sub.innerText = `${month} · 正在统计当月送达订单…`;
+    body.innerHTML = `<div style="text-align:center; padding:40px; color:#94a3b8;">⏳ 正在加载…</div>`;
+    try {
+      const r = await fetch(`/api/fulfillment/accounting/delivery-detail?month=${encodeURIComponent(month)}`);
+      const b = await r.json();
+      if (!r.ok || b.code !== 0) throw new Error(b.detail || b.msg || "加载失败");
+      const d = b.data || {};
+      const t = d.totals || {};
+      sub.innerText = `${d.month} · 当月送达 ${d.count} 单 · 金额 ¥${money(t.order_amount)} · 收益 ¥${money(t.income)} · 利润 ¥${money(t.profit)}`;
+      const rows = (d.rows || []).map(x => {
+        const label = x.label_zh || x.label_en || "";
+        return `<tr>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${escHtml(x.order_sn)}</td>
+          <td style="padding:4px 6px; border-bottom:1px solid #f1f5f9; text-align:center;">${
+            x.pic ? `<img src="${escHtml(x.pic)}" loading="lazy" referrerpolicy="no-referrer"
+              style="width:36px; height:36px; object-fit:cover; border-radius:4px; border:1px solid #e2e8f0;"
+              onerror="this.style.visibility='hidden'">` : ""}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; max-width:110px; white-space:normal; word-break:break-all;">${escHtml(label)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; max-width:150px; white-space:normal; word-break:break-word;">${escHtml(x.sku)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.order_amount)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${escHtml(x.gmt_order)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${escHtml(x.order_status_text)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${escHtml(x.tracking_no)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${escHtml(x.track_status_name)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${escHtml(x.track_desc)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${escHtml(x.track_time)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.tax)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.commission)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${escHtml(x.points)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.income)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.purchase_price)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.bill_freight)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.other_fee)}</td>
+        </tr>`;
+      }).join("");
+      const th = (t2) => `<th style="padding:7px 8px; white-space:nowrap; word-break:keep-all; text-align:center;">${t2}</th>`;
+      body.innerHTML = `
+        <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px;">
+          <label style="font-size:0.76rem; color:#64748b;">月份</label>
+          <input type="month" value="${escHtml(d.month)}" id="acDetailMonth" class="form-input"
+            style="padding:4px 8px; font-size:0.78rem; width:130px;"
+            onchange="loadAccountingDetail(this.value)">
+          <span style="font-size:0.72rem; color:#94a3b8;">送达口径：运单状态为派送妥投（配達日期）或标记送达（登记日期）</span>
+        </div>
+        <div style="overflow:auto; max-height:58vh; border:1px solid var(--border); border-radius:8px;">
+          <table style="width:100%; min-width:1530px; border-collapse:collapse; font-size:0.72rem; color:#334155;">
+            <thead>
+              <tr style="background:#deebf7; color:#1e3a5f; font-weight:700; position:sticky; top:0;">
+                ${th("amazon订单号")}${th("商品图")}${th("商品标识")}${th("SKU")}
+                ${th("订单金额(JPY)")}${th("下单时间")}${th("订单状态")}${th("运单号")}
+                ${th("运单状态")}${th("最新轨迹")}${th("更新时间")}
+                ${th("税费")}${th("佣金")}${th("积分")}
+                ${th("订单收益")}${th("采购价")}${th("运费")}${th("其他扣费")}
+              </tr>
+            </thead>
+            <tbody>${rows || `<tr><td colspan="18" style="text-align:center; padding:24px; color:#94a3b8;">该月暂无送达订单</td></tr>`}</tbody>
+          </table>
+        </div>`;
+    } catch (e) {
+      sub.innerText = "";
+      body.innerHTML = `<div style="text-align:center; padding:40px; color:#dc2626;">❌ ${escHtml(e.message)}</div>`;
+    }
+  }
+  window.loadAccountingDetail = loadAccountingDetail;
+
+  /* 核算明细导出 Excel */
+  async function exportAccountingDetail() {
+    const btn = document.getElementById("acDetailExportBtn");
+    const month = ((document.getElementById("acDetailMonth") || {}).value || "").trim()
+      || new Date().toISOString().slice(0, 7);
+    if (btn) { btn.disabled = true; btn.innerText = "⏳ 导出中..."; }
+    try {
+      const res = await fetch(`/api/fulfillment/accounting/delivery-detail/export?month=${encodeURIComponent(month)}`);
+      if (!res.ok) {
+        let msg = "导出失败";
+        try { const j = await res.json(); msg = j.detail || msg; } catch (e) {}
+        throw new Error(msg);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `核算明细_${month.replace("-", "")}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      showToast("已导出 Excel", "success");
+    } catch (e) {
+      showToast("导出失败: " + e.message, "error");
+    } finally {
+      if (btn) { btn.disabled = false; btn.innerText = "⬇️ 导出 Excel"; }
+    }
+  }
+  window.exportAccountingDetail = exportAccountingDetail;
+
   window.openAccountingModal = openAccountingModal;
   window.closeAccountingModal = closeAccountingModal;
   window.doExportAccounting = doExportAccounting;

@@ -234,10 +234,18 @@ class OrderService:
         now = _now_local()
         conn = get_db_connection()
         try:
+            row = conn.execute("SELECT order_sn FROM miaoshou_orders WHERE id = ?",
+                               (int(order_id),)).fetchone()
             conn.execute(
                 "UPDATE miaoshou_orders SET track_status_name = '派送妥投', track_status_manual = 1, "
                 "track_desc = ?, track_time = ?, track_refreshed_at = ?, updated_at = ? WHERE id = ?",
                 (desc or "配達完了", track_time or "", now, now, int(order_id)))
+            # 同步履约包裹表, 避免两表轨迹时间不一致
+            if row and row["order_sn"]:
+                conn.execute(
+                    "UPDATE fm_packages SET track_status_name = '派送妥投', track_desc = ?, "
+                    "track_time = ?, updated_at = ? WHERE order_sn = ?",
+                    (desc or "配達完了", track_time or "", now, row["order_sn"]))
             conn.commit()
         finally:
             conn.close()
@@ -260,14 +268,37 @@ class OrderService:
         conn = get_db_connection()
         try:
             row = conn.execute(
-                "SELECT track_desc, track_time, track_status_manual FROM miaoshou_orders WHERE id = ?",
+                "SELECT track_desc, track_time, track_status_manual, track_status_name "
+                "FROM miaoshou_orders WHERE id = ?",
                 (int(order_id),)).fetchone()
+            if row and str(row["track_status_name"] or "") == MARK_DELIVERED_STATUS:
+                return now          # 人工标记送达: 后续轨迹同步不再覆盖状态/轨迹
             stored_time = (row["track_time"] or "") if row else ""
             manual = bool(row) and int(row["track_status_manual"] or 0) == 1
+            # 已是派送妥投但轨迹还没统一成「配達完了」(如初岛签收成功/人工輸送中):
+            # 收到真实妥投轨迹时强制覆盖, 不受回退/人工标记保护限制
+            fix_delivered = (bool(row)
+                             and str(row["track_status_name"] or "") == "派送妥投"
+                             and "配達完了" not in str(row["track_desc"] or "")
+                             and bool(new_desc)
+                             and ("配達完了" in new_desc
+                                  or bool(_REAL_DELIVERED_RE.search(new_desc))
+                                  or bool(_REAL_DELIVERED_RE.search(new_status))))
+            # 已统一为「派送妥投 + 配達完了」: 初岛返回的「xxx営業所,签收成功」等旧文案不再覆盖
+            keep_final = (bool(row)
+                          and str(row["track_status_name"] or "") == "派送妥投"
+                          and "配達完了" in str(row["track_desc"] or "")
+                          and "配達完了" not in new_desc)
             regressed = bool(row) and bool(new_time) and _is_newer(stored_time, new_time)
             same = bool(row) and (row["track_desc"] or "") == new_desc \
                 and (row["track_time"] or "") == new_time
-            if regressed:
+            if fix_delivered:
+                conn.execute(
+                    "UPDATE miaoshou_orders SET track_status_name = ?, track_desc = ?, "
+                    "track_time = ?, track_refreshed_at = ? WHERE id = ?",
+                    ("派送妥投", new_desc or "配達完了",
+                     new_time or (row["track_time"] or ""), now, int(order_id)))
+            elif regressed or keep_final:
                 conn.execute("UPDATE miaoshou_orders SET track_refreshed_at = ? WHERE id = ?",
                              (now, int(order_id)))
             elif manual and not _REAL_DELIVERED_RE.search(new_status):
@@ -319,8 +350,24 @@ class OrderService:
         return now
 
     @staticmethod
-    def mark_delivered(order_id: int) -> Dict[str, Any]:
-        """人工标记已送达 (临时状态): 物流未回传时先标记, 后续轨迹同步仍会按真实物流覆盖状态与轨迹"""
+    def mark_delivered(order_id: int, delivered_date: str = "") -> Dict[str, Any]:
+        """人工标记已送达 (临时状态): 可登记送达日期 (默认今天)
+
+        物流未回传时先标记; 后续轨迹同步仍会按真实物流覆盖状态与轨迹。
+        送达日期写入 track_time (YYYY-MM-DD 00:00:00), 轨迹记为「标记送达」。
+        """
+        import re as _re
+        from datetime import date as _date
+        d = str(delivered_date or "").strip()[:10]
+        if not d:
+            d = _date.today().isoformat()
+        if not _re.fullmatch(r"\d{4}-\d{2}-\d{2}", d):
+            raise ValueError("送达日期格式应为 YYYY-MM-DD")
+        try:
+            _date.fromisoformat(d)
+        except Exception:
+            raise ValueError("送达日期无效")
+        when = f"{d} 00:00:00"
         conn = get_db_connection()
         try:
             row = conn.execute(
@@ -328,18 +375,25 @@ class OrderService:
             if not row:
                 raise ValueError("订单不存在")
             conn.execute(
-                "UPDATE miaoshou_orders SET track_status_name = ?, track_status_manual = 1 "
-                "WHERE id = ?", (MARK_DELIVERED_STATUS, int(order_id)))
+                "UPDATE miaoshou_orders SET track_status_name = ?, track_status_manual = 1, "
+                "track_desc = ?, track_time = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (MARK_DELIVERED_STATUS, MARK_DELIVERED_STATUS, when, int(order_id)))
             if row["order_sn"]:
                 # 履约包裹快照同步更新, 履约列表读包裹状态时也一致
                 conn.execute(
-                    "UPDATE fm_packages SET track_status_name = ? WHERE order_sn = ?",
-                    (MARK_DELIVERED_STATUS, row["order_sn"]))
+                    "UPDATE fm_packages SET track_status_name = ?, track_desc = ?, track_time = ?, "
+                    "updated_at = CURRENT_TIMESTAMP WHERE order_sn = ?",
+                    (MARK_DELIVERED_STATUS, MARK_DELIVERED_STATUS, when, row["order_sn"]))
+                # 已人工确认送达: 清除未在线登记提醒
+                conn.execute(
+                    "UPDATE fm_orders SET online_registered = -1, online_unreg_ignored = 0, "
+                    "online_registered_at = ? WHERE order_sn = ?",
+                    (_now_local(), row["order_sn"]))
             conn.commit()
         finally:
             conn.close()
         return {"id": int(order_id), "track_status_name": MARK_DELIVERED_STATUS,
-                "track_status_manual": 1}
+                "track_status_manual": 1, "delivered_date": d, "track_time": when}
 
     @staticmethod
     def _track_candidates(order_sn: str, tail_no: str) -> List[str]:
@@ -557,13 +611,22 @@ class OrderService:
         conn = get_db_connection()
         try:
             row = conn.execute(
-                "SELECT id, order_sn, tracking_no, tracking_no_manual, tracking_company "
+                "SELECT id, order_sn, tracking_no, tracking_no_manual, tracking_company, "
+                "track_status_name, track_desc, track_time, track_refreshed_at "
                 "FROM miaoshou_orders WHERE id = ?",
                 (int(order_id),)).fetchone()
         finally:
             conn.close()
         if not row:
             raise ValueError("订单不存在")
+        if str(row["track_status_name"] or "") == MARK_DELIVERED_STATUS:
+            # 人工标记送达: 不再查询/同步最新轨迹, 状态与轨迹保持不变
+            return {"id": int(order_id), "tracking_no": row["tracking_no"] or "",
+                    "chudao_no": "", "track_status_name": row["track_status_name"],
+                    "track_desc": row["track_desc"] or "",
+                    "track_time": row["track_time"] or "",
+                    "track_refreshed_at": row["track_refreshed_at"] or "",
+                    "found": False, "skipped": "标记送达"}
         number = (row["tracking_no"] or "").strip()
         if not number and not (row["order_sn"] or "").strip():
             raise ValueError("该订单没有运单号，无法查询轨迹")
@@ -595,6 +658,57 @@ class OrderService:
         }
 
     @staticmethod
+    def suggest_sync_days() -> Dict[str, Any]:
+        """按最早「未配达」订单估算需要同步的时间范围 (默认选择仍是近 1 天, 仅给提示)
+
+        口径与订单列表默认一致: 排除已取消/关闭/已退还/已退款 (否则已退还的旧单会拉大估算)
+        """
+        from datetime import date
+        conn = get_db_connection()
+        try:
+            row = conn.execute(
+                "SELECT order_sn, gmt_order FROM miaoshou_orders "
+                "WHERE IFNULL(track_status_name, '') NOT IN ('派送妥投', '标记送达') "
+                "  AND IFNULL(order_status, '') NOT IN ('cancelled', 'closed', 'returned', 'refunded') "
+                "  AND IFNULL(gmt_order, '') <> '' "
+                "ORDER BY gmt_order ASC, id ASC LIMIT 1").fetchone()
+            cnt = conn.execute(
+                "SELECT COUNT(1) c FROM miaoshou_orders "
+                "WHERE IFNULL(track_status_name, '') NOT IN ('派送妥投', '标记送达') "
+                "  AND IFNULL(order_status, '') NOT IN ('cancelled', 'closed', 'returned', 'refunded')").fetchone()["c"]
+        finally:
+            conn.close()
+        if not row:
+            return {"earliest_order_sn": "", "earliest_date": "", "undelivered_count": 0,
+                    "suggested_days": 1, "suggested_option": 1,
+                    "options_hint": "最近 1 天", "message": "当前没有未配达的订单"}
+        earliest = str(row["gmt_order"])[:10]
+        try:
+            d0 = date.fromisoformat(earliest)
+            delta = (date.today() - d0).days
+        except Exception:
+            delta = 0
+        days = max(1, delta + 1)          # +1 覆盖下单当天, 保证能同步到最早那单
+        picked, label = None, ""
+        for v, txt in ((1, "最近 1 天"), (3, "最近 3 天"), (7, "最近 7 天"), (15, "最近 15 天"),
+                       (30, "最近 30 天"), (90, "最近 90 天")):
+            if v >= days:
+                picked, label = v, txt
+                break
+        if picked:
+            msg = (f"最早未配达订单 {row['order_sn']}（{earliest} 下单），"
+                   f"共 {cnt} 单未配达 → 建议选「{label}」")
+            hint = label
+        else:
+            msg = (f"最早未配达订单 {row['order_sn']}（{earliest} 下单），"
+                   f"共 {cnt} 单未配达 → 已超出 90 天，建议选「不限时间（全量）」")
+            hint = "不限时间（全量）"
+        return {"earliest_order_sn": row["order_sn"], "earliest_date": earliest,
+                "undelivered_count": int(cnt), "suggested_days": days,
+                "suggested_option": picked if picked else 0,
+                "options_hint": hint, "message": msg}
+
+    @staticmethod
     def _fallback_track_ids(days: int = 30, limit: int = 300) -> List[int]:
         """兜底: 近 N 天未签收的订单 id (妙手同步返回 0 条时仍能刷轨迹)"""
         conn = get_db_connection()
@@ -602,7 +716,7 @@ class OrderService:
             rows = conn.execute(
                 "SELECT id FROM miaoshou_orders "
                 "WHERE IFNULL(track_status_name, '') NOT LIKE '%签收%' "
-                "  AND IFNULL(track_status_name, '') NOT IN ('派送妥投') "
+                "  AND IFNULL(track_status_name, '') NOT IN ('派送妥投', '标记送达') "
                 "  AND IFNULL(gmt_order, '') >= date('now', ?) "
                 "ORDER BY id DESC LIMIT ?",
                 (f"-{max(1, int(days))} days", max(1, int(limit)))).fetchall()
@@ -718,14 +832,18 @@ class OrderService:
                 marks = ",".join("?" * len(chunk))
                 rows += [dict(r) for r in conn.execute(
                     f"SELECT id, tracking_no, tracking_company, dest_country, track_status_name, "
-                    f"track_time FROM miaoshou_orders WHERE id IN ({marks})", chunk)]
+                    f"track_desc, track_time FROM miaoshou_orders WHERE id IN ({marks})", chunk)]
         finally:
             conn.close()
         candidates = []
         for r in rows:
             no = str(r["tracking_no"] or "").strip()
+            st_name = str(r["track_status_name"] or "")
+            st_desc = str(r.get("track_desc") or "")
+            already_final = bool(_REAL_DELIVERED_RE.search(st_name)) and "配達完了" in st_desc
             if (not no
-                    or _REAL_DELIVERED_RE.search(str(r["track_status_name"] or ""))
+                    or st_name == MARK_DELIVERED_STATUS
+                    or already_final
                     or not looks_like_sagawa(no, r["tracking_company"] or "",
                                              r["dest_country"] or "")):
                 stats["skipped"] += 1
@@ -771,6 +889,26 @@ class OrderService:
             conn.close()
         if not row:
             raise ValueError("订单不存在")
+        if str(row["track_status_name"] or "") == MARK_DELIVERED_STATUS:
+            # 人工标记送达: 不碰外部接口, 直接返回库内已登记内容
+            try:
+                ch = OrderService._waybill_channel_no(
+                    (row["tracking_no"] or "").strip(), row["order_sn"] or "")
+            except Exception:
+                ch = ""
+            return {
+                "id": int(order_id),
+                "tracking_no": (row["tracking_no"] or "").strip(),
+                "chudao_no": "",
+                "channel_hawbcode": ch,
+                "tracking_company": row["tracking_company"] or "",
+                "track_status_name": row["track_status_name"] or "",
+                "last_track_desc": row["track_desc"] or "",
+                "last_track_time": row["track_time"] or "",
+                "track_refreshed_at": row["track_refreshed_at"] or "",
+                "details": [],
+                "sagawa": None,
+            }
         number = (row["tracking_no"] or "").strip()
         if not number and not (row["order_sn"] or "").strip():
             raise ValueError("该订单没有运单号，无法查询轨迹")

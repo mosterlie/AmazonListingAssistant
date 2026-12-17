@@ -138,7 +138,8 @@ def online_product(sku: str = Query(..., min_length=1, max_length=200, descripti
 
 
 @router.post("/orders/{order_id}/mark-delivered", summary="人工标记已送达 (履约订单)")
-def mark_order_delivered(order_id: int, user: dict = EDIT_DEP):
+def mark_order_delivered(order_id: int, payload: dict = Body(default={}),
+                         user: dict = EDIT_DEP):
     from server.database import get_db_connection
     from server.services.order_service import OrderService
 
@@ -158,7 +159,8 @@ def mark_order_delivered(order_id: int, user: dict = EDIT_DEP):
     if not src_id:
         raise HTTPException(status_code=400, detail="该订单未关联妙手数据，无法标记送达")
     try:
-        data = OrderService.mark_delivered(src_id)
+        data = OrderService.mark_delivered(
+            src_id, str((payload or {}).get("delivered_date") or ""))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"code": 0, "msg": "已标记为送达", "data": data}
@@ -328,6 +330,34 @@ def accounting_feishu_images(payload: dict = Body(default={}), user: dict = EDIT
     except Exception as exc:      # noqa: BLE001
         raise HTTPException(status_code=400, detail=f"补图失败: {exc}")
     return {"code": 0, "msg": f"补图完成：{data.get('filled', 0)} 张", "data": data}
+
+
+@router.get("/accounting/delivery-detail/export", summary="核算明细导出 Excel")
+def accounting_delivery_detail_export(month: str = Query("", max_length=7), user: dict = EDIT_DEP):
+    from urllib.parse import quote
+
+    from fastapi.responses import StreamingResponse
+
+    from server.services.accounting_export_service import AccountingExportService
+    try:
+        buf, filename, _ = AccountingExportService.delivery_detail_xlsx(month)
+    except Exception as exc:      # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"导出失败: {exc}")
+    headers = {"Content-Disposition":
+               f"attachment; filename=delivery_detail.xlsx; filename*=UTF-8''{quote(filename)}"}
+    return StreamingResponse(
+        buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers=headers)
+
+
+@router.get("/accounting/delivery-detail", summary="核算明细 (按月份列出当月送达的订单)")
+def accounting_delivery_detail(month: str = Query("", max_length=7), user: dict = EDIT_DEP):
+    from server.services.accounting_export_service import AccountingExportService
+    try:
+        data = AccountingExportService.delivery_detail(month)
+    except Exception as exc:      # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"核算明细失败: {exc}")
+    return {"code": 0, "msg": "ok", "data": data}
 
 
 @router.get("/accounting/feishu-stats", summary="核算统计 (按在线表格模板口径汇总本地库)")

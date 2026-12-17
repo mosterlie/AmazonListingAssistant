@@ -4,6 +4,7 @@
   1. 妙手订单同步            OrderService.sync_orders(days)          (8 个状态)
   2. 履约订单/包裹落库        FulfillmentService.sync_from_miaoshou(days, pull=False)
   3. 初岛运单轨迹刷新         OrderService.refresh_tracks(ids)
+     + 佐川官网轨迹校正        OrderService.apply_sagawa_tracks(ids)
   4. 发货文档回补 + 登记判定   ShipDocService.backfill_domestic / mark_registration
   5. 邮件同步                MailIngestService.run(with_local=True)
 
@@ -134,6 +135,16 @@ class OrderDailySyncService:
                                           "failed": len(tracks.get("failed") or [])}
             progress(f"③ 初岛完成: 成功 {summary['steps']['chudao']['refreshed']} / "
                      f"失败 {summary['steps']['chudao']['failed']}")
+            # 3.1 佐川官网校正: 配達完了 → 派送妥投; 与手动轨迹刷新保持一致
+            try:
+                progress("③-2 查询佐川官网轨迹…")
+                sg = OrderService.apply_sagawa_tracks(ids, limit=cfg.get("sagawa_limit", 300))
+                summary["steps"]["sagawa"] = sg
+                progress(f"③-2 佐川完成: 命中 {sg.get('queried', 0)} 单 / "
+                         f"签收 {sg.get('delivered', 0)} / 更新 {sg.get('updated', 0)}")
+            except Exception as exc:
+                summary["steps"]["sagawa"] = {"error": f"{exc.__class__.__name__}: {exc}"}
+                progress(f"③-2 佐川查询失败: {exc}")
 
             # 4) 发货文档: 回补国内单号 + 在线登记判定 (轨迹刷新之后)
             try:

@@ -46,6 +46,31 @@ _IMG_CACHE: Dict[str, bytes] = {}
 class AccountingExportService:
 
     @staticmethod
+    def _fetch_pic_raw(url: str):
+        """下载图片二进制 (带缓存), 返回 (bytes, ext) 或 (None, '')"""
+        try:
+            from urllib.request import Request, urlopen
+            if url in _IMG_CACHE:
+                data = _IMG_CACHE[url]
+            else:
+                req = Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                with urlopen(req, timeout=8) as resp:
+                    data = resp.read(5 * 1024 * 1024)
+                if not data:
+                    return None, ""
+                _IMG_CACHE[url] = data
+            ext = ".jpg"
+            if data[:8].startswith(b"\x89PNG"):
+                ext = ".png"
+            elif data[:4] == b"RIFF":
+                ext = ".webp"
+            elif data[:6] in (b"GIF87a", b"GIF89a"):
+                ext = ".gif"
+            return data, ext
+        except Exception:
+            return None, ""
+
+    @staticmethod
     def _load_image(url: str):
         """下载并缓存图片, 失败返回 None"""
         try:
@@ -135,6 +160,191 @@ class AccountingExportService:
                 "ad": _round2(ad), "profit": profit,
             })
         return out
+
+    @staticmethod
+    def delivery_detail(month: str = "") -> Dict[str, Any]:
+        """核算明细: 按月份列出「当月送达」的订单
+
+        送达判定: 运单状态 = 派送妥投 (配達完了 track_time) 或 标记送达 (登记的送达日期 track_time),
+        月份取 track_time 的 YYYY-MM。
+        字段: amazon 订单号/商品图/商品标识/SKU/订单金额/下单时间/订单状态/运单号/运单状态/
+              最新轨迹/更新时间/收益/采购价/运费/其他扣费/税费/佣金/积分
+        (税费、佣金: 日元 ÷24 折算人民币)
+        """
+        month = (month or datetime.now().strftime("%Y-%m")).strip()[:7]
+        conn = get_db_connection()
+        try:
+            rows = conn.execute(
+                """
+                SELECT o.order_sn, o.gmt_order, o.order_status_text, o.order_amount,
+                       o.mail_profit, o.purchase_price, o.bill_freight,
+                       IFNULL(o.other_fee, '') AS other_fee,
+                       IFNULL(o.mail_tax, '') AS tax,
+                       IFNULL(o.mail_commission, '') AS commission,
+                       IFNULL(o.mail_points, 0) AS points,
+                       o.items_json, o.raw_json,
+                       m.tracking_no AS m_no, m.track_status_name, m.track_desc, m.track_time,
+                       (SELECT p.tracking_no FROM fm_packages p
+                         WHERE p.order_sn = o.order_sn LIMIT 1) AS pkg_no
+                FROM miaoshou_orders m
+                JOIN fm_orders o ON o.order_sn = m.order_sn
+                WHERE IFNULL(m.track_status_name, '') IN ('派送妥投', '标记送达')
+                  AND substr(IFNULL(m.track_time, ''), 1, 7) = ?
+                  AND IFNULL(o.order_status, '') NOT IN ('cancelled', 'closed', 'returned', 'refunded')
+                ORDER BY m.track_time DESC, o.gmt_order DESC
+                """, (month,)).fetchall()
+        finally:
+            conn.close()
+
+        # 商品标识: 在线产品库 (与订单列表一致), 缺失时回退商品标题
+        skus_all = []
+        parsed = []
+        for r in rows:
+            try:
+                items = json.loads(r["items_json"] or "[]")
+            except Exception:
+                items = []
+            it = items[0] if isinstance(items, list) and items else {}
+            sku = str(it.get("platformOuterSkuId") or it.get("platformItemId")
+                      or it.get("platformSkuId") or "").strip()
+            pic = str(it.get("picUrl") or it.get("originalPicUrl") or "")
+            title = str(it.get("title") or it.get("name") or "").strip()
+            skus_all.append(sku)
+            parsed.append((r, sku, pic, title))
+        labels = {}
+        try:
+            from server.services.online_product_service import OnlineProductService
+            labels = OnlineProductService.labels_for_skus(skus_all)
+        except Exception:
+            labels = {}
+
+        out = []
+        seen = set()
+        for r, sku, pic, title in parsed:
+            sn = str(r["order_sn"] or "").strip()
+            if not sn or sn in seen:
+                continue
+            seen.add(sn)
+            lb = labels.get(sku, {}) if isinstance(labels, dict) else {}
+            label_zh = str((lb or {}).get("zh") or "").strip()
+            label_en = str((lb or {}).get("en") or "").strip()
+            if not label_zh and not label_en:
+                # 回退: 库内已有 product_label
+                label_zh = title[:20]
+            out.append({
+                "order_sn": sn,
+                "pic": pic,
+                "label_zh": label_zh,
+                "label_en": label_en,
+                "sku": sku,
+                "order_amount": _round2(_num(r["order_amount"])),
+                "gmt_order": str(r["gmt_order"] or "")[:16],
+                "order_status_text": str(r["order_status_text"] or ""),
+                "tracking_no": str(r["m_no"] or r["pkg_no"] or "").strip(),
+                "track_status_name": str(r["track_status_name"] or ""),
+                "track_desc": str(r["track_desc"] or ""),
+                "track_time": str(r["track_time"] or ""),
+                "income": _round2(_num(r["mail_profit"]) / RATE),
+                "purchase_price": _round2(_num(r["purchase_price"])),
+                "bill_freight": _round2(_num(r["bill_freight"])),
+                "other_fee": _round2(_num(r["other_fee"])),
+                # 税费/佣金: 日元 → 人民币 (÷24)
+                "tax": _round2(_num(r["tax"]) / RATE),
+                "commission": _round2(_num(r["commission"]) / RATE),
+                "points": r["points"] or 0,
+            })
+
+        totals = {
+            "count": len(out),
+            "order_amount": _round2(sum(x["order_amount"] for x in out)),
+            "income": _round2(sum(x["income"] for x in out)),
+            "purchase_price": _round2(sum(x["purchase_price"] for x in out)),
+            "bill_freight": _round2(sum(x["bill_freight"] for x in out)),
+            "other_fee": _round2(sum(x["other_fee"] for x in out)),
+            "tax": _round2(sum(x["tax"] for x in out)),
+            "commission": _round2(sum(x["commission"] for x in out)),
+        }
+        totals["profit"] = _round2(
+            totals["income"] - totals["purchase_price"] - totals["bill_freight"] - totals["other_fee"])
+        return {"month": month, "count": len(out), "totals": totals, "rows": out}
+
+    @staticmethod
+    def delivery_detail_xlsx(month: str = "") -> tuple:
+        """核算明细导出 Excel (当月送达订单 18 列, 含商品缩略图)"""
+        month = (month or datetime.now().strftime("%Y-%m")).strip()[:7]
+        data = AccountingExportService.delivery_detail(month)
+        rows = data["rows"]
+        headers = ["amazon订单号", "商品图", "商品标识", "SKU", "订单金额(JPY)", "下单时间",
+                   "订单状态", "运单号", "运单状态", "最新轨迹", "更新时间",
+                   "税费", "佣金", "积分", "订单收益", "采购价", "运费", "其他扣费"]
+        wb = Workbook()
+        ws = wb.active
+        ws.title = f"{month.replace('-', '')}送达明细"
+        bold = Font(bold=True)
+        head_fill = PatternFill("solid", fgColor="DDEBF7")
+        center = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        ws.append(headers)
+        head_center = Alignment(horizontal="center", vertical="center", wrap_text=False)
+        for c in range(1, len(headers) + 1):
+            cell = ws.cell(row=1, column=c)
+            cell.font = bold
+            cell.fill = head_fill
+            cell.alignment = head_center
+        ws.row_dimensions[1].height = 26
+
+        for idx, r in enumerate(rows, start=2):
+            label = r.get("label_zh") or r.get("label_en") or ""
+            ws.append([
+                r["order_sn"], "", label, r["sku"], r["order_amount"], r["gmt_order"],
+                r["order_status_text"], r["tracking_no"], r["track_status_name"],
+                r["track_desc"], r["track_time"], r["tax"], r["commission"], r["points"],
+                r["income"], r["purchase_price"], r["bill_freight"], r["other_fee"],
+            ])
+            ws.row_dimensions[idx].height = 36
+            # 商品图列: 预留下居中样式, 图片稍后以 WPS「嵌入单元格图片」写入 (DISPIMG)
+            ws.cell(row=idx, column=2).alignment = center
+
+        # 样式: 全部居中; 数值两位小数
+        money_cols = (5, 12, 13, 15, 16, 17, 18)
+        for row in ws.iter_rows(min_row=2, max_row=ws.max_row):
+            for cell in row:
+                cell.alignment = Alignment(horizontal="center", vertical="center",
+                                           wrap_text=cell.column == 4)
+                if cell.column in money_cols and isinstance(cell.value, (int, float)):
+                    cell.number_format = "#,##0.00"
+        for c in range(1, len(headers) + 1):
+            ws.cell(row=1, column=c).alignment = head_center
+        widths = [24, 9, 16, 26, 17, 18, 10, 18, 10, 18, 20, 10, 10, 8, 12, 10, 10, 10]
+        for i, w in enumerate(widths, 1):
+            ws.column_dimensions[get_column_letter(i)].width = w
+        ws.freeze_panes = "A2"
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        raw = buf.getvalue()
+
+        # 下载缩略图 (并发) → 用 WPS「嵌入单元格图片」方式内嵌 (不依赖外链, 删列随删)
+        pics = [(idx, str(r.get("pic") or "").strip()) for idx, r in enumerate(rows, start=2)
+                if str(r.get("pic") or "").strip()]
+        cell_images = []
+        if pics:
+            try:
+                from concurrent.futures import ThreadPoolExecutor
+                urls = [u for _, u in pics]
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    fetched = list(pool.map(AccountingExportService._fetch_pic_raw, urls))
+                for (idx, _u), (b, ext) in zip(pics, fetched):
+                    if b:
+                        cell_images.append((f"B{idx}", b, ext))
+            except Exception:
+                cell_images = []
+        if cell_images:
+            try:
+                from server.services.wps_cell_image import insert_cell_images
+                raw = insert_cell_images(raw, cell_images)
+            except Exception as exc:
+                print(f"⚠️ 核算明细嵌入图片失败(保留无图导出): {exc}")
+        return io.BytesIO(raw), f"核算明细_{month.replace('-', '')}.xlsx", data
 
     @staticmethod
     def export_xlsx(month: str = "") -> tuple:

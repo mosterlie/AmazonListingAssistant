@@ -576,7 +576,9 @@ function trackChip(name, opts) {
   }
   let bg = "#f1f5f9", color = "#475569";
   const done = /签收|妥投|已送达|投递成功|delivered|标记送达/i.test(s);
-  if (done) { bg = "#dcfce7"; color = "#15803d"; }
+  const isMarked = /标记送达/.test(s);
+  if (isMarked) { bg = "#dcfce7"; color = "#1d4ed8"; }   // 人工标记: 绿底蓝字, 区别于派送妥投
+  else if (done) { bg = "#dcfce7"; color = "#15803d"; }
   else if (/退回|退件|退运|异常|失败|丢失|扣留|销毁|return|failed|exception|expired/i.test(s)) {
     bg = "#fef2f2"; color = "#dc2626";
   } else if (/派送|派件|运输|转运|已发出|出库|清关|离港|到港|到达|transit|out for delivery|departed|arrived/i.test(s)) {
@@ -584,10 +586,11 @@ function trackChip(name, opts) {
   } else if (/揽收|收寄|已收件|pick ?up|collected/i.test(s)) { bg = "#eef2ff"; color = "#4338ca"; }
   const style = `display:inline-block; padding:2px 9px; border-radius:9999px; font-size:0.72rem;
     font-weight:700; white-space:nowrap; background:${bg}; color:${color};`;
-  if (!done && o.orderId) {
+  if ((!done || isMarked) && o.orderId) {
     const sn = String(o.orderSn || "").replace(/['"\\]/g, "");
-    return `<span style="${style} cursor:pointer;" title="点击标记为已送达"
-      onclick="confirmMarkDelivered(${Number(o.orderId)}, '${sn}')">${escapeHtml(s)}</span>`;
+    const curDay = String(o.trackTime || "").slice(0, 10);
+    return `<span style="${style} cursor:pointer;" title="${isMarked ? "点击修改送达日期" : "点击标记为已送达"}"
+      onclick="confirmMarkDelivered(${Number(o.orderId)}, '${sn}', '${curDay}')">${escapeHtml(s)}</span>`;
   }
   return `<span style="${style}">${escapeHtml(s)}</span>`;
 }
@@ -678,9 +681,16 @@ function shipDeadlineInline(o) {
     title="发货截止 ${escapeHtml(dl)}${over ? "（已超时）" : ""}">${over ? "超" : ""}${txt}</div>`;
 }
 
-/* 人工标记送达确认框 (与其他弹框同款样式) */
-function confirmMarkDelivered(orderId, orderSn) {
+function markToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/* 人工标记送达确认框 (与其他弹框同款样式); curDay 传入则视为修改已登记日期 */
+function confirmMarkDelivered(orderId, orderSn, curDay) {
   if (!orderId) return;
+  const editing = /^\d{4}-\d{2}-\d{2}$/.test(String(curDay || ""));
+  const initDay = editing ? String(curDay) : markToday();
   const overlay = document.createElement("div");
   overlay.className = "custom-modal";
   overlay.style.zIndex = "10060";
@@ -690,19 +700,27 @@ function confirmMarkDelivered(orderId, orderSn) {
       <div class="custom-modal-header" style="padding:10px 16px !important;">
         <div style="display:flex; align-items:center; gap:8px;">
           <span style="font-size:1.15rem;">📦</span>
-          <h3 style="margin:0; font-size:0.92rem; color:#0f172a; font-weight:700;">标记为已送达</h3>
+          <h3 style="margin:0; font-size:0.92rem; color:#0f172a; font-weight:700;">${editing ? "修改送达日期" : "标记为已送达"}</h3>
         </div>
       </div>
       <div class="custom-modal-body" style="padding:14px 16px !important; font-size:0.84rem;
         color:#334155; line-height:1.7;">
-        订单 <b>${escapeHtml(orderSn || "—")}</b> 的物流信息尚未更新，实际已经送到了吗？<br>
+        ${editing
+          ? `订单 <b>${escapeHtml(orderSn || "—")}</b> 已标记为送达，可修改登记的送达日期。<br>`
+          : `订单 <b>${escapeHtml(orderSn || "—")}</b> 的物流信息尚未更新，实际已经送到了吗？<br>`}
         <span style="color:#64748b; font-size:0.78rem;">确认后运单状态将手工标记为「标记送达」，后续轨迹同步不会覆盖该状态。</span>
+        <div style="display:flex; align-items:center; gap:8px; margin-top:12px;">
+          <label style="font-size:0.8rem; color:#334155; white-space:nowrap;">送达日期</label>
+          <input type="date" id="markDeliveredDate" class="form-input"
+            value="${escapeHtml(initDay)}" max="${escapeHtml(markToday())}"
+            style="flex:1; padding:6px 10px; font-size:0.82rem;">
+        </div>
       </div>
       <div class="custom-modal-footer" style="padding:8px 16px !important;">
         <button class="btn btn-outline" type="button" data-cancel
           style="padding:5px 14px; font-size:0.82rem;">取消</button>
         <button class="btn btn-primary" type="button" data-ok
-          style="padding:5px 16px; font-size:0.84rem;">确认送达</button>
+          style="padding:5px 16px; font-size:0.84rem;">${editing ? "保存日期" : "确认送达"}</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
@@ -712,18 +730,26 @@ function confirmMarkDelivered(orderId, orderSn) {
         || e.target.closest(".custom-modal-backdrop")) close();
   });
   overlay.querySelector("[data-ok]").addEventListener("click", async function () {
+    const dateEl = overlay.querySelector("#markDeliveredDate");
+    const day = String((dateEl && dateEl.value) || "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+      showToast("请选择送达日期", "error");
+      return;
+    }
     this.disabled = true;
     this.textContent = "处理中…";
     try {
       await orderApi(FM_VARIANT
         ? `/api/fulfillment/orders/${orderId}/mark-delivered`
-        : `/api/orders/${orderId}/mark-delivered`, { method: "POST" });
+        : `/api/orders/${orderId}/mark-delivered`, {
+          method: "POST", body: JSON.stringify({ delivered_date: day }),
+        });
       close();
-      showToast("已标记为送达", "success");
+      showToast(`${editing ? "送达日期已更新" : "已标记为送达"}（${day}）`, "success");
       await loadOrders();
     } catch (e) {
       this.disabled = false;
-      this.textContent = "确认送达";
+      this.textContent = editing ? "保存日期" : "确认送达";
       if (e.message !== "未登录") showToast("标记失败：" + e.message, "error");
     }
   });
@@ -1896,7 +1922,7 @@ function renderOrderRows(tbody, rows) {
       </td>
       <td class="js-track-status" style="text-align:center; white-space:nowrap;">
         <span class="js-track-chip">${trackChip(o.track_status_name, {
-          orderId: Number(o.id), orderSn: o.order_sn,
+          orderId: Number(o.id), orderSn: o.order_sn, trackTime: o.track_time || "",
         })}</span>${unregInline(o)}
       </td>
       <td class="js-track-desc track-desc-cell">${trackSummaryCell(o)}</td>
@@ -2867,6 +2893,53 @@ async function quickSyncOrders() {
   }
 }
 
+/* 按最早「未配达」订单估算需要同步的时间范围 (默认选择仍为最近 1 天) */
+async function loadSyncSuggestHint() {
+  const el = document.getElementById("syncSuggestHint");
+  if (!el) return;
+  el.innerHTML = "⏳ 正在按最早未配达订单估算需要同步的时间范围…";
+  try {
+    const r = await fetch("/api/orders/sync/suggest");
+    const b = await r.json();
+    const d = (b && b.data) || {};
+    if (!d.earliest_order_sn) {
+      el.innerHTML = "✅ 当前没有未配达订单，选「最近 1 天」即可";
+      return;
+    }
+    // 提示里的建议档位蓝色高亮
+    const msgHtml = escapeHtml(d.message).replace(
+      `「${escapeHtml(d.options_hint || "")}」`,
+      `<b style="color:#1d4ed8;">「${escapeHtml(d.options_hint || "")}」</b>`);
+    el.innerHTML = `💡 ${msgHtml}<br>默认仍为「最近 1 天」，可按需手动选择`;
+    markSuggestedDayChip(d);
+  } catch (e) {
+    el.innerHTML = "";
+  }
+}
+
+/* 给被建议的时间范围芯片加特殊样式 + 「建议」角标 */
+function markSuggestedDayChip(d) {
+  const box = document.getElementById("syncDayChips");
+  if (!box) return;
+  box.querySelectorAll("label.sync-day-chip").forEach(lab => {
+    lab.classList.remove("sync-day-suggest");
+    lab.querySelectorAll(".sync-day-badge").forEach(x => x.remove());
+  });
+  const val = String(d.suggested_option !== undefined && d.suggested_option !== null
+    ? Number(d.suggested_option)
+    : (Number(d.suggested_days) > 90 ? 0 : Number(d.suggested_days)));
+  const target = [...box.querySelectorAll("label.sync-day-chip")].find(l => {
+    const inp = l.querySelector("input");
+    return inp && String(inp.value) === val;
+  });
+  if (!target) return;
+  target.classList.add("sync-day-suggest");
+  const badge = document.createElement("span");
+  badge.className = "sync-day-badge";
+  badge.innerText = "建议";
+  target.appendChild(badge);
+}
+
 function openSyncModal() {
   const box = document.getElementById("syncStatusChecks");
   if (!orderStatusOptions.length) {
@@ -2882,6 +2955,7 @@ function openSyncModal() {
       <input type="checkbox" value="${s.value}" checked style="width:14px; height:14px;"> ${escapeHtml(s.label)}
     </label>`).join("");
   renderSyncDayChips(1);
+  loadSyncSuggestHint();
   document.getElementById("syncProgress").style.display = "none";
   document.getElementById("syncProgress").innerHTML = "";
   ["syncWithTrack", "syncWithDomestic", "syncWithMail"].forEach(id => {
