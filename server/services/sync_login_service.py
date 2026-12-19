@@ -9,7 +9,7 @@
      - 赛狐   → adsAutoAna/data/cookies.json
      - 店小秘 → ERP system_settings.dxm_http_accounts / dxm_http_cookie 等
   4. 执行业务同步 (妙手同步 / 履约落库 / 轨迹 / 发货文档 / 邮件等)
-  5. 退出登录: 调用两站退出接口 + 清理浏览器与本地保存的登录态
+  5. 同步完成后保留当前登录态 (不再自动调用退出接口/清理 Cookie)，供下次同步直接复用
 
 实现方式: 通过子进程运行 server/tools/ads_auth_bridge.py (cwd = adsAutoAna),
 复用其 backend.auth_flow / backend.cookies 的现成逻辑, 避免两个项目顶层
@@ -70,6 +70,7 @@ _SESSION: Dict[str, Any] = {
     "active": False,       # 会话进行中 (含正在登录)
     "ready": False,        # 登录 + 同步登录态已完成, 可供同步使用
     "owner": "",           # 会话属主: frontend (页面发起) / daily (每日自动同步)
+    "need_logout": False,  # 本次会话是否由系统重新登录产生 (True 结束时需退出登录)
     "started_at": 0.0,
     "started_text": "",
     "account": {},
@@ -80,8 +81,8 @@ _SESSION: Dict[str, Any] = {
 def _reset_session(message: str = "") -> None:
     """重置会话状态 (不动互斥锁)"""
     with _SESSION_LOCK:
-        _SESSION.update(active=False, ready=False, owner="", started_at=0.0,
-                        started_text="", account={}, message=message)
+        _SESSION.update(active=False, ready=False, owner="", need_logout=False,
+                        started_at=0.0, started_text="", account={}, message=message)
 
 
 def _now() -> str:
@@ -319,17 +320,56 @@ def _force_cleanup_stale(message_note: str = "") -> Optional[Dict[str, Any]]:
     return res
 
 
+def _summarize_check(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """整理「登录态检查」结果"""
+    sites = raw.get("sites") or {}
+    details: Dict[str, Any] = {}
+    parts: List[str] = []
+    ok = True
+    for site in ("sellfox", "dianxiaomi"):
+        label = SITE_LABELS[site]
+        r = sites.get(site) or {}
+        site_ok = bool(r.get("ok"))
+        account = str(r.get("account") or "")
+        if not site_ok:
+            ok = False
+        msg = (f"{r.get('account_label') or label} {account}".strip() if site_ok
+               else str(r.get("error") or "未登录"))
+        details[site] = {"label": label, "ok": site_ok, "account": account,
+                         "account_label": str(r.get("account_label") or ""),
+                         "source": str(r.get("source") or "saved"),
+                         "message": msg}
+        parts.append(f"{label} {account or '未登录'}")
+    if ok:
+        message = "检测到已登录态（" + " / ".join(parts) + "），无需重新登录"
+    else:
+        message = "当前未登录或登录态已失效：" + "；".join(parts)
+    return {"ok": ok, "message": message[:400], "details": details, "sites": sites}
+
+
+def _check_existing_login() -> Dict[str, Any]:
+    """先用子进程 check 动作检查当前是否已登录 (不启动浏览器/不清 Cookie)"""
+    try:
+        raw = _run_bridge("check", timeout=30)
+    except Exception as exc:        # noqa: BLE001
+        return {"ok": False,
+                "message": f"检查登录态失败: {type(exc).__name__}: {exc}"[:300],
+                "details": {}, "sites": {}, "error": str(exc)[:200]}
+    return _summarize_check(raw)
+
+
 def begin_sync_login(owner: str = "frontend", reuse: bool = True) -> Dict[str, Any]:
     """同步前: 用第一套启用账号登录两站并同步登录态
 
+    - 先检查当前保存/浏览器中的两站登录态: 已登录则直接复用, 不启动 9222、
+      不重新登录; 未登录或失效时才启动 9222 用第一套启用账号登录并同步登录态。
     - 页面发起的同步 (owner="frontend") 若发现上一次同步已登录就绪但未正常
-      退出 (典型: 同步中刷新/关闭页面导致 end 未调用), 直接复用当前登录态,
-      避免被误判为"已有同步任务"而一直失败; 本次同步结束后统一调用
-      end_sync_login() 退出登录释放会话。
+      收尾 (典型: 同步中刷新/关闭页面导致 end 未调用), 直接复用当前登录态。
     - 每日自动同步 (owner="daily", reuse=False) 不复用页面会话, 遇到占用直接失败。
 
-    返回 {ok, message, account, details, reused?}
-    成功时会占用会话锁, 调用方同步结束后必须调用 end_sync_login() 退出登录。
+    返回 {ok, message, account, details, reused?, already_logged_in?}
+    成功时会占用会话锁, 调用方同步结束后必须调用 end_sync_login() 释放锁;
+    end_sync_login() 不再退出登录, 保留当前登录态。
     """
     owner = str(owner or "frontend")
     # 1) 会话互斥: 已有进行中的同步
@@ -339,20 +379,22 @@ def begin_sync_login(owner: str = "frontend", reuse: bool = True) -> Dict[str, A
             active = bool(_SESSION.get("active"))
             ready = bool(_SESSION.get("ready"))
             cur_owner = str(_SESSION.get("owner") or "")
-            account = dict(_SESSION.get("account") or "")
+            account = dict(_SESSION.get("account") or {})
+            need_logout_cur = bool(_SESSION.get("need_logout"))
         if started and (time.time() - started) > SESSION_STALE_SEC:
-            # 超时残留 (如页签被强关未调用 end): 先退出旧会话再继续
-            _force_cleanup_stale("上次同步会话超时，已清理残留登录态")
+            # 超时残留 (如页签被强关未调用 end): 保留当前登录态, 仅释放会话锁
             try:
                 _BUSY.release()
             except RuntimeError:
                 pass
-            _reset_session()
+            _reset_session("上次同步会话超时，已释放会话锁并保留现有登录态")
         elif (reuse and active and ready and cur_owner == owner
               and active_sync_requests() == 0):
             # 上一次同步已登录就绪但未收尾(页面刷新/中断): 复用当前登录态继续本次同步
             name = account.get("name") or f"账号套{account.get('id') or ''}"
             return {"ok": True, "reused": True,
+                    "already_logged_in": not need_logout_cur,
+                    "skipped_login": True,
                     "message": f"已复用进行中的同步登录态（账号「{name}」）",
                     "account": account, "details": {},
                     "open": {"fresh": False, "cookies_cleared": 0, "tabs_closed": 0,
@@ -367,7 +409,31 @@ def begin_sync_login(owner: str = "frontend", reuse: bool = True) -> Dict[str, A
                 "account": {}, "details": {}}
 
     try:
-        # 2) 读取第一套启用账号
+        # 2) 先检查当前登录态: 已登录则直接复用, 不启动 9222 / 不重新登录
+        check = _check_existing_login()
+        if check.get("ok"):
+            started_text = _now()
+            sites_info = check.get("details") or {}
+            sf_account = str((sites_info.get("sellfox") or {}).get("account") or "")
+            dxm_account = str((sites_info.get("dianxiaomi") or {}).get("account") or "")
+            account = {
+                "name": f"已登录（{sf_account or '-'} / {dxm_account or '-'}）",
+                "sellfox_user": sf_account,
+                "dxm_user": dxm_account,
+            }
+            with _SESSION_LOCK:
+                _SESSION.update(active=True, ready=True, owner=owner,
+                                started_at=time.time(), started_text=started_text,
+                                account=account, message=check.get("message") or "",
+                                need_logout=False)
+            return {"ok": True, "already_logged_in": True, "skipped_login": True,
+                    "reused": False, "message": check.get("message") or "",
+                    "account": account, "details": check.get("details") or {},
+                    "open": {"fresh": False, "cookies_cleared": 0, "tabs_closed": 0,
+                             "old_session_retry": False, "reused": False,
+                             "checked": True}}
+
+        # 3) 未登录: 读取第一套启用账号, 再启动 9222 完成登录+同步登录态
         cfg = first_login_account()
         if not cfg:
             _BUSY.release()
@@ -385,7 +451,9 @@ def begin_sync_login(owner: str = "frontend", reuse: bool = True) -> Dict[str, A
         with _SESSION_LOCK:
             _SESSION.update(active=True, ready=False, owner=owner,
                             started_at=time.time(), started_text=started_text,
-                            account=_public_account(cfg), message="正在登录并同步登录态…")
+                            account=_public_account(cfg),
+                            message=f"{check.get('message') or '未登录'}，正在启动 9222 登录并同步登录态…",
+                            need_logout=True)
 
         # 3) 子进程完成: 打开登录页 → 登录 → 同步登录态 → 设默认账号
         payload = {
@@ -404,7 +472,11 @@ def begin_sync_login(owner: str = "frontend", reuse: bool = True) -> Dict[str, A
         else:
             with _SESSION_LOCK:
                 _SESSION["ready"] = True
+                _SESSION["need_logout"] = True
                 _SESSION["message"] = summary.get("message") or ""
+            summary["already_logged_in"] = False
+            summary["skipped_login"] = False
+            summary["login_check"] = check.get("message") or ""
         return summary
     except Exception as exc:        # noqa: BLE001
         # 子进程超时/异常中断: 不确定登录到哪一步, 只清浏览器侧登录态,
@@ -424,25 +496,16 @@ def begin_sync_login(owner: str = "frontend", reuse: bool = True) -> Dict[str, A
 
 
 def end_sync_login() -> Dict[str, Any]:
-    """同步完成后: 退出两站登录并清理本地登录态 (幂等)"""
+    """同步完成后: 释放同步登录会话锁并保留当前登录态 (不退出登录, 幂等)"""
     with _SESSION_LOCK:
         active = bool(_SESSION.get("active"))
         started = float(_SESSION.get("started_at") or 0)
         started_text = str(_SESSION.get("started_text") or "")
         account = dict(_SESSION.get("account") or {})
     if not active and not _BUSY.locked():
-        return {"ok": True, "message": "当前没有进行中的同步登录态，无需退出",
+        return {"ok": True, "skipped_logout": True,
+                "message": "当前没有进行中的同步登录态，无需处理",
                 "details": {}}
-    if active:
-        try:
-            raw = _run_bridge("logout", timeout=BRIDGE_LOGOUT_TIMEOUT)
-            res = _summarize_logout(raw)
-        except Exception as exc:    # noqa: BLE001
-            res = {"ok": False,
-                   "message": f"退出登录异常: {type(exc).__name__}: {exc}"[:400],
-                   "details": {}}
-    else:
-        res = {"ok": True, "message": "无进行中的同步登录态", "details": {}}
     try:
         if _BUSY.locked():
             _BUSY.release()
@@ -450,7 +513,12 @@ def end_sync_login() -> Dict[str, Any]:
         pass
     finished = _now()
     duration = int(max(0.0, time.time() - started)) if started else 0
-    _reset_session(res.get("message") or "")
+    res: Dict[str, Any] = {
+        "ok": True, "skipped_logout": True,
+        "message": "同步完成，保留当前登录态（不退出登录）",
+        "details": {},
+    }
+    _reset_session(res["message"])
     res["account"] = account
     res["started_at"] = started_text
     res["duration_s"] = duration
@@ -465,6 +533,7 @@ def sync_login_status() -> Dict[str, Any]:
         return {
             "active": active,
             "ready": bool(_SESSION.get("ready")),
+            "need_logout": bool(_SESSION.get("need_logout")),
             "owner": _SESSION.get("owner") or "",
             "started_at": _SESSION.get("started_text") or "",
             "account": dict(_SESSION.get("account") or {}),

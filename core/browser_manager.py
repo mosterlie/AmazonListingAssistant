@@ -202,16 +202,45 @@ def _install_pw_sync_deadline() -> bool:
 _install_pw_sync_deadline()
 
 
+_DEFAULT_CHROME_MACOS = [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    os.path.expanduser("~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+]
+_DEFAULT_CHROME_WINDOWS = [
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
+    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Edge\Application\msedge.exe"),
+]
+
+
+def _default_user_data_dir() -> str:
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/BrowserToolkit/UserData")
+    if sys.platform == "win32":
+        return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")),
+                            "BrowserToolkit", "UserData")
+    return os.path.expanduser("~/.config/BrowserToolkit/UserData")
+
+
+def _cfg(name: str, default):
+    """读取根 config 字段; 跨项目进程内复用时 config 可能缺少字段, 回退默认值"""
+    return getattr(config, name, default)
+
+
 class BrowserManager:
     """
     负责启动 Chrome/Edge 实例、探测 CDP 端口、管理 Playwright 连接与标签页识别。
     内部维护常驻工作线程，确保所有 Playwright 调用都在同一原生线程中执行，彻底杜绝跨线程异常。
     """
 
-    def __init__(self, port: int = config.DEFAULT_CDP_PORT, user_data_dir: str = config.USER_DATA_DIR):
-        self.port = port
+    def __init__(self, port: Optional[int] = None, user_data_dir: str = ""):
+        self.port = int(port or _cfg("DEFAULT_CDP_PORT", 9222))
         self.cdp_url = f"http://127.0.0.1:{self.port}"
-        self.user_data_dir = user_data_dir
+        self.user_data_dir = user_data_dir or _cfg("USER_DATA_DIR", "") or _default_user_data_dir()
         self.playwright = None
         self.browser: Optional[Browser] = None
         self.context: Optional[BrowserContext] = None
@@ -272,11 +301,11 @@ class BrowserManager:
     def detect_browser_executable() -> Optional[str]:
         """跨平台自动探测系统中已安装的 Chrome 或 Edge 浏览器绝对路径"""
         if sys.platform == "darwin":
-            for p in config.CHROME_PATHS_MACOS:
+            for p in _cfg("CHROME_PATHS_MACOS", _DEFAULT_CHROME_MACOS):
                 if os.path.exists(p):
                     return p
         elif sys.platform == "win32":
-            for p in config.CHROME_PATHS_WINDOWS:
+            for p in _cfg("CHROME_PATHS_WINDOWS", _DEFAULT_CHROME_WINDOWS):
                 if os.path.exists(p):
                     return p
             try:
@@ -452,7 +481,7 @@ class BrowserManager:
 
             self.browser = self.playwright.chromium.connect_over_cdp(
                 endpoint_url=self.cdp_url,
-                timeout=config.DEFAULT_TIMEOUT_MS
+                timeout=_cfg("DEFAULT_TIMEOUT_MS", 15000)
             )
 
             if not self.browser.contexts:
@@ -641,7 +670,7 @@ class BrowserManager:
             try:
                 if p.url in ("about:blank", "") or "newtab" in p.url:
                     self._bind_dialog_handler(p)
-                    p.goto(target_url, wait_until="commit", timeout=config.DEFAULT_TIMEOUT_MS)
+                    p.goto(target_url, wait_until="commit", timeout=_cfg("DEFAULT_TIMEOUT_MS", 15000))
                     p.bring_to_front()
                     self.bring_browser_to_front()
                     return p
@@ -652,7 +681,7 @@ class BrowserManager:
         try:
             new_p = self.context.new_page()
             self._bind_dialog_handler(new_p)
-            new_p.goto(target_url, wait_until="commit", timeout=config.DEFAULT_TIMEOUT_MS)
+            new_p.goto(target_url, wait_until="commit", timeout=_cfg("DEFAULT_TIMEOUT_MS", 15000))
             new_p.bring_to_front()
             self.bring_browser_to_front()
             return new_p

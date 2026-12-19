@@ -3,6 +3,7 @@ Browser Toolkit - 统一门面引擎 (BrowserEngine)
 提供极简、直观的一站式 Python SDK，用于启动/接管浏览器、获取活动页面与高精度解析 DOM。
 """
 import os
+import sys
 import json
 from typing import Dict, Any, List, Optional, Tuple, Union, Callable
 from playwright.sync_api import Page
@@ -25,15 +26,24 @@ except (ImportError, ValueError):
     from parsers.data_sniffer import DataSniffer
 
 
+def _default_user_data_dir() -> str:
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/BrowserToolkit/UserData")
+    if sys.platform == "win32":
+        return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")),
+                            "BrowserToolkit", "UserData")
+    return os.path.expanduser("~/.config/BrowserToolkit/UserData")
+
+
 class BrowserEngine:
     """
     浏览器自动化与高精度 DOM 解析统一引擎
     """
 
-    def __init__(self, port: int = config.DEFAULT_CDP_PORT, user_data_dir: str = ""):
-        # user_data_dir 惰性解析: 支持桌面程序在运行时修改 config.USER_DATA_DIR
-        self.port = port
-        self.user_data_dir = user_data_dir or config.USER_DATA_DIR
+    def __init__(self, port: Optional[int] = None, user_data_dir: str = ""):
+        # 兼容被其他项目进程内复用: 根 config 可能被同名模块替换而缺少部分字段, 用安全默认值兜底
+        self.port = int(port or getattr(config, "DEFAULT_CDP_PORT", 9222))
+        self.user_data_dir = user_data_dir or getattr(config, "USER_DATA_DIR", "") or _default_user_data_dir()
         self.manager = BrowserManager(port=self.port, user_data_dir=self.user_data_dir)
 
     def launch_browser(self, target_url: str = "about:blank") -> Tuple[bool, str]:

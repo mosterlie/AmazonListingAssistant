@@ -110,13 +110,17 @@ class OrderDailySyncService:
             # 1) 妙手同步 (与「自定义同步」一致: 8 个状态)
             progress(f"① 妙手同步近 {days} 天订单…")
             sync = OrderService.sync_orders(days=days, on_progress=progress,
-                                           budget_s=300, max_retries=2)
+                                           budget_s=300, max_retries=2,
+                                           latest_only=True)
             ids = sync.get("ids") or []
             summary["steps"]["miaoshou"] = {"fetched": sync.get("fetched", 0),
                                             "inserted": sync.get("inserted", 0),
                                             "updated": sync.get("updated", 0),
-                                            "ids": len(ids)}
-            progress(f"① 妙手完成: 拉取 {sync.get('fetched', 0)} / 涉及 {len(ids)} 单")
+                                            "ids": len(ids),
+                                            "skipped_final": sync.get("skipped_final", 0)}
+            progress(f"① 妙手完成: 拉取 {sync.get('fetched', 0)} / 待刷新轨迹 {len(ids)} 单"
+                     + (f" / 跳过终态 {sync.get('skipped_final', 0)} 单"
+                        if sync.get("skipped_final") else ""))
 
             # 2) 履约订单/包裹落库 (先落库, 与自定义一致)
             try:

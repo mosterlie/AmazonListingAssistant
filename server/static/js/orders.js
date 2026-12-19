@@ -2804,7 +2804,10 @@ function renderSyncDayChips(defaultValue = 1) {
       lab.style.fontWeight = on ? "700" : "400";
     });
   };
-  box.querySelectorAll("input").forEach(inp => inp.addEventListener("change", paint));
+  box.querySelectorAll("input").forEach(inp => inp.addEventListener("change", () => {
+    paint();
+    box.dataset.userTouched = "1";
+  }));
   paint();
 }
 
@@ -2817,8 +2820,8 @@ function readSyncDays() {
 /* 同步前置: 登录「登陆账号配置」中的第一套账号并同步登录态 (参考 adsAutoAna 自动化任务)
    成功后保持登录态直到调用 endSyncLogin(); 失败时 orderApi 直接抛错中止本次同步 */
 async function startSyncLogin(progEl, btn) {
-  if (progEl) progEl.innerHTML = "🔐 正在强制全新登录第一套账号并同步登录态（可能需几十秒）…";
-  if (btn) btn.innerText = "⏳ 登录中";
+  if (progEl) progEl.innerHTML = "🔍 正在检查当前登录态；如未登录将自动启动 9222 登录并同步登录态（可能需几十秒）…";
+  if (btn) btn.innerText = "⏳ 检查登录态";
   const r = await orderApi("/api/orders/sync/session/start", { method: "POST" });
   return r.data || {};
 }
@@ -2826,99 +2829,353 @@ async function startSyncLogin(progEl, btn) {
 /* 同步完成(成功/失败)后退出两站登录并清理登录态 */
 async function endSyncLogin() {
   try {
-    await orderApi("/api/orders/sync/session/end", { method: "POST" });
+    const r = await orderApi("/api/orders/sync/session/end", { method: "POST" });
+    return r.data || {};
   } catch (e) {
     if (e.message !== "未登录") console.warn("退出登录失败:", e.message);
+    return {};
   }
 }
 
-/* 简易拉取: 只从妙手拉近 1 日的「待发货」订单, 不写履约表、不刷轨迹、不做登记/邮件 */
-async function simplePullOrders() {
-  const btn = document.getElementById("orderSyncBtn");
-  const statuses = ["wait_seller_send"];
-  let loginStarted = false;
-  if (btn) { btn.disabled = true; btn.innerText = "⏳ 登录中"; }
+/* ───────── 订单同步详细进度日志 (滚动日志弹窗, 同广告分析采集任务日志) ───────── */
+const syncLogState = { taskId: "", timer: null, afterId: 0, logs: [], running: false };
+
+function syncLogModal() { return document.getElementById("orderSyncLogModal"); }
+
+function ensureSyncLogModal() {
+  let modal = syncLogModal();
+  if (modal) return modal;
+  modal = document.createElement("div");
+  modal.id = "orderSyncLogModal";
+  modal.style.cssText = "position:fixed;inset:0;z-index:10060;display:none;align-items:center;justify-content:center;background:rgba(15,23,42,.55);padding:16px;";
+  modal.innerHTML = `<div style="width:min(780px,96vw);max-height:88vh;display:flex;flex-direction:column;background:#fff;border-radius:12px;box-shadow:0 20px 60px rgba(15,23,42,.35);overflow:hidden;">
+    <div style="display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid #e2e8f0;">
+      <div style="flex:1;min-width:0;">
+        <div data-synclog-title style="font-weight:700;font-size:1rem;color:#0f172a;">订单同步进度</div>
+        <div data-synclog-status style="font-size:0.78rem;color:#64748b;margin-top:2px;">准备中…</div>
+      </div>
+      <button type="button" class="btn btn-outline btn-sm" data-synclog-close>关闭</button>
+    </div>
+    <div style="padding:12px 16px;overflow:auto;">
+      <div data-synclog-lines style="min-height:220px;max-height:52vh;overflow-y:auto;background:#0f172a;color:#d1fae5;border-radius:8px;padding:10px 12px;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;"></div>
+    </div>
+  </div>`;
+  document.body.appendChild(modal);
+  modal.querySelector("[data-synclog-close]").onclick = () => {
+    if (syncLogState.running) { showToast("同步进行中，请稍候…", "error"); return; }
+    modal.style.display = "none";
+  };
+  modal.onclick = (e) => {
+    if (e.target === modal && !syncLogState.running) modal.style.display = "none";
+  };
+  return modal;
+}
+
+function setSyncLogStatus(text) {
+  const modal = syncLogModal();
+  if (!modal) return;
+  const el = modal.querySelector("[data-synclog-status]");
+  if (el) el.textContent = text || "";
+}
+
+function renderSyncLogPanel() {
+  const modal = syncLogModal();
+  if (!modal) return;
+  const box = modal.querySelector("[data-synclog-lines]");
+  if (!box) return;
+  const hasContent = box.dataset.ready === "1";
+  const stick = !hasContent || (box.scrollHeight - box.scrollTop - box.clientHeight) <= 48;
+  const prevTop = box.scrollTop;
+  const logs = syncLogState.logs || [];
+  box.innerHTML = logs.length
+    ? logs.map((x) => `<div><span style="color:#94a3b8;">[${escapeHtml(String(x.created_at || "").slice(11, 19))}]</span> ${escapeHtml(x.message || "")}</div>`).join("")
+    : `<div style="color:#94a3b8;">等待同步日志…</div>`;
+  box.dataset.ready = "1";
+  box.scrollTop = stick ? box.scrollHeight : prevTop;
+}
+
+async function syncLogPoll() {
+  const taskId = syncLogState.taskId;
+  if (!taskId) return;
   try {
-    const login = await startSyncLogin(null, btn);
-    if (!login.ok) throw new Error(login.message || "登录第一套账号失败");
-    loginStarted = true;
-    if (btn) btn.innerText = "⏳ 拉取中";
-    const body = await orderApi("/api/orders/sync", {
-      method: "POST",
-      body: JSON.stringify({ statuses, days: 1 }),
-    });
-    const d = body.data || {};
-    let msg = `已拉取待发货：新增 ${d.inserted || 0} / 更新 ${d.updated || 0}`;
-    // 落库: 妙手缓存 → 履约订单/包裹, 否则列表刷不出新单
-    if (FM_VARIANT) {
-      try {
-        const fb = await orderApi("/api/fulfillment/orders/sync", {
-          method: "POST",
-          body: JSON.stringify({ days: 1, pull: false, order_sn: "", backfill_domestic: false }),
-        });
-        if (fb && fb.msg) msg += `；${fb.msg}`;
-      } catch (e) {
-        if (e.message === "未登录") throw e;
-        msg += `；落库失败: ${e.message}`;
+    const r = await orderApi(`/api/orders/sync/task/logs?task_id=${encodeURIComponent(taskId)}&after_id=${Number(syncLogState.afterId || 0)}&limit=500`);
+    const d = r.data || {};
+    for (const it of d.items || []) {
+      if (Number(it.id) > Number(syncLogState.afterId || 0)) {
+        syncLogState.logs.push(it);
+        syncLogState.afterId = Number(it.id);
       }
     }
-    showToast(msg, "success");
-    await loadOrders();
+    if (Number(d.last_id || 0) > Number(syncLogState.afterId || 0)) {
+      syncLogState.afterId = Number(d.last_id);
+    }
+    if (syncLogState.logs.length > 3000) syncLogState.logs = syncLogState.logs.slice(-2000);
+    renderSyncLogPanel();
+  } catch (e) { /* ignore */ }
+}
+
+async function beginOrderSyncTask(trigger, label) {
+  let taskId = "";
+  try {
+    const r = await orderApi("/api/orders/sync/task/start", {
+      method: "POST", body: JSON.stringify({ trigger }),
+    });
+    taskId = ((r.data || {}).task_id) || "";
   } catch (e) {
-    if (e.message !== "未登录") showToast("拉取失败: " + e.message, "error");
+    if (e.message === "未登录") throw e;
+  }
+  syncLogState.taskId = taskId;
+  syncLogState.afterId = 0;
+  syncLogState.logs = [];
+  syncLogState.running = true;
+  const modal = ensureSyncLogModal();
+  modal.style.display = "flex";
+  const titleEl = modal.querySelector("[data-synclog-title]");
+  if (titleEl) titleEl.textContent = label || "订单同步进度";
+  setSyncLogStatus("⏳ 正在启动同步任务…");
+  renderSyncLogPanel();
+  if (taskId) {
+    await syncLogPoll();
+    if (syncLogState.timer) clearInterval(syncLogState.timer);
+    syncLogState.timer = setInterval(syncLogPoll, 800);
+  }
+  return taskId;
+}
+
+async function appendSyncTaskLog(taskId, message) {
+  if (!taskId) return;
+  try {
+    await orderApi("/api/orders/sync/task/log", {
+      method: "POST", body: JSON.stringify({ task_id: taskId, message }),
+    });
+  } catch (e) { /* ignore */ }
+}
+
+async function finishOrderSyncTask(ok, message) {
+  const taskId = syncLogState.taskId;
+  if (syncLogState.timer) { clearInterval(syncLogState.timer); syncLogState.timer = null; }
+  if (taskId) {
+    try {
+      await orderApi("/api/orders/sync/task/end", {
+        method: "POST", body: JSON.stringify({
+          task_id: taskId,
+          message: (ok ? "✅ 同步任务完成：" : "❌ 同步任务失败：") + (message || ""),
+        }),
+      });
+    } catch (e) { /* ignore */ }
+    await syncLogPoll();
+  }
+  syncLogState.running = false;
+  setSyncLogStatus((ok ? "✅ " : "❌ ") + (message || (ok ? "同步完成" : "同步失败")));
+}
+
+/* 执行同步各步骤 (妙手 → 履约落库 → 轨迹 → 登记 → 邮件), 进度写入任务日志 */
+async function executeOrderSyncSteps(opts) {
+  const { statuses, days, withTrack, withDomestic, withMail, taskId, prog, btn } = opts;
+  const setProg = (html) => { if (prog) prog.innerHTML = html; };
+  const dayLabel = days > 0 ? `近 ${days} 天` : "不限时间";
+  setSyncLogStatus(`① 正在从妙手同步 ${statuses.length} 个状态的订单（${dayLabel}）…`);
+  if (btn) btn.innerText = "⏳ 同步订单...";
+  setProg(`① 正在从妙手拉取 ${statuses.length} 个状态的订单（${dayLabel}，单页 200 条、间隔 1.1 秒）…`);
+  const body = await orderApi("/api/orders/sync", {
+    method: "POST",
+    body: JSON.stringify({ statuses, days, task_id: taskId || "",
+      latest_only: true }),
+  });
+  const d = body.data || {};
+  const ids = Array.isArray(d.ids) ? d.ids : [];
+  const summary = `✅ 订单同步完成：新增 ${d.inserted || 0} / 更新 ${d.updated || 0}`;
+  let fmMsg = "", trackMsg = "", regMsg = "", mailMsg = "";
+
+  if (FM_VARIANT) {
+    if (btn) btn.innerText = "⏳ 写入履约数据...";
+    setSyncLogStatus("② 正在写入履约订单 / 包裹…");
+    setProg(summary + `<div style="margin-top:4px;">⏳ 正在写入履约订单 / 包裹…</div>`);
+    try {
+      const fbody = await orderApi("/api/fulfillment/orders/sync", {
+        method: "POST",
+        body: JSON.stringify({ days, pull: false, order_sn: "",
+          backfill_domestic: false, task_id: taskId || "" }),
+      });
+      fmMsg = (fbody && fbody.msg) || "履约数据已更新";
+      setProg(summary + `<div style="margin-top:4px;">✅ ${escapeHtml(fmMsg)}</div>`);
+    } catch (e) {
+      if (e.message === "未登录") throw e;
+      fmMsg = "履约数据写入失败: " + e.message;
+      setProg(summary + `<div style="margin-top:4px; color:#dc2626;">❌ ${escapeHtml(fmMsg)}</div>`);
+    }
+  }
+
+  if (withTrack) {
+    if (btn) btn.innerText = "⏳ 更新轨迹...";
+    setSyncLogStatus("③ 正在更新运单轨迹…");
+    setProg(summary + (fmMsg ? `<div style="margin-top:4px;">${escapeHtml(fmMsg)}</div>` : "")
+      + `<div style="margin-top:4px;">⏳ 正在更新运单轨迹…</div>`);
+    try {
+      trackMsg = await refreshTracksInBatches(ids, prog, taskId);
+    } catch (e) {
+      if (e.message === "未登录") throw e;
+      trackMsg = "轨迹更新失败: " + e.message;
+    }
+  }
+
+  if (withDomestic && FM_VARIANT) {
+    if (btn) btn.innerText = "⏳ 检查在线登记...";
+    setSyncLogStatus("④ 正在检查在线登记…");
+    const pre = summary
+      + (fmMsg ? `<div style="margin-top:4px;">${escapeHtml(fmMsg)}</div>` : "")
+      + (trackMsg ? `<div style="margin-top:4px;">${escapeHtml(trackMsg)}</div>` : "");
+    setProg(pre + `<div style="margin-top:4px;">⏳ 正在读发货文档：回补国内单号 + 判定在线登记…</div>`);
+    try {
+      const rbody = await orderApi(
+        `/api/fulfillment/orders/check-registration?backfill=true&limit=200&task_id=${encodeURIComponent(taskId || "")}`,
+        { method: "POST" });
+      regMsg = (rbody && rbody.msg) || "在线登记检查完成";
+    } catch (e) {
+      if (e.message === "未登录") throw e;
+      regMsg = "在线登记检查失败: " + e.message;
+    }
+  }
+
+  if (withMail) {
+    if (btn) btn.innerText = "⏳ 同步邮件...";
+    setSyncLogStatus(`⑤ 正在同步${dayLabel}邮件…`);
+    const pre = summary
+      + (fmMsg ? `<div style="margin-top:4px;">${escapeHtml(fmMsg)}</div>` : "")
+      + (trackMsg ? `<div style="margin-top:4px;">${escapeHtml(trackMsg)}</div>` : "")
+      + (regMsg ? `<div style="margin-top:4px;">${escapeHtml(regMsg)}</div>` : "");
+    setProg(pre + `<div style="margin-top:4px;">📬 正在同步${dayLabel}的邮件（解析后落库）…</div>`);
+    try {
+      const md = await orderApi(
+        `/api/mail/ingest?days=${days > 0 ? days : 3650}&with_local=true&task_id=${encodeURIComponent(taskId || "")}`,
+        { method: "POST" });
+      const mdata = md.data || {};
+      mailMsg = md.code === 0
+        ? `📬 邮件同步完成：新增 ${mdata.inserted || 0} 封 / 跳过 ${mdata.skipped || 0} 封`
+        : `📬 邮件同步失败：${md.msg || "未知错误"}`;
+    } catch (e) {
+      if (e.message === "未登录") throw e;
+      mailMsg = "📬 邮件同步失败: " + e.message;
+    }
+  }
+  setSyncLogStatus("✅ 同步步骤完成，正在刷新列表…");
+  return { summary, d, bodyMsg: body.msg || "", fmMsg, trackMsg, regMsg, mailMsg };
+}
+
+/* 统一流程: 创建日志任务 → 强制全新登录第一套账号 → 同步各步骤 → 退出登录 → 收尾日志 */
+async function runSyncWorkflow(opts) {
+  const { trigger, label, statuses, days, withTrack, withDomestic, withMail,
+          btn, prog, errorPrefix, onSuccess, onError } = opts;
+  let loginStarted = false;
+  let taskId = "";
+  let ok = false;
+  let finishMsg = "";
+  try {
+    taskId = await beginOrderSyncTask(trigger, label);
+    setSyncLogStatus("🔍 正在检查当前登录态…");
+    if (prog) {
+      prog.style.display = "block";
+      prog.innerHTML = "🔍 正在检查当前登录态；如未登录将自动启动 9222 登录并同步登录态（可能需几十秒）…";
+    }
+    if (btn) btn.innerText = "⏳ 检查登录态";
+    await appendSyncTaskLog(taskId, "🔍 检查当前登录态（赛狐 / 店小秘 Cookie 是否有效）…");
+    const login = await startSyncLogin(prog, btn);
+    if (!login.ok) throw new Error(login.message || "登录第一套账号失败");
+    loginStarted = true;
+    if (login.reused) {
+      await appendSyncTaskLog(taskId, `♻️ ${login.message || "已复用进行中的同步登录态"}`);
+      setSyncLogStatus("♻️ 已复用登录态，开始同步…");
+    } else if (login.already_logged_in || login.skipped_login) {
+      await appendSyncTaskLog(taskId, `✅ ${login.message || "检测到已登录态，跳过登录"}`);
+      setSyncLogStatus("✅ 已登录，跳过登录，开始同步…");
+    } else {
+      await appendSyncTaskLog(taskId, `✅ 未登录/登录态失效，已启动 9222 登录并同步登录态：${login.message || "成功"}`);
+    }
+    const r = await executeOrderSyncSteps({
+      statuses, days, withTrack, withDomestic, withMail, taskId, prog, btn, trigger,
+    });
+    finishMsg = String(r.mailMsg || r.regMsg || r.trackMsg || r.fmMsg || r.bodyMsg || r.summary || "同步完成")
+      .replace(/^[✅❌📬]\s*/g, "");
+    ok = true;
+    if (onSuccess) await onSuccess(r, taskId);
+  } catch (e) {
+    const em = (e && e.message) ? e.message : String(e);
+    ok = false;
+    finishMsg = em;
+    if (em !== "未登录") {
+      await appendSyncTaskLog(taskId, `❌ 同步失败：${em}`);
+      if (onError) onError(em);
+      showToast((errorPrefix || "同步失败: ") + em, "error");
+    }
   } finally {
-    if (loginStarted) await endSyncLogin();
+    if (loginStarted) {
+      const endInfo = await endSyncLogin();
+      if (taskId && endInfo && endInfo.message) {
+        await appendSyncTaskLog(taskId,
+          (endInfo.skipped_logout ? "🔒 " : "🔓 ") + endInfo.message);
+      }
+    }
+    if (taskId) await finishOrderSyncTask(ok, finishMsg);
+  }
+  return ok;
+}
+
+/* 直接点击同步: 只拉取近 1 日「待发货」订单并写入履约表 (展示详细同步进度日志) */
+async function simplePullOrders() {
+  const btn = document.getElementById("orderSyncBtn");
+  if (btn) btn.disabled = true;
+  try {
+    await runSyncWorkflow({
+      trigger: "quick",
+      label: "直接点击同步（近 1 日待发货）",
+      statuses: ["wait_seller_send"],
+      days: 1,
+      withTrack: false,
+      withDomestic: false,
+      withMail: false,
+      btn,
+      errorPrefix: "拉取失败: ",
+      onSuccess: async (r) => {
+        const msg = `已拉取待发货：新增 ${r.d.inserted || 0} / 更新 ${r.d.updated || 0}`
+          + (r.fmMsg ? `；${r.fmMsg}` : "");
+        showToast(msg, "success");
+        await loadOrders();
+      },
+    });
+  } finally {
     if (btn) { btn.disabled = false; btn.innerText = "同步 ▾"; }
   }
 }
 
-/* 完整同步: 妙手拉取 + 写入履约表 + 刷新轨迹 (不做登记/邮件) */
+/* 近1日: 与自定义同步选择「最近 1 天」完全同流程 (8 状态 + 履约落库 + 轨迹 + 登记 + 邮件) */
 async function quickSyncOrders() {
   const btn = document.getElementById("orderSyncBtn");
   const statuses = ["unpaid", "wait_confirmed", "wait_seller_send", "wait_receiver_confirm",
     "finished", "cancelled", "returned", "refunding"];
-  let loginStarted = false;
-  if (btn) { btn.disabled = true; btn.innerText = "⏳ 登录中"; }
+  if (btn) btn.disabled = true;
   try {
-    const login = await startSyncLogin(null, btn);
-    if (!login.ok) throw new Error(login.message || "登录第一套账号失败");
-    loginStarted = true;
-    if (btn) btn.innerText = "⏳ 同步中";
-    const body = await orderApi("/api/orders/sync", {
-      method: "POST",
-      body: JSON.stringify({ statuses, days: 1 }),
+    await runSyncWorkflow({
+      trigger: "near1d",
+      label: "近1日同步（同自定义最近 1 天）",
+      statuses, days: 1,
+      withTrack: true,
+      withDomestic: true,
+      withMail: true,
+      btn,
+      errorPrefix: "同步失败: ",
+      onSuccess: async (r) => {
+        const msg = r.summary
+          + (r.fmMsg ? `；${r.fmMsg}` : "")
+          + (r.trackMsg ? `；${r.trackMsg}` : "")
+          + (r.regMsg ? `；${r.regMsg}` : "")
+          + (r.mailMsg ? `；${r.mailMsg}` : "");
+        showToast(msg, (r.d.failed && r.d.failed.length) ? "error" : "success");
+        await loadOrderFilters();
+        orderState.page = 1;
+        await loadOrders();
+      },
     });
-    const d = body.data || {};
-    const ids = Array.isArray(d.ids) ? d.ids : [];
-    let msg = `简易同步完成：新增 ${d.inserted || 0} / 更新 ${d.updated || 0}`;
-    if (FM_VARIANT) {
-      try {
-        const fb = await orderApi("/api/fulfillment/orders/sync", {
-          method: "POST",
-          body: JSON.stringify({ days: 1, pull: false, order_sn: "", backfill_domestic: false }),
-        });
-        if (fb && fb.msg) msg += `；${fb.msg}`;
-      } catch (e) {
-        if (e.message === "未登录") throw e;
-        msg += `；履约写入失败: ${e.message}`;
-      }
-    }
-    // 轨迹: 与每日自动同步保持一致 (初岛 + 佐川)
-    if (ids.length) {
-      try {
-        const trackMsg = await refreshTracksInBatches(ids, null);
-        msg += `；${trackMsg}`;
-      } catch (e) {
-        if (e.message === "未登录") throw e;
-        msg += `；轨迹更新失败: ${e.message}`;
-      }
-    }
-    showToast(msg, "success");
-    await loadOrders();
-  } catch (e) {
-    if (e.message !== "未登录") showToast("同步失败: " + e.message, "error");
   } finally {
-    if (loginStarted) await endSyncLogin();
     if (btn) { btn.disabled = false; btn.innerText = "同步 ▾"; }
   }
 }
@@ -2940,7 +3197,7 @@ async function loadSyncSuggestHint() {
     const msgHtml = escapeHtml(d.message).replace(
       `「${escapeHtml(d.options_hint || "")}」`,
       `<b style="color:#1d4ed8;">「${escapeHtml(d.options_hint || "")}」</b>`);
-    el.innerHTML = `💡 ${msgHtml}<br>默认仍为「最近 1 天」，可按需手动选择`;
+    el.innerHTML = `💡 ${msgHtml}<br>已默认选择推荐时间范围「${escapeHtml(d.options_hint || "")}」，可按需手动调整`;
     markSuggestedDayChip(d);
   } catch (e) {
     el.innerHTML = "";
@@ -2964,6 +3221,13 @@ function markSuggestedDayChip(d) {
   });
   if (!target) return;
   target.classList.add("sync-day-suggest");
+  if (box.dataset.userTouched !== "1") {
+    const inp = target.querySelector("input");
+    if (inp && !inp.checked) {
+      inp.checked = true;
+      inp.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }
   const badge = document.createElement("span");
   badge.className = "sync-day-badge";
   badge.innerText = "建议";
@@ -2985,6 +3249,8 @@ function openSyncModal() {
       <input type="checkbox" value="${s.value}" checked style="width:14px; height:14px;"> ${escapeHtml(s.label)}
     </label>`).join("");
   renderSyncDayChips(1);
+  const dayBox = document.getElementById("syncDayChips");
+  if (dayBox) dayBox.dataset.userTouched = "";
   loadSyncSuggestHint();
   document.getElementById("syncProgress").style.display = "none";
   document.getElementById("syncProgress").innerHTML = "";
@@ -3128,14 +3394,15 @@ function openDailySyncDetail(i) {
     (l.error ? dailySyncRow("失败原因", `<span style="color:#dc2626;">${escapeHtml(l.error)}</span>`) : "");
 }
 
-/* 批量更新轨迹: 按批次调用 /api/orders/tracks/refresh, 进度写回弹窗 */
-async function refreshTracksInBatches(ids, progEl) {
+/* 批量更新轨迹: 按批次调用 /api/orders/tracks/refresh, 进度写回弹窗/任务日志 */
+async function refreshTracksInBatches(ids, progEl, taskId = "") {
   const list = (ids || []).slice(0, TRACK_MAX_PER_RUN);
   if (!list.length) {
     // 妙手同步返回 0 条时也不能跳过: 由后端兜底取近 30 天未签收订单
     try {
       const res = await orderApi("/api/orders/tracks/refresh", {
-        method: "POST", body: JSON.stringify({ ids: [] }),
+        method: "POST",
+        body: JSON.stringify({ ids: [], task_id: taskId || "" }),
       });
       const d = res.data || {};
       return `轨迹更新完成（兜底）：成功 ${(d.refreshed || []).length} 单`;
@@ -3151,7 +3418,8 @@ async function refreshTracksInBatches(ids, progEl) {
     if (progEl) progEl.innerHTML = `② 正在更新运单轨迹 ${done} / ${list.length} …`;
     try {
       const res = await orderApi("/api/orders/tracks/refresh", {
-        method: "POST", body: JSON.stringify({ ids: chunk, with_sagawa: true }),
+        method: "POST",
+        body: JSON.stringify({ ids: chunk, with_sagawa: true, task_id: taskId || "" }),
       });
       const d = res.data || {};
       ok += (d.refreshed || []).length;
@@ -3178,120 +3446,40 @@ async function startOrderSync() {
   const withMail = !!(document.getElementById("syncWithMail") || {}).checked;
   const btn = document.getElementById("syncStartBtn");
   const prog = document.getElementById("syncProgress");
+  const dayLabel = days > 0 ? `近 ${days} 天` : "不限时间";
   syncRunning = true;
   btn.disabled = true;
-  btn.innerText = "⏳ 登录中";
   prog.style.display = "block";
   prog.innerHTML = "🔐 正在强制全新登录第一套账号并同步登录态（可能需几十秒）…";
-  let loginStarted = false;
   try {
-    const login = await startSyncLogin(prog, btn);
-    if (!login.ok) throw new Error(login.message || "登录第一套账号失败");
-    loginStarted = true;
-    btn.innerText = "⏳ 同步订单...";
-    prog.innerHTML = `① 正在从妙手拉取 ${statuses.length} 个状态的订单（单页 200 条、间隔 1.1 秒）…`;
-    const body = await orderApi("/api/orders/sync", {
-      method: "POST",
-      body: JSON.stringify({ statuses, days }),
+    await runSyncWorkflow({
+      trigger: "custom",
+      label: `自定义同步（${dayLabel}）`,
+      statuses, days, withTrack, withDomestic, withMail,
+      btn, prog,
+      errorPrefix: "批量更新失败: ",
+      onSuccess: async (r) => {
+        const finalHtml = r.summary
+          + (r.fmMsg ? `<div style="margin-top:4px;">${escapeHtml(r.fmMsg)}</div>` : "")
+          + (r.trackMsg ? `<div style="margin-top:4px;">${escapeHtml(r.trackMsg)}</div>` : "")
+          + (r.regMsg ? `<div style="margin-top:4px;">${escapeHtml(r.regMsg)}</div>` : "")
+          + (r.mailMsg ? `<div style="margin-top:4px;">${escapeHtml(r.mailMsg)}</div>` : "");
+        prog.innerHTML = finalHtml;
+        showToast(r.mailMsg || r.regMsg || r.trackMsg || r.fmMsg || r.bodyMsg,
+          (r.d.failed && r.d.failed.length) ? "error" : "success");
+        await loadOrderFilters();
+        orderState.page = 1;
+        await loadOrders();
+        syncDone = true;
+        btn.innerText = "完成";
+      },
+      onError: (em) => {
+        prog.innerHTML = `❌ 批量更新失败: ${escapeHtml(em)}`;
+        btn.innerText = "重试";
+      },
     });
-    const d = body.data || {};
-    const ids = Array.isArray(d.ids) ? d.ids : [];
-    const summary = `✅ 订单同步完成：新增 ${d.inserted || 0} / 更新 ${d.updated || 0}`;
-    prog.innerHTML = summary + (withTrack ? `<div style="margin-top:4px;">② 准备更新运单轨迹…</div>` : "");
-
-    // 履约工作台: 上一步只刷新妙手缓存, 还需写入独立履约表, 否则列表查不到数据
-    let fmMsg = "";
-    if (FM_VARIANT) {
-      btn.innerText = "⏳ 写入履约数据...";
-      prog.innerHTML = summary + `<div style="margin-top:4px;">⏳ 正在写入履约订单 / 包裹…</div>`;
-      try {
-        const fbody = await orderApi("/api/fulfillment/orders/sync", {
-          method: "POST",
-          // 国内单号回补 / 登记判定移到轨迹更新之后 (见下方第 ④ 步)
-          body: JSON.stringify({ days, pull: false, order_sn: "",
-            backfill_domestic: false }),
-        });
-        fmMsg = (fbody && fbody.msg) || "履约数据已更新";
-        prog.innerHTML = summary + `<div style="margin-top:4px;">✅ ${escapeHtml(fmMsg)}</div>`;
-      } catch (e) {
-        if (e.message === "未登录") throw e;
-        fmMsg = "履约数据写入失败: " + e.message;
-        prog.innerHTML = summary +
-          `<div style="margin-top:4px; color:#dc2626;">❌ ${escapeHtml(fmMsg)}</div>`;
-      }
-    }
-
-    let trackMsg = "";
-    if (withTrack) {
-      btn.innerText = "⏳ 更新轨迹...";
-      trackMsg = await refreshTracksInBatches(ids, prog);
-    }
-
-    // ④ 轨迹更新后再检查在线登记: 此时运单状态已是最新, 「未上网」判定才准确
-    let regMsg = "";
-    if (withDomestic && FM_VARIANT) {
-      btn.innerText = "⏳ 检查在线登记...";
-      prog.innerHTML = summary
-        + (fmMsg ? `<div style="margin-top:4px;">${escapeHtml(fmMsg)}</div>` : "")
-        + (trackMsg ? `<div style="margin-top:4px;">${escapeHtml(trackMsg)}</div>` : "")
-        + `<div style="margin-top:4px;">⏳ 正在读发货文档：回补国内单号 + 判定在线登记…</div>`;
-      try {
-        const rbody = await orderApi(
-          "/api/fulfillment/orders/check-registration?backfill=true&limit=200",
-          { method: "POST" });
-        regMsg = (rbody && rbody.msg) || "在线登记检查完成";
-      } catch (e) {
-        if (e.message === "未登录") throw e;
-        regMsg = "在线登记检查失败: " + e.message;
-      }
-    }
-
-    // ⑤ 同步邮件: 按所选时间范围抓取指定发件人的邮件, 解析后落库「邮件订单」
-    let mailMsg = "";
-    if (withMail) {
-      btn.innerText = "⏳ 同步邮件...";
-      const label = days > 0 ? `近 ${days} 天` : "全部时间";
-      prog.innerHTML = summary
-        + (fmMsg ? `<div style="margin-top:4px;">${escapeHtml(fmMsg)}</div>` : "")
-        + (trackMsg ? `<div style="margin-top:4px;">${escapeHtml(trackMsg)}</div>` : "")
-        + (regMsg ? `<div style="margin-top:4px;">${escapeHtml(regMsg)}</div>` : "")
-        + `<div style="margin-top:4px;">📬 正在同步${label}的邮件（解析后落库）…</div>`;
-      try {
-        // days=0 (不限) 时传 3650 天, 表示不限制
-        const md = await orderApi(
-          `/api/mail/ingest?days=${days > 0 ? days : 3650}&with_local=true`,
-          { method: "POST" });
-        const mdata = md.data || {};
-        mailMsg = md.code === 0
-          ? `📬 邮件同步完成：新增 ${mdata.inserted || 0} 封 / 跳过 ${mdata.skipped || 0} 封`
-          : `📬 邮件同步失败：${md.msg || "未知错误"}`;
-      } catch (e) {
-        if (e.message === "未登录") throw e;
-        mailMsg = "📬 邮件同步失败: " + e.message;
-      }
-    }
-
-    await loadOrderFilters();
-    orderState.page = 1;
-    await loadOrders();
-    prog.innerHTML = summary
-      + (fmMsg ? `<div style="margin-top:4px;">${escapeHtml(fmMsg)}</div>` : "")
-      + (trackMsg ? `<div style="margin-top:4px;">${escapeHtml(trackMsg)}</div>` : "")
-      + (regMsg ? `<div style="margin-top:4px;">${escapeHtml(regMsg)}</div>` : "")
-      + (mailMsg ? `<div style="margin-top:4px;">${escapeHtml(mailMsg)}</div>` : "");
-    showToast(mailMsg || regMsg || trackMsg || fmMsg || body.msg,
-      (d.failed && d.failed.length) ? "error" : "success");
-    syncDone = true;                 // 转为完成态: 再点按钮只关闭弹窗
-    btn.innerText = "完成";
-  } catch (e) {
-    if (e.message !== "未登录") {
-      prog.innerHTML = `❌ 批量更新失败: ${escapeHtml(e.message)}`;
-      showToast("批量更新失败: " + e.message, "error");
-    }
-    btn.innerText = "重试";
   } finally {
-    if (loginStarted) await endSyncLogin();
-    syncRunning = false;        // 结束即解除关闭限制 (成功/失败都要复位)
+    syncRunning = false;
     btn.disabled = false;
   }
 }

@@ -87,16 +87,26 @@ def mail_sync_status(user: dict = Depends(get_current_user)):
 def ingest_mail(limit: int = Query(200, ge=1, le=500),
                 with_local: bool = Query(True, description="是否同时读取本地缓存历史邮件"),
                 force: bool = Query(False, description="true=已存在的邮件也重新解析覆盖"),
+                task_id: str = Query("", max_length=64, description="同步任务日志 id"),
                 user: dict = Depends(get_current_user),
                 _sync_act=Depends(sync_activity_dep)):
     from server.services.mail_ingest_service import MailIngestService
+    from server.services import sync_log_service as sl
+
+    def log(m: str) -> None:
+        if task_id:
+            sl.add_log(task_id, m)
+
+    log("⑤ 同步邮件：抓取指定发件人邮件并解析落库…")
     data = MailIngestService.run(limit=limit, with_local=with_local, force=force)
     if not data.get("ok"):
+        log(f"⑤ 邮件同步失败：{str(data.get('error') or '未知错误')[:160]}")
         return {"code": 1, "msg": data.get("error") or "同步失败", "data": data}
     msg = (f"同步完成: 新增 {data.get('inserted', 0)} 封"
            f"（服务器 {((data.get('imap') or {}).get('inserted')) or 0} / "
            f"本地 {((data.get('local') or {}).get('inserted')) or 0}），"
            f"跳过已存在 {data.get('skipped', 0)} 封")
+    log(f"⑤ 邮件同步完成：新增 {data.get('inserted', 0)} 封，跳过 {data.get('skipped', 0)} 封")
     return {"code": 0, "msg": msg, "data": data}
 
 

@@ -26,6 +26,7 @@ from typing import Any, Dict, List
 
 
 SITES = ("sellfox", "dianxiaomi")
+SITE_LABELS = {"sellfox": "赛狐", "dianxiaomi": "店小秘"}
 
 
 def _set_site_title(open_res: Dict[str, Any]) -> Dict[str, Any]:
@@ -258,6 +259,99 @@ def do_login(payload: Dict[str, Any]) -> Dict[str, Any]:
     return result
 
 
+def _probe_saved_site(auth_flow, ck, site: str) -> Dict[str, Any]:
+    """检查本地已保存默认账号的登录态是否仍有效 (调站点账号接口验证)"""
+    acc = ck.get_default_account(site) or {}
+    cookies = acc.get("cookies") or {}
+    info = {"label": SITE_LABELS[site], "has_cookie": bool(cookies),
+            "account_key": acc.get("key") or "",
+            "account_label": acc.get("label") or "",
+            "ok": False, "account": "", "source": "saved", "error": ""}
+    if not cookies:
+        info["error"] = "未保存登录态"
+        return info
+    try:
+        label = auth_flow._probe_account_label(site, cookies, acc.get("ua") or "")
+    except Exception as exc:        # noqa: BLE001
+        label = ""
+        info["error"] = f"{type(exc).__name__}: {exc}"[:160]
+    if label:
+        info["ok"] = True
+        info["account"] = label
+    else:
+        info["error"] = info["error"] or "登录态已失效"
+    return info
+
+
+def do_check() -> Dict[str, Any]:
+    """检查当前登录态: 已保存 Cookie 有效性; 若无效且 9222 浏览器已登录则顺便同步保存
+
+    不启动浏览器、不清任何 Cookie; 仅只读探测。返回两站登录态是否有效。
+    """
+    from backend import auth_flow
+    from backend import cookies as ck
+
+    sites = {site: _probe_saved_site(auth_flow, ck, site) for site in SITES}
+    browser_checked = False
+    synced_from_browser: List[str] = []
+    if not all(info.get("ok") for info in sites.values()):
+        try:
+            import config as _ads_cfg
+            from backend.amazon import cdp_alive
+            if cdp_alive(_ads_cfg.CDP_URL, timeout=1.5):
+                browser_checked = True
+                bcookies, bua, bexp = ck.sync_sites_from_browser()
+                missing = [s for s in SITES if not sites[s].get("ok")]
+                browser_ok: Dict[str, Dict[str, Any]] = {}
+                for site in missing:
+                    cookies = bcookies.get(site) or {}
+                    if not ck.has_session(site, cookies):
+                        continue
+                    try:
+                        label = auth_flow._probe_account_label(site, cookies, bua or "")
+                    except Exception:   # noqa: BLE001
+                        label = ""
+                    if label:
+                        browser_ok[site] = {"account": label, "cookies": cookies}
+                if missing and all(s in browser_ok for s in missing):
+                    # 浏览器里两站都已登录: 只把浏览器里有效的缺失站点保存并设为默认, 无需重新登录
+                    for site in missing:
+                        cookies = browser_ok[site]["cookies"]
+                        name = str(browser_ok[site].get("account") or "")
+                        try:
+                            acc = ck.upsert_account(
+                                site, cookies, name, bua or "", dedupe_label=True,
+                                expires_at=(bexp or {}).get(site, ""))
+                        except Exception as exc:    # noqa: BLE001
+                            sites[site]["browser_error"] = str(exc)[:160]
+                            continue
+                        if acc.get("error"):
+                            sites[site]["browser_error"] = str(acc.get("error"))[:160]
+                            continue
+                        key = str(acc.get("key") or "")
+                        if key:
+                            try:
+                                ck.set_default_account(site, key)
+                            except Exception:   # noqa: BLE001
+                                pass
+                        sites[site] = {
+                            "label": SITE_LABELS[site], "has_cookie": True,
+                            "account_key": key,
+                            "account_label": str(acc.get("label") or ""),
+                            "ok": True,
+                            "account": browser_ok[site]["account"],
+                            "source": "browser_synced", "error": "",
+                        }
+                        synced_from_browser.append(site)
+        except Exception as exc:        # noqa: BLE001
+            return {"ok": False, "sites": sites, "browser_checked": browser_checked,
+                    "synced_from_browser": synced_from_browser,
+                    "error": f"检查浏览器登录态失败: {type(exc).__name__}: {exc}"[:240]}
+    ok = all(bool(info.get("ok")) for info in sites.values())
+    return {"ok": ok, "sites": sites, "browser_checked": browser_checked,
+            "synced_from_browser": synced_from_browser, "error": ""}
+
+
 def do_clear() -> Dict[str, Any]:
     from backend import auth_flow
     return _clear_browser(auth_flow)
@@ -311,6 +405,8 @@ def main() -> int:
         out = do_login(payload)
     elif action == "logout":
         out = do_logout()
+    elif action == "check":
+        out = do_check()
     elif action == "clear":
         out = do_clear()
     else:

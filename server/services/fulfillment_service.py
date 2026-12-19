@@ -16,7 +16,7 @@ import os
 import re
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, UploadFile
 
@@ -95,7 +95,8 @@ class FulfillmentService:
 
     @staticmethod
     def sync_from_miaoshou(days: int = 7, order_sn: str = "", pull: bool = False,
-                           username: str = "") -> Dict[str, Any]:
+                           username: str = "",
+                           progress: Optional[Callable[[str], Any]] = None) -> Dict[str, Any]:
         """从妙手同步订单/包裹到独立表
 
         pull=True 时先调用现有订单同步服务刷新妙手缓存 (复用原逻辑, 不影响原页面)。
@@ -127,11 +128,20 @@ class FulfillmentService:
         stats = {"orders": 0, "packages": 0, "links": 0, "unlinked": 0,
                  "source_rows": 0, "pull": pull_result, "pull_error": pull_error}
         order_ids_seen = set()
+
+        def emit(msg: str) -> None:
+            if progress:
+                try:
+                    progress(msg)
+                except Exception:               # noqa: BLE001
+                    pass
+
         try:
             rows = conn.execute(sql, params).fetchall()
             stats["source_rows"] = len(rows)
+            emit(f"读取妙手缓存近 {days or '不限'} 天共 {len(rows)} 条，开始写入履约订单/包裹…")
             sync_time = _now()
-            for row in rows:
+            for row_idx, row in enumerate(rows, 1):
                 order_sn_val = _clean(row["order_sn"], 80)
                 if not order_sn_val:
                     stats["unlinked"] += 1
@@ -230,6 +240,9 @@ class FulfillmentService:
                 """, (order_id, package_id))
                 if conn.total_changes > before:
                     stats["links"] += 1
+                if row_idx == 1 or row_idx % 20 == 0 or row_idx == len(rows):
+                    emit(f"履约落库进度 {row_idx}/{len(rows)}：已处理订单 {len(order_ids_seen)}，"
+                         f"包裹 {stats['packages']}")
             conn.commit()
         finally:
             conn.close()

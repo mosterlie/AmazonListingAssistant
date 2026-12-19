@@ -41,6 +41,7 @@ class SyncSchema(BaseModel):
     # (需在轨迹刷新之后调用, 否则用的是旧运单状态)
     backfill_domestic: bool = Field(False, description="(已废弃) 请改用 check-registration")
     domestic_limit: int = Field(100, ge=1, le=500, description="(已废弃)")
+    task_id: str = Field("", max_length=64, description="同步任务日志 id (可选)")
 
 
 class PurchaseOrderSchema(BaseModel):
@@ -171,19 +172,37 @@ def mark_order_delivered(order_id: int, payload: dict = Body(default={}),
 @router.post("/orders/sync", summary="从妙手同步订单/包裹并自动匹配 (可按订单号)")
 def sync_orders(payload: SyncSchema, user: dict = EDIT_DEP,
                 _sync_act=Depends(sync_activity_dep)):
+    from server.services import sync_log_service as sl
+    task_id = (payload.task_id or "").strip()
+
+    def log(m: str) -> None:
+        if task_id:
+            sl.add_log(task_id, m)
+
+    log(f"② 履约落库开始：读取妙手缓存近 {payload.days or '不限'} 天订单/包裹…")
     data = FulfillmentService.sync_from_miaoshou(
         days=payload.days, order_sn=payload.order_sn.strip(),
-        pull=payload.pull, username=user.get("username", ""))
+        pull=payload.pull, username=user.get("username", ""),
+        progress=log)
     msg = f"已导入 {data['orders']} 个订单 / {data['packages']} 个包裹"
+    log(f"② 履约落库完成：{data['orders']} 个订单 / {data['packages']} 个包裹"
+        + (f"；商品标识识别 {data['labeled']} 单" if data.get("labeled") else ""))
     if data.get("labeled"):
         msg += f"；商品标识识别 {data['labeled']} 单"
+    if data.get("label_error"):
+        log(f"② 商品标识识别异常：{str(data['label_error'])[:160]}")
     if data.get("pull_error"):
         msg += f"；妙手在线同步失败: {data['pull_error']}"
+        log(f"② 妙手在线同步失败：{str(data['pull_error'])[:160]}")
     # 同步完成后: 仍缺运单号的订单用店小秘按订单号查询并回填
     if payload.backfill_tracking:
         from server.services.dxm_order_service import DxmOrderService as _Dxm
+        log("②-2 运单号回填：用店小秘查询缺失运单号的订单…")
         backfill = _Dxm.backfill_missing_tracking(limit=payload.backfill_limit)
         data["tracking_backfill"] = backfill
+        log(f"②-2 运单号回填完成：检查 {backfill.get('checked', 0)} 单，回填 {backfill.get('filled', 0)} 单"
+            + (f"，未查到 {backfill.get('not_found', 0)} 单" if backfill.get("not_found") else "")
+            + (f"，异常：{str(backfill.get('error'))[:120]}" if backfill.get("error") else ""))
         if backfill.get("filled"):
             msg += f"；运单号回填 {backfill['filled']} 单"
         if backfill.get("error"):
@@ -193,12 +212,16 @@ def sync_orders(payload: SyncSchema, user: dict = EDIT_DEP,
         pending_sns = FulfillmentService.pending_order_sns(limit=20)
         if pending_sns:
             from server.services.dxm_order_service import DxmOrderService as _Dxm
+            log(f"②-3 发货时限刷新：检查待发货订单 {len(pending_sns)} 单…")
             dl = _Dxm.refresh_deadlines(pending_sns)
             data["deadline_refresh"] = dl
+            log(f"②-3 发货时限刷新完成：更新 {dl.get('updated', 0)} 单"
+                + (f"，异常：{str(dl.get('error'))[:120]}" if dl.get("error") else ""))
             if dl.get("updated"):
                 msg += f"；发货时限更新 {dl['updated']} 单"
     except Exception as e:
         data["deadline_refresh"] = {"error": f"{type(e).__name__}: {e}"}
+        log(f"②-3 发货时限刷新失败：{type(e).__name__}: {str(e)[:140]}")
     # 说明: 国内单号回补 / 在线登记判定已改由 POST /orders/check-registration 单独处理,
     #       必须在「更新运单轨迹」之后调用, 否则基于的是旧运单状态 (未上网判定会不准)。
     return {"code": 0, "msg": msg, "data": data}
@@ -208,6 +231,7 @@ def sync_orders(payload: SyncSchema, user: dict = EDIT_DEP,
              summary="检查发货文档登记情况 (请在更新轨迹之后调用)")
 def check_registration(backfill: bool = Query(True, description="是否同时回补国内单号"),
                        limit: int = Query(100, ge=1, le=500, description="最多回补多少单"),
+                       task_id: str = Query("", max_length=64, description="同步任务日志 id"),
                        user: dict = EDIT_DEP,
                        _sync_act=Depends(sync_activity_dep)):
     """读取在线发货文档: ①回补空缺的国内单号 ②判定运单未上网的订单是否已登记
@@ -215,8 +239,15 @@ def check_registration(backfill: bool = Query(True, description="是否同时回
     必须在运单轨迹刷新之后调用 —— 只有拿到最新运单状态, 才能确定哪些订单仍属「未上网/未收寄」。
     """
     from server.services.ship_doc_service import ShipDocService
+    from server.services import sync_log_service as sl
+
+    def log(m: str) -> None:
+        if task_id:
+            sl.add_log(task_id, m)
+
     data: Dict[str, Any] = {"domestic_backfill": {}, "registration": {}}
     parts: List[str] = []
+    log("④ 读取在线发货文档：回补国内单号 + 判定在线登记…")
     if backfill:
         dom = ShipDocService.backfill_domestic(limit=limit)
         data["domestic_backfill"] = dom
@@ -235,7 +266,9 @@ def check_registration(backfill: bool = Query(True, description="是否同时回
             parts.append(f"{reg['incomplete']} 单在线缺信息")
         if not reg.get("missing") and not reg.get("incomplete"):
             parts.append("已登记全部齐全")
-    return {"code": 0, "msg": "；".join(parts), "data": data}
+    msg = "；".join(parts)
+    log(f"④ 发货文档/登记检查完成：{msg}")
+    return {"code": 0, "msg": msg, "data": data}
 
 
 @router.post("/orders/backfill-tracking", summary="手动回填缺失运单号 (店小秘按订单号查询)")

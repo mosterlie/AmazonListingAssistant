@@ -47,6 +47,8 @@ STATUS_OPTIONS = [
 DEFAULT_STATUSES = [s["value"] for s in STATUS_OPTIONS]
 CLOSED_STATUS = "cancelled"   # 已关闭 (退款/关闭) —— 列表与统计默认排除
 MARK_DELIVERED_STATUS = "标记送达"   # 人工标记已送达 (物流未回传时的兜底)
+# 已终态轨迹: 同步/轨迹刷新时跳过, 减少无效查询、提升同步速度
+FINAL_TRACK_STATUSES = ("派送妥投", MARK_DELIVERED_STATUS)
 
 
 def _now_local() -> str:
@@ -174,11 +176,16 @@ class OrderService:
             inserted = len([i for i in ids if i not in exist])
             cols = list(rows[0].keys())
             placeholders = ",".join("?" * len(cols))
-            # 人工改过运单号的记录 (tracking_no_manual=1): 同步时保留人工值, 不被妙手覆盖
+            # 人工改过运单号的记录 (tracking_no_manual=1): 同步时保留人工值;
+            # 妙手返回空运单号/空承运商时也保留库中已有值, 避免冲掉已同步/已回填的运单号与轨迹
             updates = ",".join(
                 ("tracking_no=CASE WHEN miaoshou_orders.tracking_no_manual=1 "
+                 "OR IFNULL(excluded.tracking_no,'')='' "
                  "THEN miaoshou_orders.tracking_no ELSE excluded.tracking_no END"
-                 if c == "tracking_no" else f"{c}=excluded.{c}")
+                 if c == "tracking_no" else
+                 "tracking_company=CASE WHEN IFNULL(excluded.tracking_company,'')='' "
+                 "THEN miaoshou_orders.tracking_company ELSE excluded.tracking_company END"
+                 if c == "tracking_company" else f"{c}=excluded.{c}")
                 for c in cols if c != "package_id")
             sql = (f"INSERT INTO miaoshou_orders ({','.join(cols)}) VALUES ({placeholders}) "
                    f"ON CONFLICT(package_id) DO UPDATE SET {updates}")
@@ -208,6 +215,35 @@ class OrderService:
         return out
 
     # ─────────────────── 运单轨迹 (与运单管理同源, 初道 gettrack) ───────────────────
+
+
+    @staticmethod
+    def _filter_open_order_ids(order_ids: List[int]) -> tuple:
+        """过滤掉已终态(派送妥投/标记送达)的订单 id; 返回 (未终态 ids, 跳过数量)"""
+        uniq = [int(x) for x in dict.fromkeys(order_ids or [])]
+        if not uniq:
+            return [], 0
+        conn = get_db_connection()
+        try:
+            status_map: Dict[int, str] = {}
+            for i in range(0, len(uniq), 500):
+                chunk = uniq[i:i + 500]
+                marks = ",".join("?" * len(chunk))
+                rows = conn.execute(
+                    f"SELECT id, IFNULL(track_status_name, '') AS st "
+                    f"FROM miaoshou_orders WHERE id IN ({marks})", chunk).fetchall()
+                for r in rows:
+                    status_map[int(r["id"])] = str(r["st"] or "")
+        finally:
+            conn.close()
+        open_ids: List[int] = []
+        skipped = 0
+        for oid in uniq:
+            if status_map.get(oid, "") in FINAL_TRACK_STATUSES:
+                skipped += 1
+            else:
+                open_ids.append(oid)
+        return open_ids, skipped
 
     @staticmethod
     def _save_latest_track_text(order_id: int, desc: str, track_time: str) -> str:
@@ -619,14 +655,15 @@ class OrderService:
             conn.close()
         if not row:
             raise ValueError("订单不存在")
-        if str(row["track_status_name"] or "") == MARK_DELIVERED_STATUS:
-            # 人工标记送达: 不再查询/同步最新轨迹, 状态与轨迹保持不变
+        st_name = str(row["track_status_name"] or "")
+        if st_name in FINAL_TRACK_STATUSES:
+            # 已终态(派送妥投/标记送达): 不再查询/同步最新轨迹, 状态与轨迹保持不变
             return {"id": int(order_id), "tracking_no": row["tracking_no"] or "",
                     "chudao_no": "", "track_status_name": row["track_status_name"],
                     "track_desc": row["track_desc"] or "",
                     "track_time": row["track_time"] or "",
                     "track_refreshed_at": row["track_refreshed_at"] or "",
-                    "found": False, "skipped": "标记送达"}
+                    "found": False, "skipped": st_name}
         number = (row["tracking_no"] or "").strip()
         if not number and not (row["order_sn"] or "").strip():
             raise ValueError("该订单没有运单号，无法查询轨迹")
@@ -634,9 +671,22 @@ class OrderService:
             row["order_sn"], number, int(row["tracking_no_manual"] or 0) == 1)
         if track is None and last_err is not None:
             raise ValueError(f"轨迹查询失败: {last_err}")
-        summary = WaybillService._track_summary(track)
-        # 以最新实时结果为准: 查不到就写成空 (配合列表不再回退旧快照)
-        now = OrderService._save_track_snapshot(order_id, summary)
+        if track is None:
+            # 接口未返回轨迹(查无数据/业务未命中): 保留库中已有状态与轨迹快照, 仅更新刷新时间;
+            # 避免自动采集批量刷新轨迹时把历史轨迹信息和运单状态清空。
+            now = _now_local()
+            conn = get_db_connection()
+            try:
+                conn.execute(
+                    "UPDATE miaoshou_orders SET track_refreshed_at = ? WHERE id = ?",
+                    (now, int(order_id)))
+                conn.commit()
+            finally:
+                conn.close()
+            summary = {}
+        else:
+            summary = WaybillService._track_summary(track)
+            now = OrderService._save_track_snapshot(order_id, summary)
         # 返回库里最终值: 佐川已签收(派送妥投)时, 初岛旧轨迹不会把状态改回去
         conn = get_db_connection()
         try:
@@ -727,22 +777,45 @@ class OrderService:
             conn.close()
 
     @staticmethod
-    def refresh_tracks(order_ids: List[int]) -> Dict[str, Any]:
+    def refresh_tracks(order_ids: List[int], on_progress=None) -> Dict[str, Any]:
         """批量刷新运单轨迹 (逐单查询, 单个失败不影响其余)
 
         order_ids 为空时自动兜底: 近 30 天未签收订单
+        on_progress: 可选回调, 逐单回传进度 (供同步任务详细日志滚动展示)
         """
+        def emit(msg: str) -> None:
+            if on_progress:
+                try:
+                    on_progress(msg)
+                except Exception:               # noqa: BLE001
+                    pass
+
+        skipped_final = 0
         if not order_ids:
             order_ids = OrderService._fallback_track_ids()
+            emit(f"未指定订单，兜底刷新近 30 天未签收订单 {len(order_ids)} 单")
+        open_ids, skipped_final = OrderService._filter_open_order_ids(order_ids)
+        if skipped_final:
+            emit(f"跳过已终态(派送妥投/标记送达)订单 {skipped_final} 单，"
+                 f"仅刷新剩余 {len(open_ids)} 单")
+        order_ids = open_ids
         refreshed: List[Dict[str, Any]] = []
         failed: List[Dict[str, str]] = []
-        for oid in order_ids or []:
+        total = len(order_ids or [])
+        for idx, oid in enumerate(order_ids or [], 1):
             try:
-                refreshed.append(OrderService.refresh_track(int(oid)))
+                item = OrderService.refresh_track(int(oid))
+                refreshed.append(item)
+                st = str(item.get("track_status_name") or "无状态")
+                desc = str(item.get("track_desc") or "").replace("\n", " ")[:44]
+                no = str(item.get("tracking_no") or oid)
+                emit(f"轨迹 [{idx}/{total}] {no}: {st}" + (f" · {desc}" if desc else ""))
             except Exception as exc:
                 failed.append({"id": str(oid), "reason": str(exc)})
+                emit(f"轨迹 [{idx}/{total}] {oid} 失败：{str(exc)[:140]}")
             time.sleep(0.2)  # 轻微限速, 避免初道接口频控
-        return {"refreshed": refreshed, "failed": failed, "total": len(order_ids or [])}
+        return {"refreshed": refreshed, "failed": failed, "total": total,
+                "skipped_final": skipped_final}
 
     @staticmethod
     def _waybill_channel_no(tail_no: str, order_sn: str = "") -> str:
@@ -842,7 +915,7 @@ class OrderService:
             st_desc = str(r.get("track_desc") or "")
             already_final = bool(_REAL_DELIVERED_RE.search(st_name)) and "配達完了" in st_desc
             if (not no
-                    or st_name == MARK_DELIVERED_STATUS
+                    or st_name in FINAL_TRACK_STATUSES
                     or already_final
                     or not looks_like_sagawa(no, r["tracking_company"] or "",
                                              r["dest_country"] or "")):
@@ -939,9 +1012,11 @@ class OrderService:
             # 接口调用失败 (网络/单号解析失败): 不改库, 让前端明确提示失败原因
             raise ValueError(f"轨迹查询失败: {last_err}")
         else:
-            # 实时接口确认查不到轨迹: 以最新为准, 快照写空 (列表与弹窗同步变空)
-            refreshed_at = OrderService._save_track_snapshot(order_id, {})
-            summary = {"track_status_name": "", "last_track_desc": "", "last_track_time": ""}
+            # 实时接口未返回轨迹: 保留库中已有轨迹/状态快照, 不把历史信息清空
+            summary = {"track_status_name": row["track_status_name"] or "",
+                       "last_track_desc": row["track_desc"] or "",
+                       "last_track_time": row["track_time"] or ""}
+            refreshed_at = row["track_refreshed_at"] or ""
         # 跨境运单号: 优先用轨迹返回, 缺失时从运单库补齐 (无则不展示)
         if not channel_no:
             channel_no = OrderService._waybill_channel_no(number, row["order_sn"])
@@ -1057,13 +1132,15 @@ class OrderService:
                     max_packages: int = 20000,
                     on_progress=None,
                     budget_s: int = 60,
-                    max_retries: int = 1) -> Dict[str, Any]:
+                    max_retries: int = 1,
+                    latest_only: bool = False) -> Dict[str, Any]:
         """从妙手分状态翻页拉取订单包裹并入库
 
         - statuses: 状态列表, 默认全部 8 种
         - days: >0 时按妙手创建时间取最近 N 天 (gmtCreateFrom)
+        - latest_only: True 时每个状态只拉最新 1 页（最新 200 单），不翻历史页
         - on_progress: 可选回调 (msg) 用于同步过程日志
-        返回 {fetched, inserted, updated, pages, by_status, failed}
+        返回 {fetched, inserted, updated, pages, by_status, failed, ids, total_ids, skipped_final}
         """
         statuses = statuses or DEFAULT_STATUSES
         gmt_from = ""
@@ -1089,7 +1166,8 @@ class OrderService:
                                "reason": f"超出本次同步时间预算 {budget_s}s，已跳过"})
                 continue
             page = 1
-            while page <= MAX_PAGES_PER_STATUS and fetched < max_packages:
+            max_pages = 1 if latest_only else MAX_PAGES_PER_STATUS
+            while page <= max_pages and fetched < max_packages:
                 if not first_call:
                     time.sleep(CALL_INTERVAL)  # 妙手限频
                 first_call = False
@@ -1097,6 +1175,11 @@ class OrderService:
                 if gmt_from:
                     body["gmtCreateFrom"] = gmt_from
                 print(f"[OrderSync] 拉取 {status} 第{page}页 ...", flush=True)
+                if on_progress:
+                    try:
+                        on_progress(f"拉取 {status} 第 {page} 页…")
+                    except Exception:               # noqa: BLE001
+                        pass
                 if deadline and time.time() > deadline:
                     failed.append({"status": status, "page": str(page),
                                    "reason": f"超出本次同步时间预算 {budget_s}s，已中止后续翻页"})
@@ -1110,6 +1193,11 @@ class OrderService:
                     if "没有符合条件" in msg:
                         break  # 该状态下无数据
                     failed.append({"status": status, "page": str(page), "reason": msg})
+                    if on_progress:
+                        try:
+                            on_progress(f"{status} 第 {page} 页失败：{msg[:140]}")
+                        except Exception:           # noqa: BLE001
+                            pass
                     break
                 data = resp.get("data") or {}
                 packages = data.get("orderPackageList") or []
@@ -1142,14 +1230,17 @@ class OrderService:
             on_progress(f"商品识别: 成功 {label_stats['tagged']} 单 / 失败 {label_stats['failed']} 单")
 
         # 本次同步涉及的订单 id (前端据此批量更新运单轨迹)
+        # 已「派送妥投/标记送达」的终态订单不再参与后续轨迹刷新, 只返回未终态订单 ids
         try:
-            ids = OrderService._ids_by_package_ids(synced_pkg_ids)
+            all_ids = OrderService._ids_by_package_ids(synced_pkg_ids)
+            ids, skipped_final = OrderService._filter_open_order_ids(all_ids)
         except Exception:
-            ids = []
+            all_ids, ids, skipped_final = [], [], 0
 
         return {"fetched": fetched, "inserted": inserted, "updated": updated,
                 "pages": pages, "by_status": by_status, "failed": failed,
-                "product": label_stats, "ids": ids}
+                "product": label_stats, "ids": ids, "total_ids": len(all_ids),
+                "skipped_final": skipped_final}
 
     # ─────────────────────────── 查询 ───────────────────────────
 

@@ -307,7 +307,7 @@
           onclick="simplePullOrders()"
           style="padding:5px 14px;">同步 ▾</button>
         <span class="copy-split-menu">
-          <button type="button" class="copy-split-item" onclick="quickSyncOrders()">简易</button>
+          <button type="button" class="copy-split-item" onclick="quickSyncOrders()" title="近1日同步（与自定义选择最近 1 天同流程）">近1日</button>
           <button type="button" class="copy-split-item jump" onclick="openSyncModal()">自定义</button>
           <button type="button" class="copy-split-item" id="orderDailySyncBtn"
             onclick="openDailySyncModal()">同步记录</button>
@@ -748,6 +748,6 @@
   window.FM_CAN_EDIT = hasPerm('fulfillment:edit');
   window.FM_CAN_DELETE = hasPerm('fulfillment:delete');
 </script>
-<script src="/static/js/orders.js?v=20261218_sync_fresh1"></script>
+<script src="/static/js/orders.js?v=20261219_synclatest1"></script>
 <script src="/static/js/fulfillment_workspace.js?v=20261217_fm73"></script>
 {% endblock %}

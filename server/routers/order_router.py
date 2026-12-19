@@ -46,6 +46,8 @@ class OrderSyncSchema(BaseModel):
     statuses: Optional[List[str]] = None
     days: int = Field(0, ge=0, le=3650, description="最近 N 天, 0=不限")
     max_packages: int = Field(20000, ge=1, le=100000)
+    task_id: str = Field("", max_length=64, description="同步任务日志 id (可选)")
+    latest_only: bool = Field(False, description="仅同步妙手每个状态最新一页订单（不翻历史页）")
 
 
 @router.get("", summary="订单列表 (分页 + 关键词/状态/店铺/平台/时间筛选)")
@@ -631,6 +633,7 @@ class TrackRefreshSchema(BaseModel):
     """批量刷新轨迹: 订单 id 列表 (空则服务端兜底近 30 天未签收)"""
     ids: List[int] = Field(default_factory=list)
     with_sagawa: bool = Field(True, description="是否同时查询佐川官网轨迹")
+    task_id: str = Field("", max_length=64, description="同步任务日志 id (可选)")
 
 
 @router.post("/{order_id}/mark-delivered", summary="人工标记已送达 (物流未回传时兜底)")
@@ -711,29 +714,59 @@ def refresh_order_track(order_id: int, user: dict = Depends(get_current_user)):
         data = OrderService.refresh_track(order_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    msg = "轨迹已更新" if data.get("found") else "未查询到轨迹, 请稍后再试"
+    if data.get("skipped"):
+        msg = f"订单已终态（{data.get('skipped')}），无需刷新轨迹"
+    else:
+        msg = "轨迹已更新" if data.get("found") else "未查询到轨迹, 请稍后再试"
     return {"code": 0, "msg": msg, "data": data}
 
 
 @router.post("/tracks/refresh", summary="批量刷新运单轨迹 (按订单 id)")
 def refresh_order_tracks(payload: TrackRefreshSchema, user: dict = Depends(get_current_user),
                          _sync_act=Depends(sync_activity_dep)):
+    from server.services import sync_log_service as sl
+    task_id = (payload.task_id or "").strip()
+
+    def log(m: str) -> None:
+        if task_id:
+            sl.add_log(task_id, m)
+
     # ids 为空时由服务层兜底 (近 30 天未签收订单)
     ids = (payload.ids or [])[:200]
-    data = OrderService.refresh_tracks(ids)
+    log(f"③ 刷新初岛轨迹：本批 {len(ids) or '兜底'} 单…")
+    data = OrderService.refresh_tracks(ids, on_progress=log)
     msg = f"已刷新 {len(data['refreshed'])} 单"
+    if data.get("skipped_final"):
+        msg += f"（跳过已终态 {data['skipped_final']} 单）"
     if data["failed"]:
         msg += f", 失败 {len(data['failed'])} 单"
+    log(f"③ 初岛轨迹完成：成功 {len(data['refreshed'])} 单"
+        + (f"，跳过已终态 {data['skipped_final']} 单" if data.get("skipped_final") else "")
+        + (f"，失败 {len(data['failed'])} 单" if data["failed"] else ""))
     # 佐川官网轨迹: 补全签收状态 (配達完了 → 派送妥投)
     if payload.with_sagawa:
         try:
             sg_ids = ids or [int(x.get("id")) for x in (data.get("refreshed") or [])]
-            sg = OrderService.apply_sagawa_tracks(sg_ids, limit=200)
+            log(f"③-2 查询佐川官网轨迹（候选 {len(sg_ids)} 单）…")
+            def _sg_prog(no, res):
+                r = res or {}
+                if r.get("error"):
+                    log(f"佐川 [{no}] 失败：{str(r.get('error'))[:120]}")
+                elif r.get("found"):
+                    log(f"佐川 [{no}] {r.get('status') or '命中'}"
+                        f"{' · ' + str(r.get('status_zh') or '') if r.get('status_zh') else ''}")
+                else:
+                    log(f"佐川 [{no}] 无数据")
+            sg = OrderService.apply_sagawa_tracks(sg_ids, limit=200,
+                                                  on_progress=_sg_prog if task_id else None)
             data["sagawa"] = sg
+            log(f"③-2 佐川完成：命中 {sg.get('queried', 0)} 单，签收 {sg.get('delivered', 0)} 单，"
+                f"更新 {sg.get('updated', 0)} 单，无数据 {sg.get('missing', 0)} 单")
             if sg.get("updated") or sg.get("delivered"):
                 msg += f"，佐川更新 {sg.get('updated', 0)} 单 (签收 {sg.get('delivered', 0)})"
         except Exception as exc:
             data["sagawa"] = {"error": str(exc)}
+            log(f"③-2 佐川查询失败：{exc}")
             msg += f"，佐川查询失败: {exc}"
     return {"code": 0, "msg": msg, "data": data}
 
@@ -842,22 +875,86 @@ def end_sync_login_session(user: dict = Depends(require_perm("order:sync"))):
             "msg": data.get("message") or "", "data": data}
 
 
+@router.post("/sync/task/start", summary="创建订单同步任务日志 (详细同步进度弹窗)")
+def start_order_sync_task(payload: dict = Body(default={}),
+                          user: dict = Depends(require_perm("order:sync"))):
+    from server.services import sync_log_service as sl
+    trigger = str((payload or {}).get("trigger") or "manual")[:40]
+    task = sl.create_task(trigger)
+    labels = {"near1d": "近1日同步", "custom": "自定义同步",
+              "quick": "直接点击同步", "manual": "订单同步"}
+    sl.add_log(task["task_id"],
+               f"===== 订单同步任务开始：{labels.get(trigger, trigger)}"
+               f"（{task['started_at']}） =====")
+    return {"code": 0, "msg": "已创建同步任务", "data": task}
+
+
+@router.post("/sync/task/log", summary="追加订单同步任务日志")
+def append_order_sync_task_log(payload: dict = Body(default={}),
+                               user: dict = Depends(require_perm("order:sync"))):
+    from server.services import sync_log_service as sl
+    sl.add_log(str((payload or {}).get("task_id") or ""),
+               str((payload or {}).get("message") or ""))
+    return {"code": 0, "msg": "ok", "data": {}}
+
+
+@router.post("/sync/task/end", summary="写入订单同步任务结束标记")
+def end_order_sync_task(payload: dict = Body(default={}),
+                        user: dict = Depends(require_perm("order:sync"))):
+    from server.services import sync_log_service as sl
+    sl.add_log(str((payload or {}).get("task_id") or ""),
+               str((payload or {}).get("message") or "===== 订单同步任务结束 ====="))
+    return {"code": 0, "msg": "ok", "data": {}}
+
+
+@router.get("/sync/task/logs", summary="读取订单同步任务详细日志 (after_id 增量)")
+def get_order_sync_task_logs(task_id: str = Query("", max_length=64),
+                             after_id: int = Query(0, ge=0),
+                             limit: int = Query(500, ge=1, le=1000),
+                             user: dict = Depends(require_perm("order:sync"))):
+    from server.services import sync_log_service as sl
+    return {"code": 0, "msg": "success",
+            "data": sl.list_logs(task_id, after_id=after_id, limit=limit)}
+
+
 @router.post("/sync", summary="从妙手同步订单包裹 (需「订单同步」权限)")
 def sync_orders(payload: OrderSyncSchema,
                 user: dict = Depends(require_perm("order:sync")),
                 _sync_act=Depends(sync_activity_dep)):
+    from server.services import sync_log_service as sl
+    task_id = (payload.task_id or "").strip()
     print(f"[OrderSync] 路由进入: days={payload.days} statuses={len(payload.statuses or DEFAULT_STATUSES)}", flush=True)
     statuses = payload.statuses or DEFAULT_STATUSES
     valid = {s["value"] for s in STATUS_OPTIONS}
     bad = [s for s in statuses if s not in valid]
     if bad:
         raise HTTPException(status_code=400, detail=f"未知状态: {bad}")
+    if task_id:
+        sl.add_log(task_id, f"① 妙手同步：近 {payload.days or '不限'} 天，{len(statuses)} 个状态"
+                            + ("（仅拉取每个状态最新一页）" if payload.latest_only else "") + "…")
+
+    def _prog(m: str) -> None:
+        print(f"[OrderSync] {m}", flush=True)
+        if task_id:
+            sl.add_log(task_id, m)
+
     try:
         data = OrderService.sync_orders(statuses=statuses, days=payload.days,
                                         max_packages=payload.max_packages,
-                                        on_progress=lambda m: print(f"[OrderSync] {m}", flush=True))
+                                        on_progress=_prog,
+                                        latest_only=bool(payload.latest_only))
     except MiaoshouApiError as exc:
+        if task_id:
+            sl.add_log(task_id, f"① 妙手同步失败：{exc}")
         raise HTTPException(status_code=502, detail=f"妙手API调用失败: {exc}")
+    if task_id:
+        line = (f"① 妙手同步完成：拉取 {data['fetched']} 条，新增 {data['inserted']}，"
+                f"更新 {data['updated']}（{data['pages']} 页），待刷新轨迹 {len(data.get('ids') or [])} 单")
+        if data.get("skipped_final"):
+            line += f"，跳过已终态(派送妥投/标记送达) {data['skipped_final']} 单"
+        if data.get("failed"):
+            line += f"；失败 {len(data['failed'])} 处：{str(data['failed'][0])[:140]}"
+        sl.add_log(task_id, line)
     msg = (f"同步完成: 拉取 {data['fetched']} 条, 新增 {data['inserted']}, "
            f"更新 {data['updated']} ({data['pages']} 页)")
     if data["failed"]:
