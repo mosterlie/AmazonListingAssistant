@@ -2814,12 +2814,35 @@ function readSyncDays() {
   return el ? Number(el.value) : null;
 }
 
+/* 同步前置: 登录「登陆账号配置」中的第一套账号并同步登录态 (参考 adsAutoAna 自动化任务)
+   成功后保持登录态直到调用 endSyncLogin(); 失败时 orderApi 直接抛错中止本次同步 */
+async function startSyncLogin(progEl, btn) {
+  if (progEl) progEl.innerHTML = "🔐 正在强制全新登录第一套账号并同步登录态（可能需几十秒）…";
+  if (btn) btn.innerText = "⏳ 登录中";
+  const r = await orderApi("/api/orders/sync/session/start", { method: "POST" });
+  return r.data || {};
+}
+
+/* 同步完成(成功/失败)后退出两站登录并清理登录态 */
+async function endSyncLogin() {
+  try {
+    await orderApi("/api/orders/sync/session/end", { method: "POST" });
+  } catch (e) {
+    if (e.message !== "未登录") console.warn("退出登录失败:", e.message);
+  }
+}
+
 /* 简易拉取: 只从妙手拉近 1 日的「待发货」订单, 不写履约表、不刷轨迹、不做登记/邮件 */
 async function simplePullOrders() {
   const btn = document.getElementById("orderSyncBtn");
   const statuses = ["wait_seller_send"];
-  if (btn) { btn.disabled = true; btn.innerText = "⏳ 拉取中"; }
+  let loginStarted = false;
+  if (btn) { btn.disabled = true; btn.innerText = "⏳ 登录中"; }
   try {
+    const login = await startSyncLogin(null, btn);
+    if (!login.ok) throw new Error(login.message || "登录第一套账号失败");
+    loginStarted = true;
+    if (btn) btn.innerText = "⏳ 拉取中";
     const body = await orderApi("/api/orders/sync", {
       method: "POST",
       body: JSON.stringify({ statuses, days: 1 }),
@@ -2844,6 +2867,7 @@ async function simplePullOrders() {
   } catch (e) {
     if (e.message !== "未登录") showToast("拉取失败: " + e.message, "error");
   } finally {
+    if (loginStarted) await endSyncLogin();
     if (btn) { btn.disabled = false; btn.innerText = "同步 ▾"; }
   }
 }
@@ -2853,8 +2877,13 @@ async function quickSyncOrders() {
   const btn = document.getElementById("orderSyncBtn");
   const statuses = ["unpaid", "wait_confirmed", "wait_seller_send", "wait_receiver_confirm",
     "finished", "cancelled", "returned", "refunding"];
-  if (btn) { btn.disabled = true; btn.innerText = "⏳ 同步中"; }
+  let loginStarted = false;
+  if (btn) { btn.disabled = true; btn.innerText = "⏳ 登录中"; }
   try {
+    const login = await startSyncLogin(null, btn);
+    if (!login.ok) throw new Error(login.message || "登录第一套账号失败");
+    loginStarted = true;
+    if (btn) btn.innerText = "⏳ 同步中";
     const body = await orderApi("/api/orders/sync", {
       method: "POST",
       body: JSON.stringify({ statuses, days: 1 }),
@@ -2889,6 +2918,7 @@ async function quickSyncOrders() {
   } catch (e) {
     if (e.message !== "未登录") showToast("同步失败: " + e.message, "error");
   } finally {
+    if (loginStarted) await endSyncLogin();
     if (btn) { btn.disabled = false; btn.innerText = "同步 ▾"; }
   }
 }
@@ -3150,10 +3180,16 @@ async function startOrderSync() {
   const prog = document.getElementById("syncProgress");
   syncRunning = true;
   btn.disabled = true;
-  btn.innerText = "⏳ 同步订单...";
+  btn.innerText = "⏳ 登录中";
   prog.style.display = "block";
-  prog.innerHTML = `① 正在从妙手拉取 ${statuses.length} 个状态的订单（单页 200 条、间隔 1.1 秒）…`;
+  prog.innerHTML = "🔐 正在强制全新登录第一套账号并同步登录态（可能需几十秒）…";
+  let loginStarted = false;
   try {
+    const login = await startSyncLogin(prog, btn);
+    if (!login.ok) throw new Error(login.message || "登录第一套账号失败");
+    loginStarted = true;
+    btn.innerText = "⏳ 同步订单...";
+    prog.innerHTML = `① 正在从妙手拉取 ${statuses.length} 个状态的订单（单页 200 条、间隔 1.1 秒）…`;
     const body = await orderApi("/api/orders/sync", {
       method: "POST",
       body: JSON.stringify({ statuses, days }),
@@ -3254,6 +3290,7 @@ async function startOrderSync() {
     }
     btn.innerText = "重试";
   } finally {
+    if (loginStarted) await endSyncLogin();
     syncRunning = false;        // 结束即解除关闭限制 (成功/失败都要复位)
     btn.disabled = false;
   }

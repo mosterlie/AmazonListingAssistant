@@ -34,6 +34,7 @@ from server.dependencies import get_current_user
 from server.services.miaoshou_service import MiaoshouApiError
 from server.services.order_doc_service import OrderDocService
 from server.services.order_service import OrderService, STATUS_OPTIONS, DEFAULT_STATUSES
+from server.services.sync_login_service import sync_activity_dep
 from server.services.rbac_service import require_perm
 from server.services.xlsx_ole import inject_ole_objects
 
@@ -715,7 +716,8 @@ def refresh_order_track(order_id: int, user: dict = Depends(get_current_user)):
 
 
 @router.post("/tracks/refresh", summary="批量刷新运单轨迹 (按订单 id)")
-def refresh_order_tracks(payload: TrackRefreshSchema, user: dict = Depends(get_current_user)):
+def refresh_order_tracks(payload: TrackRefreshSchema, user: dict = Depends(get_current_user),
+                         _sync_act=Depends(sync_activity_dep)):
     # ids 为空时由服务层兜底 (近 30 天未签收订单)
     ids = (payload.ids or [])[:200]
     data = OrderService.refresh_tracks(ids)
@@ -822,9 +824,28 @@ def sync_suggest_days(user: dict = Depends(get_current_user)):
     return {"code": 0, "msg": data.get("message", ""), "data": data}
 
 
+@router.post("/sync/session/start",
+             summary="同步前: 登录登陆账号配置第一套账号并同步登录态 (需「订单同步」权限)")
+def start_sync_login_session(user: dict = Depends(require_perm("order:sync"))):
+    from server.services.sync_login_service import begin_sync_login
+    data = begin_sync_login()
+    return {"code": 0 if data.get("ok") else 1,
+            "msg": data.get("message") or "", "data": data}
+
+
+@router.post("/sync/session/end",
+             summary="同步后: 退出两站登录并清理登录态 (需「订单同步」权限)")
+def end_sync_login_session(user: dict = Depends(require_perm("order:sync"))):
+    from server.services.sync_login_service import end_sync_login
+    data = end_sync_login()
+    return {"code": 0 if data.get("ok") else 1,
+            "msg": data.get("message") or "", "data": data}
+
+
 @router.post("/sync", summary="从妙手同步订单包裹 (需「订单同步」权限)")
 def sync_orders(payload: OrderSyncSchema,
-                user: dict = Depends(require_perm("order:sync"))):
+                user: dict = Depends(require_perm("order:sync")),
+                _sync_act=Depends(sync_activity_dep)):
     print(f"[OrderSync] 路由进入: days={payload.days} statuses={len(payload.statuses or DEFAULT_STATUSES)}", flush=True)
     statuses = payload.statuses or DEFAULT_STATUSES
     valid = {s["value"] for s in STATUS_OPTIONS}

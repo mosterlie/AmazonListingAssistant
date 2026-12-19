@@ -20,6 +20,7 @@ from server.services.fulfillment_service import FulfillmentService
 from server.services.online_product_service import OnlineProductService
 from server.dependencies import get_current_user
 from server.services.rbac_service import require_perm
+from server.services.sync_login_service import sync_activity_dep
 
 router = APIRouter(prefix="/api/fulfillment", tags=["履约中心"])
 
@@ -168,7 +169,8 @@ def mark_order_delivered(order_id: int, payload: dict = Body(default={}),
 
 
 @router.post("/orders/sync", summary="从妙手同步订单/包裹并自动匹配 (可按订单号)")
-def sync_orders(payload: SyncSchema, user: dict = EDIT_DEP):
+def sync_orders(payload: SyncSchema, user: dict = EDIT_DEP,
+                _sync_act=Depends(sync_activity_dep)):
     data = FulfillmentService.sync_from_miaoshou(
         days=payload.days, order_sn=payload.order_sn.strip(),
         pull=payload.pull, username=user.get("username", ""))
@@ -206,7 +208,8 @@ def sync_orders(payload: SyncSchema, user: dict = EDIT_DEP):
              summary="检查发货文档登记情况 (请在更新轨迹之后调用)")
 def check_registration(backfill: bool = Query(True, description="是否同时回补国内单号"),
                        limit: int = Query(100, ge=1, le=500, description="最多回补多少单"),
-                       user: dict = EDIT_DEP):
+                       user: dict = EDIT_DEP,
+                       _sync_act=Depends(sync_activity_dep)):
     """读取在线发货文档: ①回补空缺的国内单号 ②判定运单未上网的订单是否已登记
 
     必须在运单轨迹刷新之后调用 —— 只有拿到最新运单状态, 才能确定哪些订单仍属「未上网/未收寄」。

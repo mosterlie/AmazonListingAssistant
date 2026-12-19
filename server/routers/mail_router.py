@@ -15,6 +15,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from server.database import get_setting
 from server.dependencies import get_current_user, require_admin_user
 from server.services.mail_fetch_service import MailFetchService
+from server.services.sync_login_service import sync_activity_dep
 
 router = APIRouter(prefix="/api/mail", tags=["邮箱收件"])
 
@@ -86,7 +87,8 @@ def mail_sync_status(user: dict = Depends(get_current_user)):
 def ingest_mail(limit: int = Query(200, ge=1, le=500),
                 with_local: bool = Query(True, description="是否同时读取本地缓存历史邮件"),
                 force: bool = Query(False, description="true=已存在的邮件也重新解析覆盖"),
-                user: dict = Depends(get_current_user)):
+                user: dict = Depends(get_current_user),
+                _sync_act=Depends(sync_activity_dep)):
     from server.services.mail_ingest_service import MailIngestService
     data = MailIngestService.run(limit=limit, with_local=with_local, force=force)
     if not data.get("ok"):

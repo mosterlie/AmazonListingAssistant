@@ -610,6 +610,17 @@
     document.getElementById("mOrdSyncSheet").classList.remove("open");
   }
 
+  /* 同步前置: 登录第一套账号并同步登录态 (参考 adsAutoAna 自动化任务) */
+  async function syncLoginStart(prog) {
+    prog.style.display = "block";
+    prog.innerText = "🔐 正在强制全新登录第一套账号并同步登录态（可能需几十秒）…";
+    const r = await api("/api/orders/sync/session/start", { method: "POST" });
+    return r.data || {};
+  }
+  async function syncLoginEnd() {
+    try { await api("/api/orders/sync/session/end", { method: "POST" }); } catch (e) {}
+  }
+
   async function startOrderSync() {
     const statuses = [...document.querySelectorAll("#mOrdSyncStatuses .m-chip.m-on")].map(x => x.dataset.v);
     if (!statuses.length) { showToast("请至少选择一个订单状态", "error"); return; }
@@ -617,10 +628,14 @@
     const btn = document.getElementById("mOrdSyncStart");
     const prog = document.getElementById("mOrdSyncProgress");
     btn.disabled = true;
-    btn.innerText = "⏳ 同步中";
-    prog.style.display = "block";
-    prog.innerText = `正在从妙手拉取 ${statuses.length} 个状态的订单，单页 200 条、每次间隔 1.1 秒，请耐心等待…`;
+    btn.innerText = "⏳ 登录中";
+    let loginStarted = false;
     try {
+      const login = await syncLoginStart(prog);
+      if (!login.ok) throw new Error(login.message || "登录第一套账号失败");
+      loginStarted = true;
+      btn.innerText = "⏳ 同步中";
+      prog.innerText = `正在从妙手拉取 ${statuses.length} 个状态的订单，单页 200 条、每次间隔 1.1 秒，请耐心等待…`;
       const body = await api("/api/orders/sync", { method: "POST", body: JSON.stringify({ statuses, days }) });
       const d = body.data || {};
       prog.innerHTML = `✅ ${esc(body.msg)}`;
@@ -639,6 +654,8 @@
       }
       btn.disabled = false;
       btn.innerText = "重试";
+    } finally {
+      if (loginStarted) await syncLoginEnd();
     }
   }
 

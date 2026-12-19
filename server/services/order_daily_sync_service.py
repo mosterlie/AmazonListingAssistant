@@ -87,7 +87,26 @@ class OrderDailySyncService:
                     pass
             print(f"[OrderDailySync] {msg}", flush=True)
 
+        # auto_collect 由 adsAutoAna 自动采集流程调用: 它已在步骤 1-3 完成
+        # 第一套账号登录 + 同步登录态, 并在采集结束后统一退出, 这里不重复登录。
+        manage_login = trigger != "auto_collect"
+        login_started = False
         try:
+            if manage_login:
+                from server.services.sync_login_service import begin_sync_login
+                progress("⓪ 登录第一套账号并同步登录态…")
+                login_res = begin_sync_login(owner="daily", reuse=False)
+                summary["steps"]["login"] = {
+                    "ok": bool(login_res.get("ok")),
+                    "account": (login_res.get("account") or {}).get("name", ""),
+                    "message": str(login_res.get("message") or "")[:400],
+                }
+                progress(f"⓪ {login_res.get('message') or '登录态处理完成'}")
+                if not login_res.get("ok"):
+                    raise RuntimeError(
+                        f"登录第一套账号失败: {login_res.get('message') or '未知错误'}")
+                login_started = True
+
             # 1) 妙手同步 (与「自定义同步」一致: 8 个状态)
             progress(f"① 妙手同步近 {days} 天订单…")
             sync = OrderService.sync_orders(days=days, on_progress=progress,
@@ -184,6 +203,18 @@ class OrderDailySyncService:
             summary["traceback"] = traceback.format_exc()[-1200:]
             progress(f"同步失败: {summary['error']}")
         finally:
+            if manage_login and login_started:
+                try:
+                    from server.services.sync_login_service import end_sync_login
+                    lo = end_sync_login()
+                    summary["steps"]["logout"] = {
+                        "ok": bool(lo.get("ok")),
+                        "message": str(lo.get("message") or "")[:400],
+                    }
+                    progress(f"⓪ {lo.get('message') or '已退出登录'}")
+                except Exception as exc:        # noqa: BLE001
+                    summary["steps"]["logout"] = {"ok": False,
+                                                  "message": str(exc)[:200]}
             finished = datetime.now()
             summary["finished_at"] = finished.strftime("%Y-%m-%d %H:%M:%S")
             summary["duration_s"] = int((finished - started).total_seconds())
