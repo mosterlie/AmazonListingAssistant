@@ -83,9 +83,14 @@ async def lifespan(app: FastAPI):
     from server.services.mail_sync_scheduler import start_mail_sync_scheduler
 
     mail_sync_task = start_mail_sync_scheduler()
+    # 同端口合并广告分析服务 (adsAutoAna): 自动拉起内部服务并代理其页面/API/静态资源
+    from server.services.ads_integration import startup_ads_integration, shutdown_ads_integration
+    await startup_ads_integration(app)
     display_host = "127.0.0.1" if SERVER_HOST in ("0.0.0.0", "") else SERVER_HOST
     print(f"🚀 服务已就绪！访问地址: http://{display_host}:{SERVER_PORT}")
+    print(f"📊 广告分析平台(同端口): http://{display_host}:{SERVER_PORT}/adsauto/")
     yield
+    await shutdown_ads_integration()
     scheduler_task.cancel()
     dxm_scheduler_task.cancel()
     digest_scheduler_task.cancel()
@@ -577,6 +582,11 @@ def start_server():
     # reload=True 会使 Chrome 从 multiprocessing worker 派生时 sandbox 初始化失败
     # (退出码 21), 且代码热重载会中断运行中的任务; 生产固定关闭。
     uvicorn.run("server.app:app", host=SERVER_HOST, port=SERVER_PORT, reload=False)
+
+
+# 同端口广告分析服务反向代理 (纯 ASGI, 放在最外层: 命中广告路径直接转发, 不经过 ERP 中间件)
+from server.services.ads_integration import AdsAutoAnaProxyMiddleware  # noqa: E402
+app.add_middleware(AdsAutoAnaProxyMiddleware)
 
 
 if __name__ == "__main__":

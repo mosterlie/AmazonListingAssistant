@@ -3,19 +3,20 @@
 # 一键启停两个本地服务 (ERP 工作台 + 赛狐广告数据平台)
 #
 #   用法:
-#     ./start_services.sh            # 启动全部 (已运行则跳过)
+#     ./start_services.sh            # 启动统一服务 (已运行则跳过)
 #     ./start_services.sh start      # 同上
-#     ./start_services.sh stop       # 停止全部
-#     ./start_services.sh restart    # 重启全部
+#     ./start_services.sh stop       # 停止服务
+#     ./start_services.sh restart    # 重启服务
 #     ./start_services.sh status     # 查看状态
-#     ./start_services.sh logs erp   # 跟踪日志 (erp | ads)
+#     ./start_services.sh logs erp   # 跟踪日志 (erp | ads 均为同一份日志)
 #
-#   服务:
-#     erp  本目录 (browser_toolkit)            python -m server.app  :8000
-#     ads  ../adsAutoAna                       python run.py         :8320
+#   服务 (单端口对外):
+#     erp  本目录 (browser_toolkit)  python -m server.app  :8000
+#          已内置广告分析服务 adsAutoAna (../adsAutoAna), 通过 /adsauto/ 访问;
+#          其内部进程仅监听 127.0.0.1:8320, 由 ERP 启动时自动拉起/关闭, 无需单独启动。
 #
-#   日志: ~/Library/Logs/erp-services/<name>.log
-#    PID : ~/Library/Logs/erp-services/pids/<name>.pid
+#   日志: ~/Library/Logs/erp-services/erp.log (含内置广告服务输出)
+#   PID : ~/Library/Logs/erp-services/pids/erp.pid
 # ============================================================================
 set -uo pipefail
 
@@ -135,13 +136,14 @@ status_one() {
 }
 
 start_all() {
+  # 广告分析服务 (adsAutoAna) 由 ERP 启动时内置拉起并同端口代理, 不再单独启动
   start_one erp "$ERP_DIR" "$ERP_PORT" "$PYTHON" -m server.app
-  start_one ads "$ADS_DIR" "$ADS_PORT" "$PYTHON" run.py
 }
 
 stop_all() {
-  stop_one ads "$ADS_PORT"
+  # 先停 ERP (触发其关闭内置广告子进程), 再清理可能残留的 8320
   stop_one erp "$ERP_PORT"
+  stop_one ads "$ADS_PORT"
 }
 
 status_all() {
@@ -149,8 +151,8 @@ status_all() {
   echo " Python: $PYTHON"
   echo " 日志目录: $LOG_DIR"
   echo "──────────────────────────────────────────────────────────────────────"
-  status_one erp "$ERP_PORT" "http://127.0.0.1:$ERP_PORT"
-  status_one ads "$ADS_PORT" "http://127.0.0.1:$ADS_PORT"
+  status_one erp "$ERP_PORT" "http://127.0.0.1:$ERP_PORT  (广告平台: /adsauto/)"
+  status_one "ads(内置)" "$ADS_PORT" "http://127.0.0.1:$ADS_PORT (内部端口)"
   echo "──────────────────────────────────────────────────────────────────────"
 }
 
@@ -161,8 +163,7 @@ case "${1:-start}" in
   status)  status_all ;;
   logs)
     case "${2:-erp}" in
-      erp) tail -f "$LOG_DIR/erp.log" ;;
-      ads) tail -f "$LOG_DIR/ads.log" ;;
+      erp|ads) tail -f "$LOG_DIR/erp.log" ;;
       *)   echo "用法: $0 logs [erp|ads]" ;;
     esac ;;
   *)
