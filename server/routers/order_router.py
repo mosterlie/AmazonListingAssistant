@@ -668,6 +668,7 @@ class SupplementSchema(BaseModel):
     domestic_package_count: int = 0
     domestic_tracking_no: str = ""
     purchase_price: Optional[str] = None     # None=不修改; ""=清空
+    purchase_link: Optional[str] = None      # None=不修改; ""=清空
 
 
 class PurchasePriceSchema(BaseModel):
@@ -681,7 +682,7 @@ def update_order_supplement(order_id: int, payload: SupplementSchema,
     try:
         data = OrderService.update_supplement(
             order_id, payload.purchase_date, payload.domestic_package_count,
-            payload.domestic_tracking_no, payload.purchase_price)
+            payload.domestic_tracking_no, payload.purchase_price, payload.purchase_link)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"code": 0, "msg": "补录信息已保存", "data": data}

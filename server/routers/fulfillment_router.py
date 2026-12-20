@@ -352,6 +352,8 @@ def save_order_supplement(order_id: int, payload: dict = Body(...),
         domestic_tracking_no=str(payload.get("domestic_tracking_no") or ""),
         purchase_price=(None if "purchase_price" not in payload
                         else str(payload.get("purchase_price") or "")),
+        purchase_link=(None if "purchase_link" not in payload
+                       else str(payload.get("purchase_link") or "")),
     )
     return {"code": 0, "msg": "补录信息已保存", "data": data}
 

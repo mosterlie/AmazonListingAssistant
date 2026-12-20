@@ -2004,6 +2004,26 @@ function resetOrderFilters() {
 }
 
 /* ───────────── 详情 ───────────── */
+/* 采购链接: 点击复制 */
+function copyPurchaseLink(el) {
+  const txt = String((el && (el.dataset.link || el.innerText)) || "").trim();
+  if (!txt) return;
+  const done = () => showToast("已复制采购链接：" + txt, "success");
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(done).catch(() => fallbackCopyText(txt, done));
+  } else {
+    fallbackCopyText(txt, done);
+  }
+}
+function fallbackCopyText(txt, done) {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = txt; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select(); document.execCommand("copy");
+    document.body.removeChild(ta); done();
+  } catch (e) { showToast("复制失败，请手动复制", "error"); }
+}
+
 async function openOrderDetail(id) {
   if (FM_VARIANT && typeof openFmDetailModal === "function") return openFmDetailModal(id);
   const modal = document.getElementById("orderDetailModal");
@@ -2117,6 +2137,10 @@ async function openOrderDetail(id) {
           ${infoRow("国内包裹数", o.domestic_package_count ? String(o.domestic_package_count) : "")}
           ${infoRow("国内单号", o.domestic_tracking_no
         ? cnTrackingCell(o.domestic_tracking_no) : "")}
+          ${infoRow("采购链接", o.purchase_link
+        ? `<span data-link="${escapeHtml(o.purchase_link)}" title="点击复制采购链接"
+             style="cursor:pointer; color:#2563eb; word-break:break-all;"
+             onclick="copyPurchaseLink(this)">${escapeHtml(o.purchase_link)}</span>` : "")}
           ${infoRow("买家留言", escapeHtml(orderInfo.buyerMessage))}
           ${infoRow("备注", escapeHtml(orderInfo.appNote || orderInfo.sellerNote))}
         </div>
@@ -2654,6 +2678,8 @@ async function openOrderSupplement(orderId) {
   document.getElementById("supTrackingNo").value = "";   // 空着提交 → 后端按「待补录」记录
   const priceEl = document.getElementById("supPurchasePrice");
   if (priceEl) priceEl.value = "";
+  const linkEl0 = document.getElementById("supPurchaseLink");
+  if (linkEl0) linkEl0.value = "";
   const priceWrap = document.getElementById("supPriceWrap");
   if (priceWrap) priceWrap.style.display = "";   // 订单管理 / 履约工作台均支持采购价
   modal.style.display = "flex";
@@ -2668,6 +2694,8 @@ async function openOrderSupplement(orderId) {
       ? o.domestic_package_count : 1;
     document.getElementById("supTrackingNo").value = o.domestic_tracking_no || "";
     if (priceEl) priceEl.value = o.purchase_price || "";
+    const linkEl = document.getElementById("supPurchaseLink");
+    if (linkEl) linkEl.value = o.purchase_link || "";
   } catch (e) {
     if (e.message !== "未登录") showToast("加载失败: " + e.message, "error");
   }
@@ -2700,6 +2728,20 @@ function collectOrderSupplement() {
     return null;
   }
   payload.purchase_price = price;
+  const linkEl = document.getElementById("supPurchaseLink");
+  let link = linkEl ? String(linkEl.value || "").trim() : "";
+  if (link) {
+    // 兼容粘贴的分享文案: 提取其中第一个 http(s) 链接
+    const m = link.match(/https?:\/\/[^\s，,。;；、<>"']+/i);
+    if (m) link = m[0];
+    if (link.length > 2000) { showToast("采购链接过长（最多 2000 字符）", "error"); return null; }
+    if (!/^https?:\/\//i.test(link)) {
+      showToast("采购链接需以 http:// 或 https:// 开头", "error");
+      return null;
+    }
+    if (linkEl) linkEl.value = link;
+  }
+  payload.purchase_link = link;
   // 国内单号可不填: 不填按「待补录」记录 (后续发货文档回补会自动替换), 不再阻断提交
   if (!payload.domestic_tracking_no) payload.domestic_tracking_no = "待补录";
   return payload;
@@ -2838,7 +2880,7 @@ async function endSyncLogin() {
 }
 
 /* ───────── 订单同步详细进度日志 (滚动日志弹窗, 同广告分析采集任务日志) ───────── */
-const syncLogState = { taskId: "", timer: null, afterId: 0, logs: [], running: false };
+const syncLogState = { taskId: "", timer: null, afterId: 0, logs: [], running: false, startedAt: 0 };
 
 function syncLogModal() { return document.getElementById("orderSyncLogModal"); }
 
@@ -2856,6 +2898,7 @@ function ensureSyncLogModal() {
       </div>
       <button type="button" class="btn btn-outline btn-sm" data-synclog-close>关闭</button>
     </div>
+    <div data-synclog-banner style="display:none; margin:10px 16px 0; padding:12px 14px; border-radius:10px; text-align:center;"></div>
     <div style="padding:12px 16px;overflow:auto;">
       <div data-synclog-lines style="min-height:220px;max-height:52vh;overflow-y:auto;background:#0f172a;color:#d1fae5;border-radius:8px;padding:10px 12px;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;"></div>
     </div>
@@ -2887,8 +2930,19 @@ function renderSyncLogPanel() {
   const stick = !hasContent || (box.scrollHeight - box.scrollTop - box.clientHeight) <= 48;
   const prevTop = box.scrollTop;
   const logs = syncLogState.logs || [];
+  const lineHtml = (x) => {
+    const msg = String(x.message || "");
+    const ts = `<span style="color:#94a3b8;">[${escapeHtml(String(x.created_at || "").slice(11, 19))}]</span> `;
+    if (/同步任务完成/.test(msg)) {
+      return `<div style="margin:4px 0; padding:6px 8px; border-radius:6px; background:rgba(22,163,74,.28); color:#bbf7d0; font-weight:700;">${ts}${escapeHtml(msg)}</div>`;
+    }
+    if (/同步任务失败/.test(msg)) {
+      return `<div style="margin:4px 0; padding:6px 8px; border-radius:6px; background:rgba(220,38,38,.3); color:#fecaca; font-weight:700;">${ts}${escapeHtml(msg)}</div>`;
+    }
+    return `<div>${ts}${escapeHtml(msg)}</div>`;
+  };
   box.innerHTML = logs.length
-    ? logs.map((x) => `<div><span style="color:#94a3b8;">[${escapeHtml(String(x.created_at || "").slice(11, 19))}]</span> ${escapeHtml(x.message || "")}</div>`).join("")
+    ? logs.map(lineHtml).join("")
     : `<div style="color:#94a3b8;">等待同步日志…</div>`;
   box.dataset.ready = "1";
   box.scrollTop = stick ? box.scrollHeight : prevTop;
@@ -2928,8 +2982,11 @@ async function beginOrderSyncTask(trigger, label) {
   syncLogState.afterId = 0;
   syncLogState.logs = [];
   syncLogState.running = true;
+  syncLogState.startedAt = Date.now();
   const modal = ensureSyncLogModal();
   modal.style.display = "flex";
+  const bannerEl = modal.querySelector("[data-synclog-banner]");
+  if (bannerEl) { bannerEl.style.display = "none"; bannerEl.innerHTML = ""; }
   const titleEl = modal.querySelector("[data-synclog-title]");
   if (titleEl) titleEl.textContent = label || "订单同步进度";
   setSyncLogStatus("⏳ 正在启动同步任务…");
@@ -2967,6 +3024,36 @@ async function finishOrderSyncTask(ok, message) {
   }
   syncLogState.running = false;
   setSyncLogStatus((ok ? "✅ " : "❌ ") + (message || (ok ? "同步完成" : "同步失败")));
+  showSyncDoneBanner(ok, message);
+}
+
+/* 执行完成: 弹窗内醒目横幅 (成功绿 / 失败红 + 耗时) */
+function showSyncDoneBanner(ok, message) {
+  const modal = syncLogModal();
+  if (!modal) return;
+  const banner = modal.querySelector("[data-synclog-banner]");
+  const statusEl = modal.querySelector("[data-synclog-status]");
+  if (statusEl) {
+    statusEl.style.cssText = "font-size:0.86rem; font-weight:700; margin-top:2px; " +
+      (ok ? "color:#15803d;" : "color:#b91c1c;");
+  }
+  if (!banner) return;
+  const durMs = syncLogState.startedAt ? (Date.now() - syncLogState.startedAt) : 0;
+  const dur = durMs > 0
+    ? (durMs >= 60000 ? `${Math.floor(durMs / 60000)}分${Math.round((durMs % 60000) / 1000)}秒` : `${(durMs / 1000).toFixed(1)}秒`)
+    : "";
+  const title = ok ? "✅ 同步任务已完成" : "❌ 同步任务失败";
+  const detail = message || (ok ? "全部步骤执行完毕" : "请查看下方日志定位原因");
+  banner.style.display = "block";
+  banner.style.background = ok ? "#dcfce7" : "#fee2e2";
+  banner.style.border = ok ? "2px solid #16a34a" : "2px solid #dc2626";
+  banner.style.color = ok ? "#14532d" : "#7f1d1d";
+  banner.innerHTML = `
+    <div style="font-size:1.15rem; font-weight:800; letter-spacing:0.5px;">${title}</div>
+    <div style="margin-top:4px; font-size:0.84rem; font-weight:600; word-break:break-word;">${escapeHtml(detail)}</div>
+    ${dur ? `<div style="margin-top:4px; font-size:0.74rem; opacity:0.75;">耗时 ${dur}</div>` : ""}`;
+  const logs = modal.querySelector("[data-synclog-lines]");
+  if (logs) logs.scrollTop = logs.scrollHeight;
 }
 
 /* 执行同步各步骤 (妙手 → 履约落库 → 轨迹 → 登记 → 邮件), 进度写入任务日志 */

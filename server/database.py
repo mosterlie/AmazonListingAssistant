@@ -161,6 +161,15 @@ def init_db():
             cursor.execute(f"ALTER TABLE llm_call_logs ADD COLUMN {col_def};")
 
 
+    # 0.0.2 类目下拉选项日文→中文翻译缓存 (全站唯一标签只翻译一次)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS label_translations (
+        source_text TEXT PRIMARY KEY,
+        zh_text TEXT NOT NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    """)
+
     # 0.1 SKU 与 EAN 对应流水映射表 (每新增一个 SKU+EAN 自动新增一条)
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS sku_ean_mappings (
@@ -846,6 +855,8 @@ def init_db():
         ("domestic_tracking_no TEXT DEFAULT ''", "domestic_tracking_no"),
         # 采购价 (可选): 列表内联编辑与补录弹窗共用同一字段
         ("purchase_price TEXT DEFAULT ''", "purchase_price"),
+        # 采购链接 (可选): 补录录入, 详情展示可点击复制
+        ("purchase_link TEXT DEFAULT ''", "purchase_link"),
     ]:
         if col_name not in existing_order_cols:
             cursor.execute(f"ALTER TABLE miaoshou_orders ADD COLUMN {col_def};")
@@ -1047,6 +1058,8 @@ def init_db():
         ("domestic_tracking_no TEXT DEFAULT ''", "domestic_tracking_no"),
         # 采购价 (可选): 工作台列表内联编辑与补录弹窗共用同一字段
         ("purchase_price TEXT DEFAULT ''", "purchase_price"),
+        # 采购链接 (可选): 补录录入, 详情展示可点击复制
+        ("purchase_link TEXT DEFAULT ''", "purchase_link"),
         # 原始报文 (收货人/备注等), 复制整行时使用, 保证履约模块自持数据
         ("raw_json TEXT DEFAULT '{}'", "raw_json"),
         # 在线发货文档登记情况: -1 未判定 / 1 已登记 / 0 未在线登记 / 2 在线缺信息 (仅运单未上网的订单会判定)

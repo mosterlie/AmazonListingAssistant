@@ -521,7 +521,8 @@ class FulfillmentService:
         try:
             row = conn.execute("""
                 SELECT id, order_sn, purchase_date, domestic_package_count,
-                       domestic_tracking_no, IFNULL(purchase_price, '') AS purchase_price
+                       domestic_tracking_no, IFNULL(purchase_price, '') AS purchase_price,
+                       IFNULL(purchase_link, '') AS purchase_link
                 FROM fm_orders WHERE id = ?
             """, (order_id,)).fetchone()
         finally:
@@ -534,24 +535,38 @@ class FulfillmentService:
     def save_order_supplement(order_id: int, purchase_date: str = "",
                               domestic_package_count: int = 0,
                               domestic_tracking_no: str = "",
-                              purchase_price: Optional[str] = None) -> Dict[str, Any]:
-        """补录信息; purchase_price: None=不修改, ""=清空, 数字串=保存"""
+                              purchase_price: Optional[str] = None,
+                              purchase_link: Optional[str] = None) -> Dict[str, Any]:
+        """补录信息; purchase_price: None=不修改, ""=清空, 数字串=保存; purchase_link: None=不修改"""
         tracking = _clean(domestic_tracking_no, 200)
         # 「待补录」允许保存 (人工标记补录已完成但暂无单号, 后续文档回补会自动覆盖);
         # 其它占位文本仍拒绝, 避免复制出去被当成真实单号
         if tracking in ("待补充", "待定", "待填", "暂无", "无"):
             raise HTTPException(status_code=400, detail="国内单号请填写真实单号或「待补录」")
         price = None if purchase_price is None else _norm_purchase_price(purchase_price)
+        link = None
+        if purchase_link is not None:
+            raw = str(purchase_link or "").strip()
+            if raw:
+                # 兼容直接粘贴的分享文案: 提取其中第一个 http(s) 链接
+                m = re.search(r"https?://[^\s，,。;；、<>\"']+", raw, re.I)
+                link = m.group(0) if m else raw
+                if len(link) > 2000:
+                    raise HTTPException(status_code=400, detail="采购链接过长（最多 2000 字符）")
+                if not re.match(r"^https?://", link, re.I):
+                    raise HTTPException(status_code=400, detail="采购链接需以 http:// 或 https:// 开头")
+            else:
+                link = ""
         conn = get_db_connection()
         try:
-            if price is None:
+            if price is None and link is None:
                 cur = conn.execute("""
                     UPDATE fm_orders SET purchase_date = ?, domestic_package_count = ?,
                         domestic_tracking_no = ?, updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                 """, (_clean(purchase_date, 40), int(domestic_package_count or 0),
                       tracking, order_id))
-            else:
+            elif link is None:
                 cur = conn.execute("""
                     UPDATE fm_orders SET purchase_date = ?, domestic_package_count = ?,
                         domestic_tracking_no = ?, purchase_price = ?,
@@ -559,6 +574,22 @@ class FulfillmentService:
                     WHERE id = ?
                 """, (_clean(purchase_date, 40), int(domestic_package_count or 0),
                       tracking, price, order_id))
+            elif price is None:
+                cur = conn.execute("""
+                    UPDATE fm_orders SET purchase_date = ?, domestic_package_count = ?,
+                        domestic_tracking_no = ?, purchase_link = ?,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                """, (_clean(purchase_date, 40), int(domestic_package_count or 0),
+                      tracking, link, order_id))
+            else:
+                cur = conn.execute("""
+                    UPDATE fm_orders SET purchase_date = ?, domestic_package_count = ?,
+                        domestic_tracking_no = ?, purchase_price = ?, purchase_link = ?,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                """, (_clean(purchase_date, 40), int(domestic_package_count or 0),
+                      tracking, price, link, order_id))
             conn.commit()
             if not cur.rowcount:
                 raise HTTPException(status_code=404, detail="履约订单不存在")

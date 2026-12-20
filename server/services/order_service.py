@@ -510,7 +510,8 @@ class OrderService:
     def update_supplement(order_id: int, purchase_date: str = "",
                           domestic_package_count: int = 0,
                           domestic_tracking_no: str = "",
-                          purchase_price: Optional[str] = None) -> Dict[str, Any]:
+                          purchase_price: Optional[str] = None,
+                          purchase_link: Optional[str] = None) -> Dict[str, Any]:
         """补录信息: 采购日期 / 国内包裹数量 / 国内单号 / 采购价 (人工录入, 同步不覆盖)
 
         purchase_price: None=不修改; ""=清空; 数字字符串=保存
@@ -537,32 +538,50 @@ class OrderService:
         if tracking != "待补录" and not re.fullmatch(r"[A-Za-z0-9,\-_/;]+", tracking):
             raise ValueError("国内单号仅支持字母、数字及 , - _ / ;")
 
+        link_val = None
+        if purchase_link is not None:
+            raw = str(purchase_link or "").strip()
+            if raw:
+                m = re.search(r"https?://[^\s，,。;；、<>\"']+", raw, re.I)
+                link_val = m.group(0) if m else raw
+                if len(link_val) > 2000:
+                    raise ValueError("采购链接过长（最多 2000 字符）")
+                if not re.match(r"^https?://", link_val, re.I):
+                    raise ValueError("采购链接需以 http:// 或 https:// 开头")
+            else:
+                link_val = ""
         conn = get_db_connection()
         try:
             row = conn.execute("SELECT id FROM miaoshou_orders WHERE id = ?",
                                (int(order_id),)).fetchone()
             if not row:
                 raise ValueError("订单不存在")
-            if purchase_price is None:
+            if price_val_none := (purchase_price is None):
                 conn.execute(
                     "UPDATE miaoshou_orders SET purchase_date = ?, domestic_package_count = ?, "
-                    "domestic_tracking_no = ?, updated_at = ? WHERE id = ?",
-                    (date_str, count, tracking, _now_local(), int(order_id)))
-                price_val = conn.execute(
-                    "SELECT IFNULL(purchase_price,'') p FROM miaoshou_orders WHERE id = ?",
-                    (int(order_id),)).fetchone()["p"]
+                    "domestic_tracking_no = ?, purchase_link = COALESCE(?, purchase_link), "
+                    "updated_at = ? WHERE id = ?",
+                    (date_str, count, tracking, link_val, _now_local(), int(order_id)))
+                cur = conn.execute(
+                    "SELECT IFNULL(purchase_price,'') p, IFNULL(purchase_link,'') l "
+                    "FROM miaoshou_orders WHERE id = ?", (int(order_id),)).fetchone()
+                price_val, link_final = cur["p"], cur["l"]
             else:
                 price_val = _norm_purchase_price(purchase_price)
                 conn.execute(
                     "UPDATE miaoshou_orders SET purchase_date = ?, domestic_package_count = ?, "
-                    "domestic_tracking_no = ?, purchase_price = ?, updated_at = ? WHERE id = ?",
-                    (date_str, count, tracking, price_val, _now_local(), int(order_id)))
+                    "domestic_tracking_no = ?, purchase_price = ?, "
+                    "purchase_link = COALESCE(?, purchase_link), updated_at = ? WHERE id = ?",
+                    (date_str, count, tracking, price_val, link_val, _now_local(), int(order_id)))
+                link_final = link_val if link_val is not None else conn.execute(
+                    "SELECT IFNULL(purchase_link,'') l FROM miaoshou_orders WHERE id = ?",
+                    (int(order_id),)).fetchone()["l"]
             conn.commit()
         finally:
             conn.close()
         return {"id": int(order_id), "purchase_date": date_str,
                 "domestic_package_count": count, "domestic_tracking_no": tracking,
-                "purchase_price": price_val}
+                "purchase_price": price_val, "purchase_link": link_final}
 
     @staticmethod
     def update_purchase_price(order_id: int, purchase_price: str = "") -> Dict[str, Any]:

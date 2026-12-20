@@ -503,6 +503,12 @@
             style="margin-top:3px; padding:5px 8px; font-size:0.8rem;"
             placeholder="待补录（不填则默认记为待补录）">
         </label>
+        <label style="grid-column:1 / -1; font-size:0.78rem; color:#334155;">
+          采购链接 <span style="color:#94a3b8; font-size:0.7rem;">(选填)</span>
+          <input type="text" id="supPurchaseLink" class="form-input"
+            style="margin-top:3px; padding:5px 8px; font-size:0.8rem;"
+            placeholder="https://item.taobao.com/item.htm?id=...">
+        </label>
       </div>
       <div id="fmSupMaterials" class="fm-sup-mat"></div>
     </div>
@@ -749,5 +755,5 @@
   window.FM_CAN_DELETE = hasPerm('fulfillment:delete');
 </script>
 <script src="/static/js/orders.js?v=20261219_synclatest1"></script>
-<script src="/static/js/fulfillment_workspace.js?v=20261217_fm73"></script>
+<script src="/static/js/fulfillment_workspace.js?v=20261217_fm74"></script>
 {% endblock %}
