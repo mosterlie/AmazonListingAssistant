@@ -2004,16 +2004,38 @@ function resetOrderFilters() {
 }
 
 /* ───────────── 详情 ───────────── */
-/* 采购链接: 点击复制 */
+/* 采购链接: 点击复制（供右侧复制按钮调用） */
 function copyPurchaseLink(el) {
   const txt = String((el && (el.dataset.link || el.innerText)) || "").trim();
   if (!txt) return;
-  const done = () => showToast("已复制采购链接：" + txt, "success");
+  const shortTxt = txt.length > 60 ? txt.slice(0, 60) + "…" : txt;
+  const done = () => showToast("已复制采购链接：" + shortTxt, "success");
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(txt).then(done).catch(() => fallbackCopyText(txt, done));
   } else {
     fallbackCopyText(txt, done);
   }
+}
+
+/* 采购链接展示: 仅显示部分（超出省略），点击链接直接新窗口打开，右侧带复制按钮 */
+function purchaseLinkCell(link, escFn) {
+  const url = String(link || "").trim();
+  if (!url) return "";
+  const esc = typeof escFn === "function" ? escFn : escapeHtml;
+  const safeUrl = esc(url);
+  const isValidHttp = /^https?:\/\//i.test(url);
+  const linkHtml = isValidHttp
+    ? `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" title="${safeUrl}"
+         onclick="event.stopPropagation();"
+         style="display:inline-block; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#2563eb; text-decoration:none; vertical-align:bottom; cursor:pointer;">${safeUrl}</a>`
+    : `<span title="${safeUrl}"
+         style="display:inline-block; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#64748b; vertical-align:bottom;">${safeUrl}</span>`;
+  return `<span style="display:inline-flex; align-items:center; justify-content:flex-end; gap:6px; max-width:100%; min-width:0; flex-wrap:nowrap;">
+      ${linkHtml}
+      <button type="button" class="btn btn-outline btn-sm" data-link="${safeUrl}" title="复制完整采购链接"
+        onclick="event.stopPropagation(); copyPurchaseLink(this)"
+        style="flex-shrink:0; padding:1px 7px; font-size:0.7rem; line-height:1.4; white-space:nowrap;">📋 复制</button>
+    </span>`;
 }
 function fallbackCopyText(txt, done) {
   try {
@@ -2137,10 +2159,7 @@ async function openOrderDetail(id) {
           ${infoRow("国内包裹数", o.domestic_package_count ? String(o.domestic_package_count) : "")}
           ${infoRow("国内单号", o.domestic_tracking_no
         ? cnTrackingCell(o.domestic_tracking_no) : "")}
-          ${infoRow("采购链接", o.purchase_link
-        ? `<span data-link="${escapeHtml(o.purchase_link)}" title="点击复制采购链接"
-             style="cursor:pointer; color:#2563eb; word-break:break-all;"
-             onclick="copyPurchaseLink(this)">${escapeHtml(o.purchase_link)}</span>` : "")}
+          ${infoRow("采购链接", purchaseLinkCell(o.purchase_link, escapeHtml))}
           ${infoRow("买家留言", escapeHtml(orderInfo.buyerMessage))}
           ${infoRow("备注", escapeHtml(orderInfo.appNote || orderInfo.sellerNote))}
         </div>

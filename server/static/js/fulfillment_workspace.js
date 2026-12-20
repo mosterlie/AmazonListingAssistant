@@ -895,10 +895,7 @@
         ? (typeof cnTrackingCell === "function"
           ? cnTrackingCell(o.domestic_tracking_no) : esc(o.domestic_tracking_no))
         : "")}
-            ${kv("采购链接", o.purchase_link
-        ? `<span data-link="${esc(o.purchase_link)}" title="点击复制采购链接"
-             style="cursor:pointer; color:#2563eb; word-break:break-all;"
-             onclick="copyPurchaseLink(this)">${esc(o.purchase_link)}</span>` : "")}
+            ${kv("采购链接", purchaseLinkCell(o.purchase_link, esc))}
           </div>
         </div>
         <div style="margin-top:16px;">
