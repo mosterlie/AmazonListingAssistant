@@ -53,7 +53,9 @@ body {
 }
 
 .nav-container {
-  max-width: 1760px;
+  /* 宽屏铺满, 充分利用大屏横向空间 */
+  width: 100%;
+  max-width: none;
   margin: 0 auto;
   padding: 0 28px;
   height: 64px;
@@ -182,7 +184,9 @@ body {
 
 /* Layout */
 .main-wrapper {
-  max-width: 1760px;
+  /* 宽屏铺满, 充分利用大屏横向空间 */
+  width: 100%;
+  max-width: none;
   margin: 24px auto 60px;
   padding: 0 28px;
 }
