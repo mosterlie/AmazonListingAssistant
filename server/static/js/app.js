@@ -225,6 +225,9 @@ async function onStoreAccountChanged() {
       }
       if (modelNameInp) modelNameInp.value = result.data.model_name || (brandName ? `${brandName}1` : "");
       if (modelNumInp && !modelNumInp.value) modelNumInp.value = result.data.model_number || brandName;
+      // 同步类目属性「型号名称(モデル名) / 型号(品番・型番)」默认值 (仅当未被用户手动修改时)
+      syncCategoryModelNameDefault();
+      syncCategoryModelNumberDefault();
     }
   } catch (e) {
     console.error("获取自动序列号异常:", e);
@@ -1379,7 +1382,10 @@ function renderMatrixTable() {
  * 自动计算并同步：将变体明细表中体积 (长x宽x高) 最大的 SKU 尺寸与重量填入产品包装属性
  */
 function syncPackageDimFromMaxVolumeSku() {
-  if (!state.variations || state.variations.length === 0) return;
+  if (!state.variations || state.variations.length === 0) {
+    syncCategoryDimensionDefaults();
+    return;
+  }
 
   let maxVol = -1;
   let maxVar = null;
@@ -1414,6 +1420,8 @@ function syncPackageDimFromMaxVolumeSku() {
       pkgWeightInp.value = maxVar.weight;
     }
   }
+  // 商品尺寸区块默认值同步 (多变体取最小尺寸)
+  syncCategoryDimensionDefaults();
 }
 
 // ============================================================================
@@ -2567,6 +2575,62 @@ async function autoGenerateBullets(title) {
   }
 }
 
+/**
+ * 描述信息「⚡ 自动生成」按钮:
+ * 1. 复用「✨ 生成提示词」按钮同一份提示词 (fetchBulletsPrompt → /api/products/ai-prompt)
+ * 2. 后端用该提示词调用 WorkBuddy 大模型生成 5 条日文五点描述，并逐条翻译成中文
+ * 3. 回填商品描述、五点描述输入框与中文翻译参考栏；生成期间禁止保存
+ */
+async function autoGenerateBulletsWorkBuddy() {
+  const title = (document.getElementById("titleInput")?.value || "").trim();
+  if (!title) {
+    showToast("请先填写产品标题，再使用自动生成！", "error");
+    return;
+  }
+  const btn = document.getElementById("autoGenerateBulletsBtn");
+  if (btn && btn.disabled) return;
+
+  // 使用「生成提示词」按钮同款提示词
+  const promptText = await fetchBulletsPrompt();
+  if (!promptText) return;
+
+  const originalText = btn ? btn.textContent : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⏳ 生成中...";
+  }
+  aiPendingCount += 1;
+  refreshSaveButtonLockState();
+  try {
+    const res = await fetch("/api/products/generate-bullets-auto", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title, prompt: promptText })
+    });
+    const result = await res.json();
+    const bullets = Array.isArray(result.data?.bullets) ? result.data.bullets : [];
+    if (result.code !== 0 || bullets.length === 0) {
+      showToast(`自动生成失败: ${result.detail || result.msg || "未知错误"}`, "error");
+      return;
+    }
+    const chinese = Array.isArray(result.data?.chinese_translations) ? result.data.chinese_translations : [];
+
+    const descInp = document.getElementById("descriptionInput");
+    if (descInp) descInp.value = bullets.map((b, i) => `${i + 1}. ${b}`).join("\n");
+    populateBulletPoints(bullets, chinese);
+    showToast(`🎉 已自动生成 ${bullets.length} 条五点描述，并逐条翻译成中文！`);
+  } catch (err) {
+    showToast(`自动生成异常: ${err.message}`, "error");
+  } finally {
+    aiPendingCount = Math.max(0, aiPendingCount - 1);
+    refreshSaveButtonLockState();
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = originalText;
+    }
+  }
+}
+
 function scheduleAutoTranslateTitle() {
   const title = document.getElementById("titleInput")?.value.trim() || "";
   if (!title || title === lastAutoTranslatedTitle) return;
@@ -2700,6 +2764,12 @@ function initAiPromptAssistant() {
     });
   }
 
+  // ⚡ 自动生成按钮: 用同一份提示词调用 WorkBuddy 生成 5 点描述并逐条翻译中文
+  const autoGenBtn = document.getElementById("autoGenerateBulletsBtn");
+  if (autoGenBtn) {
+    autoGenBtn.addEventListener("click", autoGenerateBulletsWorkBuddy);
+  }
+
   // 跳转 DeepSeek 按钮 (仅复制提示词 + 打开 DeepSeek 页面, 不做自动回填)
   const jumpOnlyBtn = document.getElementById("jumpDeepSeekOnlyBtn");
   if (jumpOnlyBtn) {
@@ -2752,6 +2822,326 @@ function fallbackCopyText(text, notify = true) {
   document.body.removeChild(textArea);
 }
 
+// ══════════════════════════════════════════════════════════════════════
+// 变体明细表格区域「智能解析 SKU 尺寸」弹框
+// 输入聊天记录文本 / 图片 → WorkBuddy 解析各 SKU 商品尺寸与打包后尺寸
+// ══════════════════════════════════════════════════════════════════════
+const skuSpecParseState = {
+  files: [],          // [{ id, file, url }]
+  parsing: false,
+  lastResult: null
+};
+let skuSpecParseSeq = 0;
+
+function setSkuSpecParseStatus(text, color, bg) {
+  const el = document.getElementById("skuSpecParseStatus");
+  if (!el) return;
+  if (!text) {
+    el.style.display = "none";
+    el.textContent = "";
+    return;
+  }
+  el.style.display = "block";
+  el.textContent = text;
+  el.style.color = color || "#475569";
+  el.style.background = bg || "#f8fafc";
+  el.style.border = "1px solid " + (bg === "#fef2f2" ? "#fecaca" : (bg === "#ecfdf5" ? "#a7f3d0" : "#e2e8f0"));
+}
+
+function addSkuSpecParseFiles(fileList) {
+  const incoming = Array.from(fileList || []);
+  const MAX_COUNT = 6;
+  const MAX_SIZE = 8 * 1024 * 1024;
+  for (const file of incoming) {
+    if (!file) continue;
+    if (!String(file.type || "").startsWith("image/")) {
+      showToast(`「${file.name || "文件"}」不是图片，已跳过`, "error");
+      continue;
+    }
+    if (file.size > MAX_SIZE) {
+      showToast(`图片「${file.name || "image"}」超过 8MB 上限，已跳过`, "error");
+      continue;
+    }
+    if (skuSpecParseState.files.length >= MAX_COUNT) {
+      showToast(`最多上传 ${MAX_COUNT} 张图片，已跳过「${file.name || "image"}」`, "error");
+      break;
+    }
+    let url = "";
+    try { url = URL.createObjectURL(file); } catch (e) { url = ""; }
+    skuSpecParseState.files.push({ id: ++skuSpecParseSeq, file, url });
+  }
+  renderSkuSpecParseFiles();
+}
+
+function removeSkuSpecParseFile(id) {
+  const idx = skuSpecParseState.files.findIndex(x => x.id === id);
+  if (idx < 0) return;
+  const [removed] = skuSpecParseState.files.splice(idx, 1);
+  if (removed && removed.url) {
+    try { URL.revokeObjectURL(removed.url); } catch (e) {}
+  }
+  renderSkuSpecParseFiles();
+}
+
+function renderSkuSpecParseFiles() {
+  const wrap = document.getElementById("skuSpecParseFileList");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  skuSpecParseState.files.forEach(item => {
+    const chip = document.createElement("div");
+    chip.style.cssText = "display:inline-flex; align-items:center; gap:6px; padding:4px 8px; border:1px solid #e2e8f0; border-radius:6px; background:#f8fafc; font-size:0.75rem; color:#334155;";
+    if (item.url) {
+      const img = document.createElement("img");
+      img.src = item.url;
+      img.alt = item.file.name || "image";
+      img.style.cssText = "width:34px; height:34px; object-fit:cover; border-radius:4px; border:1px solid #e2e8f0;";
+      chip.appendChild(img);
+    }
+    const name = document.createElement("span");
+    name.textContent = `${item.file.name || "截图"}（${(item.file.size / 1024).toFixed(0)}KB）`;
+    name.style.cssText = "max-width:170px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;";
+    chip.appendChild(name);
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.textContent = "✕";
+    rm.title = "移除该图片";
+    rm.style.cssText = "border:none; background:none; color:#ef4444; cursor:pointer; font-size:0.85rem; padding:0 2px;";
+    rm.addEventListener("click", () => removeSkuSpecParseFile(item.id));
+    chip.appendChild(rm);
+    wrap.appendChild(chip);
+  });
+}
+
+function resetSkuSpecParseResult() {
+  skuSpecParseState.lastResult = null;
+  const resultEl = document.getElementById("skuSpecParseResult");
+  if (resultEl) {
+    resultEl.style.display = "none";
+    resultEl.innerHTML = "";
+  }
+  const copyBtn = document.getElementById("skuSpecParseCopyBtn");
+  if (copyBtn) copyBtn.style.display = "none";
+  setSkuSpecParseStatus("");
+}
+
+function openSkuSpecParseModal() {
+  const modal = document.getElementById("skuSpecParseModal");
+  if (!modal) return;
+  resetSkuSpecParseResult();
+  modal.style.display = "flex";
+  setTimeout(() => document.getElementById("skuSpecParseText")?.focus(), 50);
+}
+
+function closeSkuSpecParseModal() {
+  const modal = document.getElementById("skuSpecParseModal");
+  if (modal) modal.style.display = "none";
+}
+
+function skuSpecFmtNum(v, unit) {
+  if (v === null || v === undefined || v === "") return "-";
+  const num = Number(v);
+  if (!isFinite(num)) return "-";
+  const text = Number.isInteger(num) ? String(num) : String(Number(num.toFixed(3)));
+  return unit ? `${text} ${unit}` : text;
+}
+
+function skuSpecDimsText(dims) {
+  if (!dims) return "-";
+  const parts = [
+    skuSpecFmtNum(dims.length_cm),
+    skuSpecFmtNum(dims.width_cm),
+    skuSpecFmtNum(dims.height_cm)
+  ];
+  return parts.every(p => p === "-") ? "-" : `${parts.join(" × ")} cm`;
+}
+
+function renderSkuSpecParseResult(data) {
+  const resultEl = document.getElementById("skuSpecParseResult");
+  if (!resultEl) return;
+  resultEl.innerHTML = "";
+  resultEl.style.display = "block";
+  const items = Array.isArray(data?.items) ? data.items : [];
+  const notes = Array.isArray(data?.notes) ? data.notes : [];
+
+  const summary = document.createElement("div");
+  summary.style.cssText = "font-size:0.82rem; font-weight:700; color:#0f766e; margin-bottom:8px;";
+  summary.textContent = `解析成功：共识别 ${items.length} 个 SKU`;
+  resultEl.appendChild(summary);
+
+  const tableWrap = document.createElement("div");
+  tableWrap.style.cssText = "overflow-x:auto; border:1px solid #e2e8f0; border-radius:8px;";
+  const table = document.createElement("table");
+  table.className = "matrix-table matrix-center";
+  table.style.cssText = "width:100%; min-width:760px; font-size:0.78rem;";
+  const thead = document.createElement("thead");
+  thead.innerHTML = `<tr>
+    <th style="text-align:left; min-width:110px;">SKU</th>
+    <th>商品尺寸<br><span style="font-weight:400; color:#64748b;">长 × 宽 × 高 (cm)</span></th>
+    <th>商品重量<br><span style="font-weight:400; color:#64748b;">(kg)</span></th>
+    <th>打包后尺寸<br><span style="font-weight:400; color:#64748b;">长 × 宽 × 高 (cm)</span></th>
+    <th>打包后重量<br><span style="font-weight:400; color:#64748b;">(kg)</span></th>
+  </tr>`;
+  table.appendChild(thead);
+  const tbody = document.createElement("tbody");
+  items.forEach(it => {
+    const prod = it.product || {};
+    const pack = it.package || {};
+    const tr = document.createElement("tr");
+    const cells = [
+      { text: it.sku || "-", css: "text-align:left; font-family:monospace; font-weight:600; color:#0f172a;" },
+      { text: skuSpecDimsText(prod) },
+      { text: skuSpecFmtNum(prod.weight_kg, "kg") },
+      { text: skuSpecDimsText(pack) },
+      { text: skuSpecFmtNum(pack.weight_kg, "kg") }
+    ];
+    cells.forEach(c => {
+      const td = document.createElement("td");
+      td.textContent = c.text;
+      if (c.css) td.style.cssText = c.css;
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+  tableWrap.appendChild(table);
+  resultEl.appendChild(tableWrap);
+
+  if (notes.length) {
+    const noteBox = document.createElement("div");
+    noteBox.style.cssText = "margin-top:10px; padding:8px 10px; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; font-size:0.78rem; color:#92400e;";
+    const noteTitle = document.createElement("div");
+    noteTitle.style.fontWeight = "700";
+    noteTitle.textContent = "补充说明";
+    noteBox.appendChild(noteTitle);
+    const ul = document.createElement("ul");
+    ul.style.cssText = "margin:4px 0 0 18px; padding:0;";
+    notes.forEach(n => {
+      const li = document.createElement("li");
+      li.textContent = n;
+      ul.appendChild(li);
+    });
+    noteBox.appendChild(ul);
+    resultEl.appendChild(noteBox);
+  }
+  const copyBtn = document.getElementById("skuSpecParseCopyBtn");
+  if (copyBtn) copyBtn.style.display = "inline-block";
+}
+
+async function runSkuSpecParse() {
+  if (skuSpecParseState.parsing) return;
+  const textEl = document.getElementById("skuSpecParseText");
+  const text = (textEl?.value || "").trim();
+  const files = skuSpecParseState.files.slice();
+  if (!text && !files.length) {
+    showToast("请粘贴聊天记录文本或上传图片后再解析！", "error");
+    return;
+  }
+  const runBtn = document.getElementById("skuSpecParseRunBtn");
+  const origText = runBtn ? runBtn.textContent : "";
+  skuSpecParseState.parsing = true;
+  if (runBtn) {
+    runBtn.disabled = true;
+    runBtn.textContent = "⏳ 解析中...";
+  }
+  const resultEl = document.getElementById("skuSpecParseResult");
+  if (resultEl) {
+    resultEl.style.display = "none";
+    resultEl.innerHTML = "";
+  }
+  const copyBtn = document.getElementById("skuSpecParseCopyBtn");
+  if (copyBtn) copyBtn.style.display = "none";
+  const sourceDesc = [
+    files.length ? `图片 ${files.length} 张` : "",
+    text ? "文本" : ""
+  ].filter(Boolean).join(" + ");
+  setSkuSpecParseStatus(`🤖 正在调用 WorkBuddy 解析（${sourceDesc}）…`, "#1d4ed8", "#eff6ff");
+
+  try {
+    const formData = new FormData();
+    if (text) formData.append("text", text);
+    files.forEach((item, idx) => {
+      formData.append("images", item.file, item.file.name || `image_${idx + 1}.png`);
+    });
+    const res = await fetch("/api/products/parse-sku-specs", { method: "POST", body: formData });
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok || result.code !== 0 || !result.data) {
+      const detail = result.detail || result.msg || `HTTP ${res.status}`;
+      setSkuSpecParseStatus(`❌ 解析失败：${detail}`, "#b91c1c", "#fef2f2");
+      showToast(`解析失败: ${detail}`, "error");
+      return;
+    }
+    skuSpecParseState.lastResult = result.data;
+    renderSkuSpecParseResult(result.data);
+    setSkuSpecParseStatus(`✅ 解析完成，共识别 ${(result.data.items || []).length} 个 SKU`, "#15803d", "#ecfdf5");
+  } catch (err) {
+    setSkuSpecParseStatus(`❌ 解析异常：${err.message}`, "#b91c1c", "#fef2f2");
+    showToast(`解析异常: ${err.message}`, "error");
+  } finally {
+    skuSpecParseState.parsing = false;
+    if (runBtn) {
+      runBtn.disabled = false;
+      runBtn.textContent = origText;
+    }
+  }
+}
+
+/** 捕获弹框内 Ctrl+V / ⌘+V 粘贴的剪贴板图片（无需点击上传） */
+function handleSkuSpecParsePaste(e) {
+  const modal = document.getElementById("skuSpecParseModal");
+  if (!modal || modal.style.display === "none") return;
+  const cd = e.clipboardData;
+  const items = cd?.items || [];
+  const pastedFiles = [];
+  for (const item of items) {
+    if (item && item.kind === "file" && String(item.type || "").startsWith("image/")) {
+      const f = item.getAsFile();
+      if (f) pastedFiles.push(f);
+    }
+  }
+  if (!pastedFiles.length) return;
+  addSkuSpecParseFiles(pastedFiles);
+  let hasText = "";
+  try { hasText = (cd?.getData("text/plain") || "").trim(); } catch (err) { hasText = ""; }
+  // 纯图片粘贴阻止默认行为；若同时带文字且在文本框中则允许文字正常粘贴
+  if (!hasText) e.preventDefault();
+  showToast(`已粘贴 ${pastedFiles.length} 张图片到待解析列表`);
+}
+
+function initSkuSpecParseModal() {
+  const modal = document.getElementById("skuSpecParseModal");
+  if (!modal) return;
+  modal.addEventListener("click", e => { if (e.target === modal) closeSkuSpecParseModal(); });
+  document.getElementById("skuSpecParseCloseBtn")?.addEventListener("click", closeSkuSpecParseModal);
+
+  // 直接粘贴图片：在弹框任意位置（文本框 / 图片粘贴区）按 Ctrl+V / ⌘+V 均可粘贴
+  document.addEventListener("paste", handleSkuSpecParsePaste);
+
+  // 图片粘贴区：点击聚焦，聚焦时高亮边框提示可直接粘贴
+  const pasteZone = document.getElementById("skuSpecParsePasteZone");
+  if (pasteZone) {
+    pasteZone.addEventListener("click", e => {
+      if (e.target && e.target.closest && e.target.closest("button")) return;
+      pasteZone.focus();
+    });
+    pasteZone.addEventListener("focus", () => {
+      pasteZone.style.borderColor = "#2563eb";
+      pasteZone.style.backgroundColor = "#eff6ff";
+    });
+    pasteZone.addEventListener("blur", () => {
+      pasteZone.style.borderColor = "#cbd5e1";
+      pasteZone.style.backgroundColor = "#f8fafc";
+    });
+  }
+
+  document.getElementById("skuSpecParseRunBtn")?.addEventListener("click", runSkuSpecParse);
+  document.getElementById("skuSpecParseCopyBtn")?.addEventListener("click", () => {
+    const data = skuSpecParseState.lastResult;
+    if (!data) return;
+    const payload = { items: data.items || [], notes: data.notes || [] };
+    copyTextToClipboard(JSON.stringify(payload, null, 2), true);
+  });
+}
+
 
 // ============================================================================
 // Initialization
@@ -2772,6 +3162,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   initKeywordsManager();
   bindIdentifierToParentSku();
   initAiPromptAssistant();
+  initSkuSpecParseModal();
 
   if (editingProductId) {
     await loadProductForEdit(editingProductId);
@@ -2816,6 +3207,48 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (catInputEl) {
     catInputEl.addEventListener("change", scheduleCategoryAttrLoad);
     catInputEl.addEventListener("blur", scheduleCategoryAttrLoad);
+  }
+
+  // 产品属性「モデル名(型号名称)」变化时同步类目属性「型号名称」默认值
+  const modelNameInpEl = document.getElementById("modelNameInput");
+  if (modelNameInpEl) {
+    modelNameInpEl.addEventListener("input", syncCategoryModelNameDefault);
+    modelNameInpEl.addEventListener("change", syncCategoryModelNameDefault);
+  }
+  // 产品属性「品番・型番(型号)」变化时同步类目属性「型号」默认值
+  const modelNumInpEl = document.getElementById("modelNumberInput");
+  if (modelNumInpEl) {
+    modelNumInpEl.addEventListener("input", syncCategoryModelNumberDefault);
+    modelNumInpEl.addEventListener("change", syncCategoryModelNumberDefault);
+  }
+
+  // 标题变化(停顿 1.3s): 重新分析「材料/素材」默认材质 (仅字段为空或此前为自动填充时)
+  const titleInputForMaterial = document.getElementById("titleInput");
+  if (titleInputForMaterial) {
+    titleInputForMaterial.addEventListener("input", scheduleCategoryMaterialAutoFill);
+    titleInputForMaterial.addEventListener("change", scheduleCategoryMaterialAutoFill);
+  }
+
+  // 产品属性「品目寸法」(长宽高/单位) 变化时同步类目属性商品尺寸区块默认值
+  ["itemLengthInput", "itemWidthInput", "itemHeightInput", "itemDimUnitSelect"].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("input", syncCategoryDimensionDefaults);
+    el.addEventListener("change", syncCategoryDimensionDefaults);
+  });
+
+  // 类目属性输入/选择/勾选变化时即时刷新「未录入必填项」红框标识
+  const catAttrBodyForRequired = document.getElementById("categoryAttrBody");
+  if (catAttrBodyForRequired) {
+    catAttrBodyForRequired.addEventListener("input", refreshCategoryRequiredHighlights);
+    catAttrBodyForRequired.addEventListener("change", refreshCategoryRequiredHighlights);
+    catAttrBodyForRequired.addEventListener("click", e => {
+      const t = e.target;
+      if (!t || !t.closest) return;
+      if (t.closest(".cat-multi-add-btn") || t.closest(".cat-multi-option-item")) {
+        setTimeout(refreshCategoryRequiredHighlights, 0);
+      }
+    });
   }
 });
 
@@ -3007,7 +3440,10 @@ window.categoryAttrState = {
   groups: [],
   suggested: new Set(),
   values: {},
-  original: {}
+  original: {},
+  optionZh: {},              // 下拉选项日文标签 → 中文译文 (同一标签全局复用)
+  optionTranslating: false,
+  optionPendingRetry: false
 };
 let categoryAttrTimer = null;
 
@@ -3015,6 +3451,370 @@ function catAttrEsc(v) {
   return String(v == null ? "" : v).replace(/[&<>"']/g, ch => (
     { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]
   ));
+}
+
+// 类目属性下拉选项: 含日文(假名/汉字)的标签才翻译，纯英文/代码保持原样
+const CAT_ATTR_JA_RE = /[\u3040-\u30ff\u4e00-\u9fff]/;
+
+/** 下拉选项展示文案: 日文标签存在中文译文时展示「日文（中文翻译）」，否则原文 */
+function getCategoryOptionDisplayText(rawLabel) {
+  const raw = rawLabel || "";
+  const zh = (categoryAttrState.optionZh || {})[raw] || "";
+  return (zh && zh !== raw) ? `${raw}（${zh}）` : raw;
+}
+
+/** 译文到达后就地刷新已渲染下拉框的 option 文案与 title (不重建 DOM、不丢焦点/选中值) */
+function refreshCategoryOptionLabels() {
+  // 下拉选项 option 与多选复选框文案 span 都带 data-raw-label，统一刷新为「日文（中文）」
+  document.querySelectorAll("#categoryAttrBody [data-raw-label]").forEach(el => {
+    el.textContent = getCategoryOptionDisplayText(el.dataset.rawLabel || "");
+  });
+  document.querySelectorAll("#categoryAttrBody select[data-path]").forEach(sel => {
+    const opt = sel.options[sel.selectedIndex];
+    if (opt && opt.dataset.rawLabel) sel.title = getCategoryOptionDisplayText(opt.dataset.rawLabel);
+  });
+}
+
+/** 收集当前已渲染下拉选项/多选复选框中尚未翻译的日文标签 */
+function collectPendingCategoryOptionLabels() {
+  const pending = new Set();
+  document.querySelectorAll("#categoryAttrBody [data-raw-label]").forEach(el => {
+    const raw = (el.dataset.rawLabel || "").trim();
+    if (!raw || !CAT_ATTR_JA_RE.test(raw)) return;
+    if ((categoryAttrState.optionZh || {})[raw] !== undefined) return;
+    pending.add(raw);
+  });
+  return Array.from(pending);
+}
+
+/** 请求后端批量翻译日文选项标签 (WorkBuddy + 持久缓存)，返回后即时刷新展示 */
+async function requestCategoryOptionTranslations() {
+  const pending = collectPendingCategoryOptionLabels();
+  if (!pending.length) return;
+  if (categoryAttrState.optionTranslating) {
+    categoryAttrState.optionPendingRetry = true;
+    return;
+  }
+  categoryAttrState.optionTranslating = true;
+  try {
+    const res = await fetch("/api/products/translate-option-labels", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ texts: pending })
+    });
+    const result = await res.json();
+    if (result.code === 0 && result.data && typeof result.data === "object") {
+      categoryAttrState.optionZh = { ...(categoryAttrState.optionZh || {}), ...result.data };
+      refreshCategoryOptionLabels();
+    }
+  } catch (err) {
+    console.warn("下拉选项中文翻译加载失败:", err);
+  } finally {
+    categoryAttrState.optionTranslating = false;
+    if (categoryAttrState.optionPendingRetry) {
+      categoryAttrState.optionPendingRetry = false;
+      requestCategoryOptionTranslations();
+    }
+  }
+}
+
+// 类目属性默认填充（加载类目属性后自动带入，编辑时已保存的值优先覆盖默认值）
+// 对应字段: 输入规则(正規品) / 是独家产品(いいえ) / 配送渠道代码(DEFAULT) /
+//          原产国(中国) / 危险商品规管(該当なし) / 包装尺寸单位(厘米) / 包装重量单位(千克)
+const CAT_ATTR_DEFAULT_RULES = [
+  { path: "distribution_designation.0.value", value: "default" },
+  { path: "is_exclusive_product.0.value", value: false },
+  { path: "fulfillment_availability.0.fulfillment_channel_code", value: "DEFAULT" },
+  { path: "country_of_origin.0.value", labelIncludes: "中国" },
+  { path: "supplier_declared_dg_hz_regulation.0.value", value: "not_applicable" },
+  { path: "item_package_dimensions.0.length.unit", value: "centimeters" },
+  { path: "item_package_dimensions.0.width.unit", value: "centimeters" },
+  { path: "item_package_dimensions.0.height.unit", value: "centimeters" },
+  { path: "item_package_weight.0.unit", value: "kilograms" }
+];
+
+function getCategoryAttrDefaultValues() {
+  const defaults = {};
+  const fieldByPath = {};
+  (categoryAttrState.groups || []).forEach(group => {
+    (group.fields || []).forEach(f => { if (f && f.path) fieldByPath[f.path] = f; });
+  });
+  CAT_ATTR_DEFAULT_RULES.forEach(rule => {
+    const field = fieldByPath[rule.path];
+    if (!field) return;
+    const opts = field.options || [];
+    let picked = "";
+    if (rule.value !== undefined) {
+      const want = String(rule.value);
+      if (opts.some(o => String(o) === want)) picked = want;
+      else if (!opts.length && (want === "true" || want === "false")) picked = want;
+    }
+    if (!picked && rule.labelIncludes) {
+      const labels = field.option_labels || {};
+      const hit = opts.find(o => String(labels[String(o)] || "").includes(rule.labelIncludes));
+      if (hit !== undefined) picked = String(hit);
+    }
+    if (picked !== "") defaults[field.path] = picked;
+  });
+  // 型号名称(モデル名)：默认同步「产品属性 → モデル名(型号名称)」输入框当前值
+  if (fieldByPath["model_name.0.value"]) {
+    const modelNameVal = (document.getElementById("modelNameInput")?.value || "").trim();
+    if (modelNameVal) defaults["model_name.0.value"] = modelNameVal;
+  }
+  // 型号(品番・型番)：默认同步「产品属性 → 品番・型番(型号)」输入框当前值 (自动填入品牌)
+  if (fieldByPath["model_number.0.value"]) {
+    const modelNumberVal = (document.getElementById("modelNumberInput")?.value || "").trim();
+    if (modelNumberVal) defaults["model_number.0.value"] = modelNumberVal;
+  }
+  // 商品尺寸（品目寸法）：默认取多变体中的最小尺寸；无变体时回退产品属性「品目寸法」；单位默认厘米
+  const dims = getSmallestVariantDims();
+  (categoryAttrState.groups || []).forEach(group => {
+    if (!isCategoryProductDimensionGroup(group)) return;
+    (group.fields || []).forEach(f => {
+      const opts = (f.options || []).map(String);
+      if (f.kind === "unit") {
+        if (opts.includes("centimeters")) defaults[f.path] = "centimeters";
+        return;
+      }
+      if (!dims) return;
+      const val = getDimensionValueForPath(f.path, dims);
+      if (val > 0) defaults[f.path] = String(Number(val.toFixed(2)));
+    });
+  });
+  return defaults;
+}
+
+/** 取多变体中最小的商品尺寸（按体积最小；体积不可比时按三边之和）；无变体回退产品属性「品目寸法」 */
+function getSmallestVariantDims() {
+  const vars = Array.isArray(state.variations) ? state.variations : [];
+  const dims = vars.map(v => ({
+    l: parseFloat(v.length_cm) || 0,
+    w: parseFloat(v.width_cm) || 0,
+    h: parseFloat(v.height_cm) || 0
+  })).filter(d => d.l > 0 || d.w > 0 || d.h > 0);
+  if (dims.length) {
+    const score = d => {
+      const vol = d.l * d.w * d.h;
+      return vol > 0 ? vol : (d.l + d.w + d.h);
+    };
+    return dims.reduce((best, cur) => (score(cur) < score(best) ? cur : best), dims[0]);
+  }
+  const l = parseFloat(document.getElementById("itemLengthInput")?.value) || 0;
+  const w = parseFloat(document.getElementById("itemWidthInput")?.value) || 0;
+  const h = parseFloat(document.getElementById("itemHeightInput")?.value) || 0;
+  if (l > 0 || w > 0 || h > 0) return { l, w, h };
+  return null;
+}
+
+/** 按商品尺寸字段路径取对应边长（长/深→L，宽→W，高/厚→H） */
+function getDimensionValueForPath(path, dims) {
+  if (!dims) return 0;
+  const p = String(path || "");
+  if (/\.length\.value$/.test(p) || /\.depth\.value$/.test(p)) return dims.l || 0;
+  if (/\.width\.value$/.test(p)) return dims.w || 0;
+  if (/\.(thickness|height)\.value$/.test(p)) return dims.h || 0;
+  return 0;
+}
+
+/** 产品属性「モデル名(型号名称)」变化时同步类目属性「型号名称」默认值 (仅未被用户手动修改时) */
+function syncCategoryModelNameDefault() {
+  const src = (document.getElementById("modelNameInput")?.value || "").trim();
+  const inp = document.querySelector('#categoryAttrBody input[data-path="model_name.0.value"]');
+  if (!inp || !src) return;
+  if (inp.dataset.autoModelName === "1" || !inp.value.trim()) {
+    inp.value = src;
+    inp.dataset.autoModelName = "1";
+    if (categoryAttrState.values) categoryAttrState.values["model_name.0.value"] = src;
+    refreshCategoryRequiredHighlights();
+  }
+}
+
+/** 产品属性「品番・型番(型号)」变化时同步类目属性「型号」默认值 (仅未被用户手动修改时) */
+function syncCategoryModelNumberDefault() {
+  const src = (document.getElementById("modelNumberInput")?.value || "").trim();
+  const inp = document.querySelector('#categoryAttrBody input[data-path="model_number.0.value"]');
+  if (!inp || !src) return;
+  if (inp.dataset.autoModelNumber === "1" || !inp.value.trim()) {
+    inp.value = src;
+    inp.dataset.autoModelNumber = "1";
+    if (categoryAttrState.values) categoryAttrState.values["model_number.0.value"] = src;
+    refreshCategoryRequiredHighlights();
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// 类目属性「材料/素材」：大模型基于标题分析主要材质（日文默认值 + 中文解释）
+// ══════════════════════════════════════════════════════════════════════
+const CAT_MATERIAL_PATH = "material.0.value";
+window.categoryMaterialCache = window.categoryMaterialCache || {};     // {标题: {material_ja, material_zh}}
+window.categoryMaterialPending = window.categoryMaterialPending || {}; // {标题: true} 防重复请求
+
+function getCategoryMaterialField() {
+  let found = null;
+  (categoryAttrState.groups || []).forEach(group => {
+    (group.fields || []).forEach(f => { if (!found && f.path === CAT_MATERIAL_PATH) found = f; });
+  });
+  return found;
+}
+
+function getCategoryMaterialCandidates(field) {
+  if (!field) return [];
+  const opts = (field.options && field.options.length)
+    ? field.options
+    : Object.keys(field.option_labels || {});
+  return opts.map(x => String(x)).filter(Boolean).slice(0, 100);
+}
+
+function setCategoryMaterialHint(text, color) {
+  document.querySelectorAll("#categoryAttrBody [data-material-zh]").forEach(el => {
+    el.textContent = text || "";
+    el.style.color = color || "#64748b";
+  });
+}
+
+function getMaterialControlElement() {
+  return document.querySelector(`#categoryAttrBody [data-path="${CAT_MATERIAL_PATH}"]`);
+}
+
+function getMaterialControlValues(el) {
+  if (!el) return [];
+  if (el.dataset && el.dataset.type === "multi-options" && typeof el._getSelectedValues === "function") {
+    return el._getSelectedValues();
+  }
+  const v = (el.value || "").trim();
+  return v ? [v] : [];
+}
+
+function setMaterialControlValues(el, vals) {
+  if (!el) return;
+  const list = Array.isArray(vals) ? vals.map(v => String(v || "").trim()).filter(Boolean) : [];
+  if (el.dataset && el.dataset.type === "multi-options" && typeof el._setSelectedValues === "function") {
+    el._setSelectedValues(list);
+    return;
+  }
+  el.value = list[0] || "";
+  if (categoryAttrState.values) {
+    if (el.value) categoryAttrState.values[CAT_MATERIAL_PATH] = el.value;
+    else delete categoryAttrState.values[CAT_MATERIAL_PATH];
+  }
+}
+
+function applyCategoryMaterialResult(result, inputEl) {
+  if (!result || !result.material_ja) return;
+  const el = inputEl || getMaterialControlElement();
+  if (!el) return;
+  const curVals = getMaterialControlValues(el);
+  if (!curVals.length || el.dataset.autoMaterial === "1") {
+    setMaterialControlValues(el, [result.material_ja]);
+    el.dataset.autoMaterial = "1";
+  }
+  const nowVals = getMaterialControlValues(el);
+  if (nowVals.length === 1 && nowVals[0] === result.material_ja) {
+    const zh = result.material_zh || "";
+    setCategoryMaterialHint(zh ? `🇨🇳 中文解释：${zh}` : "", "#475569");
+  }
+  refreshCategoryRequiredHighlights();
+}
+
+async function translateCategoryMaterialExisting(values) {
+  const list = (Array.isArray(values) ? values : [values])
+    .map(v => String(v || "").trim()).filter(Boolean);
+  if (!list.length) return;
+  try {
+    const res = await fetch("/api/products/translate-option-labels", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ texts: list })
+    });
+    const result = await res.json();
+    const data = (result && result.code === 0 && result.data) ? result.data : {};
+    const zh = list.map(v => data[v] || "").filter(Boolean).join("；");
+    const el = getMaterialControlElement();
+    const nowVals = getMaterialControlValues(el);
+    if (zh && nowVals.length === list.length && nowVals.every((v, i) => v === list[i])) {
+      setCategoryMaterialHint(`🇨🇳 中文解释：${zh}`, "#475569");
+    }
+  } catch (err) {
+    console.warn("材料中文解释加载失败:", err);
+  }
+}
+
+async function requestCategoryMaterialAutoFill() {
+  const el = getMaterialControlElement();
+  if (!el) return;
+  const curVals = getMaterialControlValues(el);
+  const title = (document.getElementById("titleInput")?.value || "").trim();
+  const cached = title ? window.categoryMaterialCache[title] : null;
+
+  // 已有保存/用户手填的材质：不覆盖，只用翻译结果补充中文解释
+  if (curVals.length && el.dataset.autoMaterial !== "1") {
+    if (cached && curVals.length === 1 && curVals[0] === cached.material_ja) {
+      setCategoryMaterialHint(`🇨🇳 中文解释：${cached.material_zh || curVals[0]}`, "#475569");
+    } else {
+      translateCategoryMaterialExisting(curVals);
+    }
+    return;
+  }
+  if (!title) {
+    setCategoryMaterialHint("请先填写产品标题，系统将自动分析主要材质", "#94a3b8");
+    return;
+  }
+  if (cached) {
+    applyCategoryMaterialResult(cached, el);
+    return;
+  }
+  if (window.categoryMaterialPending[title]) return;
+  window.categoryMaterialPending[title] = true;
+
+  const field = getCategoryMaterialField();
+  const candidates = getCategoryMaterialCandidates(field);
+  setCategoryMaterialHint("🤖 正在根据标题分析主要材质…", "#2563eb");
+  try {
+    const res = await fetch("/api/products/analyze-material", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title, candidates })
+    });
+    const result = await res.json();
+    const data = result && result.code === 0 ? result.data : null;
+    if (!data || !data.material_ja) {
+      setCategoryMaterialHint(`材质分析失败: ${result?.detail || result?.msg || "未知错误"}`, "#b91c1c");
+      return;
+    }
+    window.categoryMaterialCache[title] = data;
+    // 仅当标题仍一致、材质控件仍为空/仍为自动填充时才写入，避免覆盖用户手填/勾选
+    const curTitle = (document.getElementById("titleInput")?.value || "").trim();
+    const curEl = getMaterialControlElement();
+    if (curTitle === title && curEl) applyCategoryMaterialResult(data, curEl);
+  } catch (err) {
+    setCategoryMaterialHint(`材质分析异常: ${err.message}`, "#b91c1c");
+  } finally {
+    delete window.categoryMaterialPending[title];
+  }
+}
+
+let categoryMaterialTimer = null;
+function scheduleCategoryMaterialAutoFill() {
+  clearTimeout(categoryMaterialTimer);
+  categoryMaterialTimer = setTimeout(() => {
+    const el = getMaterialControlElement();
+    if (!el) return;
+    // 标题变化：之前由大模型自动填入的材质清空后重新分析；用户手填/手选的材质保持不变
+    if (el.dataset.autoMaterial === "1") {
+      if (el.dataset.type === "multi-options" && typeof el._setSelectedValues === "function") {
+        el._setSelectedValues([]);
+      } else {
+        el.value = "";
+      }
+      for (let i = 0; i < 40; i++) {
+        if (categoryAttrState.values) delete categoryAttrState.values[expandMultiValuePath(CAT_MATERIAL_PATH, i)];
+      }
+      if (categoryAttrState.values) delete categoryAttrState.values[CAT_MATERIAL_PATH];
+      el.dataset.autoMaterial = "";
+      refreshCategoryRequiredHighlights();
+    }
+    requestCategoryMaterialAutoFill();
+  }, 1300);
 }
 
 function setCategoryAttrHint(text, color) {
@@ -3028,6 +3828,54 @@ function hideCategoryAttrCard() {
   // 分类卡片常驻，只折叠下面的属性区域
   const section = document.getElementById("categoryAttrSection");
   if (section) section.style.display = "none";
+}
+
+/** 类目属性加载成功后显示「展示详情」按钮；清空/失败时隐藏 */
+function setCategoryAttrDetailBtnVisible(visible) {
+  const btn = document.getElementById("categoryAttrDetailBtn");
+  if (btn) btn.style.display = visible ? "inline-flex" : "none";
+}
+
+/** 弹框展示当前类目加载返回的 groups 原始内容 (格式化 JSON，可复制) */
+function openCategoryAttrGroupsModal() {
+  const groups = categoryAttrState.groups || [];
+  const meta = categoryAttrState.category || {};
+  let modal = document.getElementById("categoryAttrGroupsModal");
+  if (!modal) {
+    modal = document.createElement("div");
+    modal.id = "categoryAttrGroupsModal";
+    modal.style.cssText = "position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:100001; display:flex; align-items:center; justify-content:center; padding:24px;";
+    modal.innerHTML = `
+      <div style="background:#fff; border-radius:12px; max-width:960px; width:100%; max-height:86vh; display:flex; flex-direction:column; box-shadow:0 20px 50px rgba(0,0,0,0.3);">
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:14px 18px; border-bottom:1px solid #e2e8f0; gap:12px;">
+          <strong id="catGroupsModalTitle" style="font-size:0.95rem;">类目属性 groups 详情</strong>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <button id="catGroupsCopyBtn" type="button" class="btn btn-outline btn-sm" style="font-size:0.75rem;">📋 复制 JSON</button>
+            <button id="catGroupsCloseBtn" type="button" style="border:none; background:none; font-size:1.1rem; cursor:pointer; color:#64748b;">✕</button>
+          </div>
+        </div>
+        <div id="catGroupsMeta" style="padding:8px 18px; font-size:0.78rem; color:#64748b; border-bottom:1px dashed #e2e8f0; word-break:break-all;"></div>
+        <pre id="catGroupsModalText" style="margin:0; padding:14px 18px; overflow:auto; white-space:pre-wrap; word-break:break-word; font-size:0.78rem; line-height:1.55; color:#334155; background:#f8fafc; flex:1;"></pre>
+      </div>`;
+    document.body.appendChild(modal);
+    modal.addEventListener("click", e => { if (e.target === modal) modal.style.display = "none"; });
+    modal.querySelector("#catGroupsCloseBtn").addEventListener("click", () => { modal.style.display = "none"; });
+    modal.querySelector("#catGroupsCopyBtn").addEventListener("click", () => {
+      const text = modal.querySelector("#catGroupsModalText")?.textContent || "";
+      if (text) copyTextToClipboard(text, true);
+    });
+  }
+  const fieldCount = groups.reduce((sum, g) => sum + ((g.fields || []).length), 0);
+  const titleEl = modal.querySelector("#catGroupsModalTitle");
+  if (titleEl) titleEl.textContent = `类目属性 groups 详情（${groups.length} 组 / ${fieldCount} 字段）`;
+  const metaEl = modal.querySelector("#catGroupsMeta");
+  if (metaEl) {
+    const showName = meta.name || (document.getElementById("categoryNameInput")?.value || "").trim();
+    metaEl.textContent = `类目: ${showName || "-"} ｜ node_path: ${categoryAttrState.node_path || "-"} ｜ groups: ${groups.length} 组 / ${fieldCount} 字段`;
+  }
+  const pre = modal.querySelector("#catGroupsModalText");
+  if (pre) pre.textContent = JSON.stringify(groups, null, 2);
+  modal.style.display = "flex";
 }
 
 function scheduleCategoryAttrLoad() {
@@ -3048,6 +3896,7 @@ async function loadCategoryAttributes(force = false, nodePath = "") {
     categoryAttrState.values = {};
     categoryAttrState.original = {};
     hideCategoryAttrCard();
+    setCategoryAttrDetailBtnVisible(false);
     setCategoryAttrHint("填写/修改分类后会自动加载该类目的必填属性。");
     return;
   }
@@ -3066,6 +3915,7 @@ async function loadCategoryAttributes(force = false, nodePath = "") {
     if (result.code !== 0 || !result.data) {
       setCategoryAttrHint(result.msg || result.detail || "类目属性加载失败", "#b91c1c");
       hideCategoryAttrCard();
+      setCategoryAttrDetailBtnVisible(false);
       return;
     }
     const data = result.data;
@@ -3074,9 +3924,13 @@ async function loadCategoryAttributes(force = false, nodePath = "") {
     categoryAttrState.category = data.category || null;
     categoryAttrState.groups = data.groups || [];
     categoryAttrState.suggested = new Set(data.suggested || []);
+    // 每次加载属性成功后展示「展示详情」按钮 (弹框查看本次返回的 groups)
+    setCategoryAttrDetailBtnVisible(true);
     categoryAttrState.lastQuery = name;
     categoryAttrState.lastNode = node;
     if (prevNode !== categoryAttrState.node_path) categoryAttrState.values = {};
+    // 加载出新类目后按约定填入默认值（已存在/已保存的值不被覆盖）
+    categoryAttrState.values = { ...getCategoryAttrDefaultValues(), ...(categoryAttrState.values || {}) };
     renderCategoryAttrs();
     const reqCount = categoryAttrState.suggested.size;
     const leafWarn = data.category && data.category.leaf === false ? "（该分类仍有子类，请确认）" : "";
@@ -3086,6 +3940,7 @@ async function loadCategoryAttributes(force = false, nodePath = "") {
     );
   } catch (e) {
     setCategoryAttrHint("类目属性加载失败: " + e.message, "#b91c1c");
+    setCategoryAttrDetailBtnVisible(false);
   } finally {
     categoryAttrState.loading = false;
   }
@@ -3095,16 +3950,27 @@ function collectCategoryAttrs() {
   const out = {};
   const rendered = new Set();
   document.querySelectorAll("#categoryAttrBody [data-path]").forEach(el => {
-    rendered.add(el.dataset.path);
+    const path = el.dataset.path;
+    // 多选复选框组 (options 为空、option_labels 提供可选值): 多个值展开为 path.0 / path.1 ...
+    if (el.dataset.type === "multi-options") {
+      const checked = [];
+      el.querySelectorAll('input[type="checkbox"][data-multi-option]').forEach(cb => {
+        if (cb.checked) checked.push(cb.value);
+      });
+      for (let i = 0; i < 40; i++) rendered.add(expandMultiValuePath(path, i));
+      checked.forEach((v, i) => { out[expandMultiValuePath(path, i)] = v; });
+      return;
+    }
+    rendered.add(path);
     const val = (el.value ?? "").toString();
     if (val === "") return;
     // 单位字段：对应的数值没填就不提交单位（避免只存一个孤立的 centimeters）
-    if (el.dataset.path.endsWith(".unit")) {
-      const pairPath = el.dataset.path.replace(/\.unit$/, ".value");
+    if (path.endsWith(".unit")) {
+      const pairPath = path.replace(/\.unit$/, ".value");
       const pairEl = document.querySelector(`#categoryAttrBody [data-path="${pairPath}"]`);
       if (!pairEl || (pairEl.value || "") === "") return;
     }
-    out[el.dataset.path] = el.dataset.type === "boolean" ? (val === "true") : val;
+    out[path] = el.dataset.type === "boolean" ? (val === "true") : val;
   });
   // 未渲染出来的历史属性（例如之前保存过、但当前模式看不到的可选项）原样保留，避免编辑保存时丢字段
   Object.entries(categoryAttrState.original || {}).forEach(([key, value]) => {
@@ -3116,7 +3982,8 @@ function collectCategoryAttrs() {
 function setCategoryAttrValues(attrs) {
   const saved = { ...(attrs || {}) };
   categoryAttrState.original = saved;
-  categoryAttrState.values = { ...saved };
+  // 已保存属性优先，未保存的字段使用约定默认值 (如隐藏到「更多属性」里的字段保持默认)
+  categoryAttrState.values = { ...getCategoryAttrDefaultValues(), ...saved };
 
   // 已存属性里只要有一项不在默认必填集里，就自动勾选「显示全部字段」，保证都能看到并修改
   const suggested = categoryAttrState.suggested || new Set();
@@ -3131,6 +3998,172 @@ function setCategoryAttrValues(attrs) {
   renderCategoryAttrs();
 }
 
+/** options 为空但 option_labels 有选项清单的字段: 渲染为多选复选框 + 自定义输入 */
+function isCategoryMultiOptionField(field) {
+  if (!field || field.type === "boolean") return false;
+  const opts = field.options || [];
+  const labels = field.option_labels || {};
+  return opts.length === 0 && Object.keys(labels).length > 0;
+}
+
+function expandMultiValuePath(basePath, idx) {
+  if (idx === 0) return basePath;
+  return String(basePath || "").replace(/\.0\./, `.${idx}.`);
+}
+
+/** 读取多选字段当前已选值 (来自 categoryAttrState.values 展开路径 .0/.1/...) */
+function getMultiOptionSelectedValues(basePath) {
+  const vals = (categoryAttrState && categoryAttrState.values) || {};
+  const out = [];
+  for (let i = 0; i < 40; i++) {
+    const v = vals[expandMultiValuePath(basePath, i)];
+    if (v === undefined || v === null) continue;
+    if (Array.isArray(v)) {
+      v.forEach(x => { const s = String(x || "").trim(); if (s) out.push(s); });
+    } else {
+      const s = String(v).trim();
+      if (s) out.push(s);
+    }
+  }
+  return out;
+}
+
+/** 写入多选字段值到 state (清掉旧索引，按顺序展开为 .0/.1/...) */
+function setMultiOptionFieldValues(basePath, values) {
+  if (!categoryAttrState.values) categoryAttrState.values = {};
+  for (let i = 0; i < 40; i++) delete categoryAttrState.values[expandMultiValuePath(basePath, i)];
+  (values || []).forEach((v, i) => {
+    const s = String(v || "").trim();
+    if (s) categoryAttrState.values[expandMultiValuePath(basePath, i)] = s;
+  });
+}
+
+function buildCategoryMultiOptionControl(field, current) {
+  const labelMap = field.option_labels || {};
+  const optionKeys = Object.keys(labelMap);
+  const wrap = document.createElement("div");
+  wrap.className = "cat-attr-multi-options";
+  wrap.setAttribute("data-path", field.path);
+  wrap.dataset.type = "multi-options";
+  wrap.style.cssText = "display:flex; flex-direction:column; gap:8px; width:100%; min-width:0;";
+
+  const listEl = document.createElement("div");
+  listEl.className = "cat-multi-option-list";
+  listEl.style.cssText = "display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center;";
+  wrap.appendChild(listEl);
+
+  const selected = getMultiOptionSelectedValues(field.path);
+  if (!selected.length && current !== undefined && current !== null && String(current).trim()) {
+    selected.push(String(current).trim());
+  }
+
+  function createItem(value, displayRaw, checked) {
+    const item = document.createElement("label");
+    item.className = "cat-multi-option-item";
+    item.style.cssText = "display:inline-flex; align-items:center; gap:5px; font-size:0.8rem; color:#334155; cursor:pointer; padding:3px 7px; border:1px solid #e2e8f0; border-radius:5px; background:#fff; line-height:1.4;";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = value;
+    cb.dataset.multiOption = "1";
+    cb.checked = !!checked;
+    cb.style.cssText = "width:14px; height:14px; accent-color:#2563eb; cursor:pointer; flex-shrink:0;";
+    const text = document.createElement("span");
+    text.className = "cat-multi-option-text";
+    text.dataset.rawLabel = displayRaw || value;
+    text.textContent = getCategoryOptionDisplayText(displayRaw || value);
+    item.appendChild(cb);
+    item.appendChild(text);
+    return item;
+  }
+
+  optionKeys.forEach(key => {
+    listEl.appendChild(createItem(key, labelMap[key] || key, selected.includes(key)));
+  });
+  // 已选但不在标准选项内的自定义值 (编辑回显)
+  selected.filter(v => !optionKeys.includes(v)).forEach(v => {
+    listEl.appendChild(createItem(v, v, true));
+  });
+
+  const customRow = document.createElement("div");
+  customRow.style.cssText = "display:flex; flex-wrap:wrap; gap:6px; align-items:center;";
+  const otherLabel = document.createElement("span");
+  otherLabel.textContent = "其它：";
+  otherLabel.style.cssText = "font-size:0.78rem; color:#64748b; flex-shrink:0;";
+  const customInp = document.createElement("input");
+  customInp.type = "text";
+  customInp.className = "form-input cat-multi-custom-input";
+  customInp.placeholder = "输入后点「添加」";
+  customInp.style.cssText = "flex:1; min-width:110px; padding:4px 8px; font-size:0.78rem; height:auto; width:auto;";
+  const addBtn = document.createElement("button");
+  addBtn.type = "button";
+  addBtn.className = "btn btn-primary btn-sm cat-multi-add-btn";
+  addBtn.textContent = "添加";
+  addBtn.style.cssText = "font-size:0.75rem; padding:4px 10px; flex-shrink:0;";
+  customRow.appendChild(otherLabel);
+  customRow.appendChild(customInp);
+  customRow.appendChild(addBtn);
+  wrap.appendChild(customRow);
+
+  function readSelected() {
+    const vals = [];
+    listEl.querySelectorAll('input[type="checkbox"][data-multi-option]').forEach(cb => {
+      if (cb.checked) vals.push(cb.value);
+    });
+    return vals;
+  }
+  function syncSelected() {
+    setMultiOptionFieldValues(field.path, readSelected());
+  }
+  function addCustom(rawValue) {
+    const raw = String(rawValue || "").trim();
+    if (!raw) {
+      showToast("请先输入要添加的选项内容", "error");
+      return false;
+    }
+    const allCbs = Array.from(listEl.querySelectorAll('input[type="checkbox"][data-multi-option]'));
+    const matched = allCbs.find(cb => cb.value === raw || (labelMap[cb.value] || cb.value) === raw);
+    if (matched) {
+      matched.checked = true;
+    } else {
+      listEl.appendChild(createItem(raw, raw, true));
+      requestCategoryOptionTranslations();
+    }
+    syncSelected();
+    return true;
+  }
+
+  listEl.addEventListener("change", e => {
+    const t = e.target;
+    if (!t || !t.dataset || !t.dataset.multiOption) return;
+    wrap.dataset.autoMaterial = "";
+    syncSelected();
+  });
+  addBtn.addEventListener("click", () => {
+    if (addCustom(customInp.value)) customInp.value = "";
+  });
+  customInp.addEventListener("keydown", e => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (addCustom(customInp.value)) customInp.value = "";
+    }
+  });
+
+  wrap._getSelectedValues = readSelected;
+  wrap._setSelectedValues = function (vals) {
+    const want = Array.isArray(vals) ? vals.map(v => String(v || "").trim()).filter(Boolean) : [];
+    want.forEach(v => {
+      const exists = Array.from(listEl.querySelectorAll('input[type="checkbox"][data-multi-option]'))
+        .some(cb => cb.value === v || (labelMap[cb.value] || cb.value) === v);
+      if (!exists) listEl.appendChild(createItem(v, v, false));
+    });
+    listEl.querySelectorAll('input[type="checkbox"][data-multi-option]').forEach(cb => {
+      cb.checked = want.includes(cb.value) || want.includes(labelMap[cb.value] || cb.value);
+    });
+    syncSelected();
+  };
+  return wrap;
+}
+
 function buildCategoryAttrControl(field, value, isUnit) {
   const current = value == null ? "" : String(value);
   const opts = field.options || [];
@@ -3138,46 +4171,81 @@ function buildCategoryAttrControl(field, value, isUnit) {
     const list = opts.length ? opts : [false, true];
     const sel = document.createElement("select");
     sel.className = "form-select";
-    sel.style.cssText = isUnit ? "width:auto; min-width:118px; max-width:48%" : "flex:1; min-width:0; width:auto";
+    sel.style.cssText = isUnit ? "flex:0 0 auto; width:auto; min-width:132px; max-width:100%;" : "flex:1; min-width:0; width:auto";
     sel.setAttribute("data-path", field.path);
     sel.dataset.type = "boolean";
     sel.innerHTML = '<option value="">请选择</option>' + list.map(o => {
       const s = String(o);
       const text = (field.option_labels || {})[s] || s;
-      return `<option value="${catAttrEsc(s)}"${s === current ? " selected" : ""}>${catAttrEsc(text)}</option>`;
+      return `<option value="${catAttrEsc(s)}" data-raw-label="${catAttrEsc(text)}"${s === current ? " selected" : ""}>${catAttrEsc(getCategoryOptionDisplayText(text))}</option>`;
     }).join("");
     return sel;
+  }
+  if (isCategoryMultiOptionField(field)) {
+    return buildCategoryMultiOptionControl(field, current);
   }
   if (opts.length) {
     const sel = document.createElement("select");
     sel.className = "form-select";
-    sel.style.cssText = isUnit ? "width:auto; min-width:118px; max-width:48%" : "flex:1; min-width:0; width:auto";
+    sel.style.cssText = isUnit ? "flex:0 0 auto; width:auto; min-width:132px; max-width:100%;" : "flex:1; min-width:0; width:auto";
     sel.setAttribute("data-path", field.path);
     sel.dataset.type = field.type || "string";
     // 只有「单位」在单选项时才自动选中（如日本站长宽高的 centimeters）；普通枚举不代选
     const only = (isUnit && opts.length === 1) ? String(opts[0]) : "";
     const picked = current || only;
-    sel.title = (field.option_labels || {})[picked] || picked || "";
+    sel.title = getCategoryOptionDisplayText((field.option_labels || {})[picked] || picked || "");
     sel.innerHTML = '<option value="">请选择</option>' + opts.map(o => {
       const s = String(o);
       const text = (field.option_labels || {})[s] || s;
-      return `<option value="${catAttrEsc(s)}"${s === picked ? " selected" : ""}>${catAttrEsc(text)}</option>`;
+      return `<option value="${catAttrEsc(s)}" data-raw-label="${catAttrEsc(text)}"${s === picked ? " selected" : ""}>${catAttrEsc(getCategoryOptionDisplayText(text))}</option>`;
     }).join("");
     return sel;
   }
   const inp = document.createElement("input");
   inp.className = "form-input";
   inp.type = (field.type === "number" || field.type === "integer") ? "number" : "text";
-  inp.style.cssText = isUnit ? "width:auto; min-width:118px; max-width:48%" : "flex:1; min-width:0; width:auto";
+  inp.style.cssText = isUnit ? "flex:0 0 auto; width:auto; min-width:132px; max-width:100%;" : "flex:1; min-width:0; width:auto";
   inp.setAttribute("data-path", field.path);
   inp.dataset.type = field.type || "string";
   inp.value = current;
   if (field.max_length) inp.maxLength = field.max_length;
+  if (field.path === "model_number.0.value") {
+    const curModelNumber = (document.getElementById("modelNumberInput")?.value || "").trim();
+    inp.dataset.autoModelNumber = (!current || current === curModelNumber) ? "1" : "0";
+    inp.addEventListener("input", () => { inp.dataset.autoModelNumber = "0"; });
+  }
+  if (field.path === "model_name.0.value") {
+    const curModelName = (document.getElementById("modelNameInput")?.value || "").trim();
+    inp.dataset.autoModelName = (!current || current === curModelName) ? "1" : "0";
+    inp.addEventListener("input", () => { inp.dataset.autoModelName = "0"; });
+  }
+  if (isCategoryDimensionField(field)) {
+    const dims = getSmallestVariantDims();
+    const defVal = dims ? getDimensionValueForPath(field.path, dims) : 0;
+    const defStr = defVal > 0 ? String(Number(defVal.toFixed(2))) : "";
+    if (!current || (defStr && String(current) === defStr)) inp.dataset.autoDim = "1";
+    inp.addEventListener("input", () => { inp.dataset.autoDim = ""; });
+  }
+  if (field.path === CAT_MATERIAL_PATH) {
+    const curTitle = (document.getElementById("titleInput")?.value || "").trim();
+    const cached = curTitle ? window.categoryMaterialCache[curTitle] : null;
+    if (cached && cached.material_ja === current) inp.dataset.autoMaterial = "1";
+    inp.addEventListener("input", () => { inp.dataset.autoMaterial = ""; });
+  }
   return inp;
 }
 
 function buildCategoryAttrField(field, unitField, values) {
   const box = document.createElement("div");
+  box.className = "cat-attr-field";
+  box.dataset.valuePath = field.path || "";
+  box.dataset.required = field.required ? "1" : "0";
+  if (unitField) {
+    box.dataset.unitPath = unitField.path || "";
+    box.dataset.unitRequired = unitField.required ? "1" : "0";
+  }
+  box.style.cssText = "border:2px solid transparent; border-radius:8px; padding:6px 8px; transition:border-color .15s, background-color .15s, box-shadow .15s;";
+
   const label = document.createElement("label");
   label.className = "form-label";
   label.style.cssText = "font-size:0.8rem; margin-bottom:4px; display:block;";
@@ -3197,14 +4265,233 @@ function buildCategoryAttrField(field, unitField, values) {
     jp.style.cssText = "font-weight:400; color:var(--text-muted); font-size:0.72rem; margin-left:6px;";
     label.appendChild(jp);
   }
+  if (field.required || (unitField && unitField.required)) {
+    const missingBadge = document.createElement("span");
+    missingBadge.className = "cat-required-missing-badge";
+    missingBadge.textContent = "未填写";
+    missingBadge.style.cssText = "display:none; margin-left:6px; font-size:0.68rem; font-weight:700; color:#b91c1c; background:#fee2e2; border:1px solid #fca5a5; border-radius:4px; padding:1px 6px; vertical-align:middle;";
+    label.appendChild(missingBadge);
+  }
   box.appendChild(label);
 
   const row = document.createElement("div");
-  row.style.cssText = "display:flex; gap:6px; align-items:center;";
+  row.style.cssText = "display:flex; flex-wrap:wrap; gap:6px; align-items:center;";
   row.appendChild(buildCategoryAttrControl(field, values[field.path], false));
   if (unitField) row.appendChild(buildCategoryAttrControl(unitField, values[unitField.path], true));
   box.appendChild(row);
+  // 「材料/素材」字段：输入框旁附带中文解释 (大模型标题材质分析结果 / 已有材质译文)
+  if (field.path === CAT_MATERIAL_PATH) {
+    const zhHint = document.createElement("div");
+    zhHint.className = "cat-attr-material-zh";
+    zhHint.setAttribute("data-material-zh", "1");
+    zhHint.style.cssText = "margin-top:5px; font-size:0.76rem; line-height:1.45; color:#64748b; word-break:break-word;";
+    box.appendChild(zhHint);
+  }
   return box;
+}
+
+/** 判断单个控件是否已有值（多选复选框组有勾选即算有值） */
+function isCategoryControlFilled(el) {
+  if (!el) return false;
+  if (el.dataset && el.dataset.type === "multi-options") {
+    return !!el.querySelector('input[type="checkbox"][data-multi-option]:checked');
+  }
+  return String(el.value ?? "").trim() !== "";
+}
+
+/** 刷新「未录入必填项」红框标识：必填且为空 → 红色边框 + 浅红底 + 「未填写」角标 */
+function refreshCategoryRequiredHighlights() {
+  document.querySelectorAll("#categoryAttrBody .cat-attr-field").forEach(box => {
+    const mainPath = box.dataset.valuePath || "";
+    const unitPath = box.dataset.unitPath || "";
+    const required = box.dataset.required === "1";
+    const unitRequired = box.dataset.unitRequired === "1";
+
+    const controls = Array.from(box.querySelectorAll("[data-path]"));
+    const mainEl = mainPath ? controls.find(el => (el.dataset.path || "") === mainPath) : null;
+    const unitEl = unitPath ? controls.find(el => (el.dataset.path || "") === unitPath) : null;
+
+    const mainMissing = required && !isCategoryControlFilled(mainEl);
+    const unitMissing = unitRequired && !!unitPath && !isCategoryControlFilled(unitEl);
+    const missing = mainMissing || unitMissing;
+
+    if (missing) {
+      box.style.borderColor = "#ef4444";
+      box.style.backgroundColor = "#fff5f5";
+      box.style.boxShadow = "0 0 0 3px rgba(239,68,68,0.12)";
+    } else {
+      box.style.borderColor = "transparent";
+      box.style.backgroundColor = "";
+      box.style.boxShadow = "";
+    }
+    const badge = box.querySelector(".cat-required-missing-badge");
+    if (badge) badge.style.display = missing ? "inline-block" : "none";
+    const label = box.querySelector(".form-label");
+    if (label) label.style.color = missing ? "#b91c1c" : "";
+  });
+}
+
+// 商品包装字段（长 / 宽 / 高 / 重量）：归拢到同一个高亮区块展示
+function isCategoryPackagingField(field) {
+  const path = field?.path || "";
+  return path.startsWith("item_package_dimensions.") || path.startsWith("item_package_weight.");
+}
+
+function getCategoryPackagingRank(path) {
+  if (/\.length\.value$/.test(path)) return 0;
+  if (/\.width\.value$/.test(path)) return 1;
+  if (/\.height\.value$/.test(path)) return 2;
+  if (path.startsWith("item_package_weight.")) return 3;
+  return 9;
+}
+
+function buildCategoryPackagingBlock(fields, unitsMap, values) {
+  const wrap = document.createElement("div");
+  wrap.className = "cat-attr-pkg-block";
+  wrap.style.cssText = "grid-column:1 / -1; border:1px solid #dbeafe; background:#f8fbff; border-radius:8px; padding:12px 14px;";
+  const title = document.createElement("div");
+  title.style.cssText = "font-size:0.82rem; font-weight:700; color:#1d4ed8; margin-bottom:10px;";
+  title.textContent = "📦 商品包装（长 · 宽 · 高 · 重量）";
+  wrap.appendChild(title);
+  const grid = document.createElement("div");
+  grid.style.cssText = "display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:12px 16px; align-items:start;";
+  fields.forEach(field => {
+    grid.appendChild(buildCategoryAttrField(field, unitsMap[field.path], values));
+  });
+  wrap.appendChild(grid);
+  return wrap;
+}
+
+// 商品尺寸（品目の寸法 / 商品尺寸 / 商品本体サイズ 等）：按分组独立归拢到单独高亮区块
+function isCategoryProductDimensionGroup(group) {
+  if (!group) return false;
+  const key = String(group.group || "").toLowerCase();
+  if (key === "item_package_dimensions" || key === "item_package_weight") return false;
+  const blob = `${group.group || ""} ${group.title || ""} ${group.title_en || ""}`;
+  if (/パッケージ|包装|包裹/.test(blob)) return false;
+  if (/(品目|商品).*(寸法|サイズ|尺寸)/.test(blob)) return true;
+  return /商品尺寸|产品尺寸|商品本体サイズ|品目の寸法|品目寸法/.test(blob);
+}
+
+function isCategoryDimensionField(field) {
+  if (!field || !field.path) return false;
+  const groups = categoryAttrState.groups || [];
+  for (let i = 0; i < groups.length; i++) {
+    const group = groups[i];
+    if (!isCategoryProductDimensionGroup(group)) continue;
+    if ((group.fields || []).some(f => f.path === field.path)) return true;
+  }
+  return false;
+}
+
+function getCategoryDimensionRank(path) {
+  const p = String(path || "");
+  if (/\.(length|depth)\.value$/.test(p)) return 0;
+  if (/\.width\.value$/.test(p)) return 1;
+  if (/\.(thickness|height)\.value$/.test(p)) return 2;
+  return 9;
+}
+
+/** 多变体/产品尺寸变化时同步商品尺寸区块的自动填充字段（仅未被用户手动修改的字段） */
+function syncCategoryDimensionDefaults() {
+  const dims = getSmallestVariantDims();
+  if (!dims) return;
+  document.querySelectorAll("#categoryAttrBody input[data-path]").forEach(inp => {
+    const box = inp.closest ? inp.closest(".cat-attr-dim-block") : null;
+    if (!box) return;
+    const path = inp.dataset.path || "";
+    const val = getDimensionValueForPath(path, dims);
+    if (!(val > 0)) return;
+    if ((inp.value || "").trim() && inp.dataset.autoDim !== "1") return;
+    const text = String(Number(val.toFixed(2)));
+    inp.value = text;
+    inp.dataset.autoDim = "1";
+    if (categoryAttrState.values) categoryAttrState.values[path] = text;
+  });
+  refreshCategoryRequiredHighlights();
+}
+
+function buildCategoryDimensionBlock(group, fields, unitsMap, values) {
+  const wrap = document.createElement("div");
+  wrap.className = "cat-attr-dim-block";
+  wrap.style.cssText = "grid-column:1 / -1; border:1px solid #dbeafe; background:#f8fbff; border-radius:8px; padding:12px 14px;";
+  const title = document.createElement("div");
+  title.style.cssText = "font-size:0.82rem; font-weight:700; color:#1d4ed8; margin-bottom:10px; display:flex; align-items:baseline; gap:8px; flex-wrap:wrap;";
+  const mainTitle = document.createElement("span");
+  mainTitle.textContent = `📐 ${group.title || group.title_en || group.group || "商品尺寸"}`;
+  title.appendChild(mainTitle);
+  if (group.title_en && group.title_en !== group.title) {
+    const sub = document.createElement("span");
+    sub.style.cssText = "font-size:0.74rem; font-weight:400; color:#64748b;";
+    sub.textContent = group.title_en;
+    title.appendChild(sub);
+  }
+  wrap.appendChild(title);
+  const grid = document.createElement("div");
+  grid.style.cssText = "display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:12px 16px; align-items:start;";
+  fields.forEach(field => {
+    grid.appendChild(buildCategoryAttrField(field, unitsMap[field.path], values));
+  });
+  wrap.appendChild(grid);
+  return wrap;
+}
+
+// 普通属性组：同一 group 下的所有字段放进同一区域卡片展示
+function buildCategoryGroupBlock(group, fields, unitsMap, values) {
+  const wrap = document.createElement("div");
+  wrap.className = "cat-attr-group-block";
+  const hasWide = fields.length >= 3 || fields.some(isCategoryMultiOptionField);
+  wrap.style.cssText = "background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px; min-width:0;" + (hasWide ? " grid-column:1 / -1;" : "");
+
+  const groupTitle = group.title || group.title_en || group.group || "属性组";
+  const singleLabel = fields.length === 1 ? (fields[0].label_zh || fields[0].label || "") : "";
+  const showHeader = fields.length > 1 || !singleLabel || !(groupTitle.includes(singleLabel) || singleLabel.includes(groupTitle));
+  if (showHeader) {
+    const header = document.createElement("div");
+    header.style.cssText = "display:flex; align-items:baseline; gap:6px; flex-wrap:wrap; margin-bottom:8px; padding-bottom:6px; border-bottom:1px dashed #e2e8f0;";
+    const title = document.createElement("span");
+    title.style.cssText = "font-size:0.78rem; font-weight:700; color:#334155;";
+    title.textContent = groupTitle;
+    header.appendChild(title);
+    if (group.title_en && group.title_en !== groupTitle) {
+      const sub = document.createElement("span");
+      sub.style.cssText = "font-size:0.72rem; color:var(--text-muted);";
+      sub.textContent = group.title_en;
+      header.appendChild(sub);
+    }
+    wrap.appendChild(header);
+  }
+
+  const fieldWrap = document.createElement("div");
+  fieldWrap.style.cssText = (hasWide && fields.length > 1)
+    ? "display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:12px 16px; align-items:start;"
+    : "display:flex; flex-direction:column; gap:10px;";
+  fields.forEach(field => {
+    fieldWrap.appendChild(buildCategoryAttrField(field, unitsMap[field.path], values));
+  });
+  wrap.appendChild(fieldWrap);
+  return wrap;
+}
+
+// 判断字段当前是否已有值（含默认/自动填充/已保存/用户已填）
+function isCategoryFieldFilled(field) {
+  if (!field || !field.path) return false;
+  if (isCategoryMultiOptionField(field)) {
+    if (getMultiOptionSelectedValues(field.path).length > 0) return true;
+    // 材料字段会由大模型根据标题自动填充，视为默认已填，排序时归入已填写组
+    if (field.path === CAT_MATERIAL_PATH && (document.getElementById("titleInput")?.value || "").trim()) return true;
+    return false;
+  }
+  const v = (categoryAttrState.values || {})[field.path];
+  return !(v === undefined || v === null || String(v).trim() === "");
+}
+
+/** 分组填充度: 0=没有任何已填内容(最靠前) → 1=全部已填/默认已填(最靠后) */
+function getCategoryGroupFillRatio(fields) {
+  const valueFields = (fields || []).filter(f => f && f.kind !== "unit");
+  if (!valueFields.length) return 1;
+  const filled = valueFields.filter(isCategoryFieldFilled).length;
+  return filled / valueFields.length;
 }
 
 function renderCategoryAttrs() {
@@ -3226,17 +4513,76 @@ function renderCategoryAttrs() {
   const values = categoryAttrState.values || {};
   body.innerHTML = "";
 
-  // 所有分组摊平到同一个网格：分组多为一两个字段，按组换行会非常浪费纵向空间
-  let rendered = 0;
+  // 同一 group 的字段统一放进一个区域卡片；商品包装、商品尺寸单独使用高亮区块
+  const allUnits = {};
   groups.forEach(group => {
-    const units = {};
-    (group.fields || []).forEach(f => { if (f.kind === "unit" && f.unit_of) units[f.unit_of] = f; });
+    (group.fields || []).forEach(f => { if (f.kind === "unit" && f.unit_of) allUnits[f.unit_of] = f; });
+  });
+  const packagingFields = [];
+  groups.forEach(group => {
+    (group.fields || []).forEach(field => {
+      if (field.kind === "unit" || !isCategoryPackagingField(field)) return;
+      if (!showAll && !categoryAttrState.suggested.has(field.path)) return;
+      packagingFields.push(field);
+    });
+  });
+  packagingFields.sort((a, b) => getCategoryPackagingRank(a.path) - getCategoryPackagingRank(b.path));
+
+  // 归拢渲染条目：包装区块、商品尺寸区块、普通 group 卡片
+  const entries = [];
+  let order = 0;
+  let packagingQueued = false;
+  groups.forEach(group => {
+    // 商品尺寸整组归入专属区块
+    if (isCategoryProductDimensionGroup(group)) {
+      const dimFields = (group.fields || []).filter(field =>
+        field.kind !== "unit" && !isCategoryPackagingField(field) &&
+        (showAll || categoryAttrState.suggested.has(field.path))
+      );
+      if (dimFields.length) {
+        dimFields.sort((a, b) => getCategoryDimensionRank(a.path) - getCategoryDimensionRank(b.path));
+        entries.push({ kind: "dim", order: order++, group, fields: dimFields });
+      }
+      return;
+    }
+
+    const groupFields = [];
+    let hasPackaging = false;
     (group.fields || []).forEach(field => {
       if (field.kind === "unit") return;
+      if (isCategoryPackagingField(field)) {
+        if (showAll || categoryAttrState.suggested.has(field.path)) hasPackaging = true;
+        return;
+      }
       if (!showAll && !categoryAttrState.suggested.has(field.path)) return;
-      body.appendChild(buildCategoryAttrField(field, units[field.path], values));
-      rendered += 1;
+      groupFields.push(field);
     });
+    if (hasPackaging && !packagingQueued && packagingFields.length) {
+      packagingQueued = true;
+      entries.push({ kind: "pkg", order: order++, fields: packagingFields });
+    }
+    if (groupFields.length) {
+      entries.push({ kind: "group", order: order++, group, fields: groupFields });
+    }
+  });
+  if (!packagingQueued && packagingFields.length) {
+    entries.push({ kind: "pkg", order: order++, fields: packagingFields });
+  }
+
+  // 排序规则：没有填写内容的 group 优先往前放；已经默认填写/填完的 group 往后放（同分保持原顺序）
+  entries.forEach(entry => { entry.fillRatio = getCategoryGroupFillRatio(entry.fields); });
+  entries.sort((a, b) => (a.fillRatio - b.fillRatio) || (a.order - b.order));
+
+  let rendered = 0;
+  entries.forEach(entry => {
+    if (entry.kind === "pkg") {
+      body.appendChild(buildCategoryPackagingBlock(entry.fields, allUnits, values));
+    } else if (entry.kind === "dim") {
+      body.appendChild(buildCategoryDimensionBlock(entry.group, entry.fields, allUnits, values));
+    } else {
+      body.appendChild(buildCategoryGroupBlock(entry.group, entry.fields, allUnits, values));
+    }
+    rendered += entry.fields.length;
   });
 
   section.style.display = "";
@@ -3250,4 +4596,15 @@ function renderCategoryAttrs() {
     if (emptyEl) emptyEl.style.display = "none";
     if (badge) badge.textContent = `属性 ${rendered} 项`;
   }
+  // 商品尺寸区块默认值覆盖 (多变体最小尺寸/产品品目寸法)
+  syncCategoryDimensionDefaults();
+  // 型号名称 / 型号 默认同步产品属性中的モデル名 / 品番・型番(型号)
+  syncCategoryModelNameDefault();
+  syncCategoryModelNumberDefault();
+  // 「材料/素材」基于标题异步分析主要材质 (默认填入日文 + 旁注中文解释)
+  requestCategoryMaterialAutoFill();
+  // 下拉选项若为日文，异步批量翻译中文并刷新展示为「日文（中文翻译）」
+  requestCategoryOptionTranslations();
+  // 未录入的必填项红框标识
+  refreshCategoryRequiredHighlights();
 }

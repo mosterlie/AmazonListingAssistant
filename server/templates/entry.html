@@ -47,6 +47,15 @@
       </div>
     </div>
 
+    <!-- Parent SKU (父SKU): 已移至「店铺与基础配置」，位于产品标题上方 -->
+    <div class="form-group" style="margin-top:14px; margin-bottom:0; max-width:480px;">
+      <label class="form-label">
+        Parent SKU (父SKU)
+        <span style="font-weight:400; color:var(--text-muted); font-size:0.78rem;">(支持自由修改，修改后自动联动更新所有子SKU)</span>
+      </label>
+      <input type="text" class="form-input" id="parentSkuInput" value="" placeholder="如: admin1-DogToilet">
+    </div>
+
     <div class="form-group" style="margin-top:14px;">
       <label class="form-label required">
         产品标题
@@ -103,6 +112,7 @@
       <div style="margin-top:6px; display:flex; align-items:center; gap:8px;">
         <div id="categoryAttrHint" style="font-size:0.76rem; color:var(--text-muted);">填写/修改分类后会自动加载该类目的必填属性。</div>
         <button class="btn btn-outline btn-sm" type="button" onclick="loadCategoryAttributes(true)" style="padding:2px 8px; font-size:0.72rem;" title="重新加载类目属性">🔄 重载属性</button>
+        <button class="btn btn-outline btn-sm" id="categoryAttrDetailBtn" type="button" onclick="openCategoryAttrGroupsModal()" style="display:none; padding:2px 8px; font-size:0.72rem; color:#1d4ed8; border-color:#bfdbfe; background:#eff6ff;" title="弹框查看当前类目加载返回的 groups 原始内容">🔍 展示详情</button>
       </div>
     </div>
 
@@ -155,28 +165,8 @@
   </div>
 </div>
 
-<!-- 3. 产品信息卡片 -->
-<div class="form-card">
-  <div class="card-header">
-    <div class="card-title">
-      <div class="card-title-icon">4</div>
-      <span>产品信息</span>
-    </div>
-    <span class="tag-badge" style="background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe;">对标店小秘产品信息规范</span>
-  </div>
-  <div class="card-body">
-    <div class="form-group" style="margin-bottom:0; max-width:480px;">
-      <label class="form-label">
-        Parent SKU (父SKU)
-        <span style="font-weight:400; color:var(--text-muted); font-size:0.78rem;">(支持自由修改，修改后自动联动更新所有子SKU)</span>
-      </label>
-      <input type="text" class="form-input" id="parentSkuInput" value="" placeholder="如: admin1-DogToilet">
-    </div>
-  </div>
-</div>
-
-<!-- 3. 产品属性卡片 (Amazon 核心属性) -->
-<div class="form-card">
+<!-- 3. 产品属性卡片 (Amazon 核心属性) — 已从录入页隐藏，仅保留隐藏输入供自动编号/默认值/历史数据兼容 -->
+<div class="form-card" style="display:none;" aria-hidden="true">
   <div class="card-header">
     <div class="card-title">
       <div class="card-title-icon">5</div>
@@ -276,7 +266,7 @@
 <div class="form-card">
   <div class="card-header">
     <div class="card-title">
-      <div class="card-title-icon">6</div>
+      <div class="card-title-icon">4</div>
       <span>产品图片 (主图与附图)</span>
     </div>
     <span class="tag-badge" style="background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe;">对标 Amazon 图库标准</span>
@@ -323,7 +313,7 @@
 <div class="form-card">
   <div class="card-header">
     <div class="card-title">
-      <div class="card-title-icon">7</div>
+      <div class="card-title-icon">5</div>
       <span>变体属性设定 (颜色 & 尺寸)</span>
     </div>
     <span style="font-size:0.85rem; color:var(--text-muted);">每项默认展示 5 个输入框，不足可点击右侧 ➕ 新增，空值自动忽略，提交以 “-” 拼接</span>
@@ -388,7 +378,7 @@
 <div class="form-card">
   <div class="card-header">
     <div class="card-title">
-      <div class="card-title-icon">8</div>
+      <div class="card-title-icon">6</div>
       <span>变体 SKU 图片录入 (按属性维度快捷配置)</span>
     </div>
     <!-- 维度切换开关 -->
@@ -417,10 +407,11 @@
 <div class="form-card">
   <div class="card-header">
     <div class="card-title">
-      <div class="card-title-icon">9</div>
+      <div class="card-title-icon">7</div>
       <span>变体明细表格与精准配置</span>
       <span class="tag-badge" id="variationCountBadge" style="background:#f1f5f9; color:#475569; border:none; margin-left:8px;">0 个组合</span>
     </div>
+    <button class="btn btn-primary btn-sm" id="skuSpecParseBtn" type="button" onclick="openSkuSpecParseModal()" style="background:#0f766e; border-color:#0f766e; font-size:0.78rem; padding:4px 12px; display:inline-flex; align-items:center; gap:4px; flex-shrink:0;" title="粘贴聊天记录或上传图片，调用 WorkBuddy 大模型解析各 SKU 的商品尺寸与打包后尺寸">🤖 智能解析 SKU 尺寸</button>
   </div>
   <div class="card-body" style="padding:0;">
     <div class="table-wrapper">
@@ -512,7 +503,7 @@
 <div class="form-card">
   <div class="card-header">
     <div class="card-title" style="display:flex; align-items:center; gap:8px;">
-      <div class="card-title-icon">10</div>
+      <div class="card-title-icon">8</div>
       <span>描述信息 (商品描述 / 五点描述)</span>
       <button class="btn btn-outline btn-sm js-view-prompt" data-mode="bullets" type="button" style="flex-shrink:0; padding:2px 8px; font-size:0.72rem; color:#475569; border-color:#cbd5e1; background:#f8fafc;" title="查看五点描述生成使用的大模型提示词">📝</button>
     </div>
@@ -520,6 +511,9 @@
     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
       <button class="btn btn-primary btn-sm" id="generatePromptBtn" type="button" style="background:#7c3aed; border-color:#7c3aed; font-size:0.8rem; padding:4px 12px;" title="从后端获取统一提示词模板（与查看提示词一致）并自动复制到剪贴板">
         ✨ 生成提示词
+      </button>
+      <button class="btn btn-primary btn-sm" id="autoGenerateBulletsBtn" type="button" style="background:#059669; border-color:#059669; font-size:0.8rem; padding:4px 12px;" title="使用「生成提示词」取得的提示词调用 WorkBuddy 大模型，生成 5 条五点描述并逐条翻译成中文自动回填">
+        ⚡ 自动生成
       </button>
       <button class="btn btn-outline btn-sm" id="jumpDeepSeekOnlyBtn" type="button" style="color:#059669; border-color:#a7f3d0; background:#ecfdf5; font-size:0.8rem; padding:4px 10px; display:inline-flex; align-items:center; gap:4px; cursor:pointer;" title="复制统一提示词并打开 DeepSeek 页面（不做自动回填）">
         🚀 跳转DS
@@ -607,7 +601,7 @@
 <div class="form-card">
   <div class="card-header">
     <div class="card-title">
-      <div class="card-title-icon">11</div>
+      <div class="card-title-icon">9</div>
       <span>运输信息 (Shipping Information)</span>
     </div>
     <span class="tag-badge" style="background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe;">对标店小秘 Amazon 运输标准</span>
@@ -626,7 +620,7 @@
 <div class="form-card">
   <div class="card-header">
     <div class="card-title">
-      <div class="card-title-icon">12</div>
+      <div class="card-title-icon">10</div>
       <span>关键词信息 (Keywords)</span>
     </div>
     <span class="tag-badge" style="background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe;">对标店小秘 Amazon 关键词标准</span>
@@ -638,6 +632,36 @@
         <span style="font-weight:400; color:var(--text-muted); font-size:0.8rem;">(内容自动同步产品标题信息)</span>
       </label>
       <input type="text" class="form-input" id="searchTermsInput" placeholder="Search Terms (内容自动同步产品标题信息)...">
+    </div>
+  </div>
+</div>
+
+<!-- 智能解析 SKU 尺寸弹框 (WorkBuddy 文本 / 图片多模态) -->
+<div id="skuSpecParseModal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:100002; align-items:center; justify-content:center; padding:24px;">
+  <div style="background:#fff; border-radius:12px; max-width:960px; width:100%; max-height:90vh; display:flex; flex-direction:column; box-shadow:0 20px 50px rgba(0,0,0,0.3);">
+    <div style="display:flex; justify-content:space-between; align-items:center; padding:14px 18px; border-bottom:1px solid #e2e8f0; gap:12px;">
+      <strong style="font-size:0.98rem;">🤖 智能解析 SKU 尺寸（WorkBuddy 大模型）</strong>
+      <button id="skuSpecParseCloseBtn" type="button" style="border:none; background:none; font-size:1.1rem; cursor:pointer; color:#64748b;" title="关闭">✕</button>
+    </div>
+    <div style="padding:16px 18px; overflow:auto; flex:1;">
+      <div class="form-group" style="margin-bottom:14px;">
+        <label class="form-label" style="font-weight:700;">聊天记录 / 文本输入</label>
+        <textarea id="skuSpecParseText" class="form-textarea" style="min-height:130px;" placeholder="粘贴聊天记录或文本（如：SKU-A 商品尺寸 10*5*3cm 重 200g，打包后 20*10*6cm 重 350g ...）；也可直接按 Ctrl+V / ⌘+V 粘贴截图/图片"></textarea>
+      </div>
+      <div class="form-group" style="margin-bottom:12px;">
+        <label class="form-label" style="font-weight:700;">图片输入（直接粘贴，无需点上传）</label>
+        <div id="skuSpecParsePasteZone" tabindex="0" style="border:2px dashed #cbd5e1; border-radius:8px; padding:12px 14px; background:#f8fafc; color:#64748b; font-size:0.8rem; line-height:1.5; cursor:text; outline:none; transition:border-color .15s, background-color .15s;">
+          📋 点击此处或上方文本框后，直接按 <b>Ctrl+V / ⌘+V</b> 粘贴图片（可连续粘贴多张，最多 6 张，单张 ≤ 8MB；支持从截图/聊天记录复制的 jpg/png/webp）
+          <div id="skuSpecParseFileList" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;"></div>
+        </div>
+      </div>
+      <div id="skuSpecParseStatus" style="display:none; font-size:0.82rem; padding:8px 10px; border-radius:6px; margin-bottom:12px;"></div>
+      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+        <button class="btn btn-primary btn-sm" id="skuSpecParseRunBtn" type="button" style="font-size:0.85rem; padding:6px 16px;">🚀 开始解析</button>
+        <button class="btn btn-outline btn-sm" id="skuSpecParseCopyBtn" type="button" style="font-size:0.78rem; display:none;">📋 复制解析 JSON</button>
+        <span style="font-size:0.75rem; color:#94a3b8;">将解析各 SKU 的商品本身尺寸重量 + 打包后尺寸重量</span>
+      </div>
+      <div id="skuSpecParseResult" style="display:none; margin-top:16px;"></div>
     </div>
   </div>
 </div>

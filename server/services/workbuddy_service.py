@@ -162,6 +162,24 @@ def chat_with_images(prompt: str, images: List[bytes], mime: str = "image/jpeg",
     return _stream_chat(messages, temperature=temperature, timeout=timeout)
 
 
+def chat_with_image_items(prompt: str, images: List[Tuple[bytes, str]], system: str = "",
+                          temperature: float = 0.1,
+                          timeout: int = REQUEST_TIMEOUT) -> Tuple[str, Dict[str, int]]:
+    """多模态调用: 文本 + 若干 (bytes, mime) 图片，支持每张图片不同的 MIME 类型"""
+    if not images:
+        return chat(prompt, system=system, temperature=temperature, timeout=timeout)
+    content: List[dict] = [{"type": "text", "text": prompt}]
+    for raw, mime in images:
+        b64 = base64.b64encode(raw).decode("ascii")
+        content.append({"type": "image_url",
+                        "image_url": {"url": f"data:{mime or 'image/jpeg'};base64,{b64}"}})
+    messages: List[dict] = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    messages.append({"role": "user", "content": content})
+    return _stream_chat(messages, temperature=temperature, timeout=timeout)
+
+
 def _extract_json(text: str) -> Optional[dict]:
     """从回复中提取首个 JSON 对象 (容错 markdown 代码块/前后废话)"""
     if not text:

@@ -314,3 +314,149 @@ def attr_rows(node_path: str, attrs: Dict[str, Any], site: str = "JP") -> List[D
             "display": display,
         })
     return rows
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 类目属性下拉选项: 日文标签 → 中文翻译 (WorkBuddy 批量翻译 + SQLite 持久缓存)
+# ══════════════════════════════════════════════════════════════════════
+_LABEL_JA_RE = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")   # 含日文假名/汉字才翻译
+_LABEL_MAX_TEXTS = 1000
+_LABEL_MAX_LEN = 80
+_LABEL_BATCH_ITEMS = 40
+_LABEL_BATCH_CHARS = 700
+_LABEL_PROMPT_TMPL = (
+    "你是专业的日文到简体中文翻译，负责翻译亚马逊日本站商品分类属性的下拉选项名称。\n"
+    "请把下面 JSON 数组里的每个日文选项翻译成简洁、准确、常用的简体中文名称（专有名词用通用译名，不要带括号说明或解释）。\n"
+    "严格只输出一个 JSON 对象：键为输入数组中的原始日文文本（必须逐字一致，不可改动、增删键），值为对应的简体中文译文；"
+    "不要输出任何解释、前缀或 markdown 代码块。\n\n"
+)
+
+
+def _label_norm(text: Any) -> str:
+    return re.sub(r"\s+", " ", str(text or "")).strip()
+
+
+def _label_needs_translation(text: str) -> bool:
+    t = (text or "").strip()
+    return bool(t) and len(t) <= _LABEL_MAX_LEN and bool(_LABEL_JA_RE.search(t))
+
+
+def _label_cache_get(texts: List[str]) -> Dict[str, str]:
+    """从 SQLite 缓存读取已有译文 (读取异常不影响翻译流程)"""
+    out: Dict[str, str] = {}
+    try:
+        from server.database import get_db_connection
+        conn = get_db_connection()
+        try:
+            for i in range(0, len(texts), 400):
+                chunk = texts[i:i + 400]
+                marks = ",".join("?" for _ in chunk)
+                for row in conn.execute(
+                    f"SELECT source_text, zh_text FROM label_translations WHERE source_text IN ({marks})", chunk
+                ):
+                    out[row["source_text"]] = row["zh_text"]
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001
+        print(f"⚠️ 读取选项翻译缓存失败(忽略): {exc}")
+    return out
+
+
+def _label_cache_put(pairs: Dict[str, str]) -> None:
+    """把新译文写入 SQLite 缓存 (失败不影响本次返回)"""
+    if not pairs:
+        return
+    try:
+        from server.database import get_db_connection
+        conn = get_db_connection()
+        try:
+            conn.executemany(
+                "INSERT INTO label_translations (source_text, zh_text, updated_at) "
+                "VALUES (?, ?, CURRENT_TIMESTAMP) "
+                "ON CONFLICT(source_text) DO UPDATE SET zh_text=excluded.zh_text, updated_at=CURRENT_TIMESTAMP",
+                list(pairs.items())
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001
+        print(f"⚠️ 写入选项翻译缓存失败(忽略): {exc}")
+
+
+def _label_batches(items: List[str]) -> List[List[str]]:
+    batches, cur, chars = [], [], 0
+    for t in items:
+        add = len(t) + 4
+        if cur and (len(cur) >= _LABEL_BATCH_ITEMS or chars + add > _LABEL_BATCH_CHARS):
+            batches.append(cur)
+            cur, chars = [], 0
+        cur.append(t)
+        chars += add
+    if cur:
+        batches.append(cur)
+    return batches
+
+
+def _label_translate_batch(batch: List[str]) -> Dict[str, str]:
+    """WorkBuddy 批量翻译一批日文标签; 该批失败直接返回空(不阻断页面)"""
+    import json as _json
+    from server.services.workbuddy_service import chat as wb_chat, _extract_json
+
+    prompt = _LABEL_PROMPT_TMPL + _json.dumps(batch, ensure_ascii=False)
+    try:
+        text, _usage = wb_chat(prompt, temperature=0.1, timeout=180)
+    except Exception as exc:  # noqa: BLE001
+        print(f"⚠️ WorkBuddy 翻译选项标签失败(本批跳过): {exc}")
+        return {}
+    obj = _extract_json(text) or {}
+    out: Dict[str, str] = {}
+    for src in batch:
+        val = obj.get(src)
+        if isinstance(val, str):
+            val = _label_norm(val).strip('“”"\'「」『』')
+            if val:
+                out[src] = val
+    return out
+
+
+def translate_labels(texts: List[Any]) -> Dict[str, str]:
+    """日文选项标签批量翻译成中文; 返回 {原始日文: 中文译文}
+
+    - 仅处理含日文(假名/汉字)且未命中缓存的标签, 其余标签不返回(前端保持原文)
+    - 未命中缓存的标签按批并发调用 WorkBuddy, 译文写回 SQLite 缓存
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    uniq: List[str] = []
+    seen = set()
+    for raw in texts or []:
+        t = _label_norm(raw)
+        if not _label_needs_translation(t) or t in seen:
+            continue
+        seen.add(t)
+        uniq.append(t)
+        if len(uniq) >= _LABEL_MAX_TEXTS:
+            break
+    if not uniq:
+        return {}
+
+    cached = _label_cache_get(uniq)
+    missing = [t for t in uniq if t not in cached]
+    if missing:
+        batches = _label_batches(missing)
+        found: Dict[str, str] = {}
+        if batches:
+            with ThreadPoolExecutor(max_workers=min(3, len(batches))) as pool:
+                for part in pool.map(_label_translate_batch, batches):
+                    found.update(part)
+        # 模型偶发漏译个别标签: 对少量漏译项缩小批次补译一次
+        still_missing = [t for t in missing if t not in found]
+        if still_missing and len(still_missing) <= 30:
+            retry_batches = [still_missing[i:i + 8] for i in range(0, len(still_missing), 8)]
+            with ThreadPoolExecutor(max_workers=min(2, len(retry_batches))) as pool:
+                for part in pool.map(_label_translate_batch, retry_batches):
+                    found.update(part)
+        if found:
+            _label_cache_put(found)
+            cached.update(found)
+    return {t: cached[t] for t in uniq if t in cached}

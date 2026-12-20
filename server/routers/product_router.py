@@ -1,8 +1,8 @@
 """
 商品维护 API 路由
 """
-from typing import Optional, Dict, Any
-from fastapi import APIRouter, HTTPException, Query, Request, Depends
+from typing import Optional, Dict, Any, List
+from fastapi import APIRouter, HTTPException, Query, Request, Depends, File, Form, UploadFile
 from server.models.product_schemas import ProductCreateSchema, GenerateMatrixRequest
 from server.services.product_service import ProductService
 from server.dependencies import get_current_user, get_current_user_from_request
@@ -399,6 +399,586 @@ async def generate_bullets_ai(request: Request):
         raise HTTPException(status_code=500, detail="大模型未返回有效内容，请重试或手动生成")
 
     return {"code": 0, "msg": "生成成功", "data": {"raw": raw, "model": model_used, "source": source}}
+
+
+# ──────────────────────────────────────────────────────────────
+# 描述信息「自动生成」: 用「生成提示词」的提示词调用 WorkBuddy 大模型生成 5 条五点描述,
+# 并逐条调用 WorkBuddy 翻译成中文
+# ──────────────────────────────────────────────────────────────
+def _parse_bullets_and_translations(raw: str) -> Dict[str, Any]:
+    """从大模型回复中提取日文五点描述与中文翻译段 (与前端 extractAmpersandSection 规则兼容)"""
+    import re
+
+    text = (raw or "").strip()
+    if not text:
+        return {"bullets": [], "chinese_translations": []}
+
+    lines = [l.strip() for l in text.splitlines()]
+
+    def _clean_item(line: str) -> str:
+        s = re.sub(r'^\d+[\.、\s\-]+', '', (line or "").strip()).strip()
+        return s.strip('“”"\'「」『』')
+
+    def _is_sep(line: str) -> bool:
+        s = re.sub(r"\s+", "", line or "")
+        return bool(re.fullmatch(r"[&\-=*]{2,}", s)) or s.startswith("&")
+
+    # 1. 优先解析 &&&& 包围的日文段
+    bullets = []
+    in_amp = False
+    for line in lines:
+        s = re.sub(r"\s+", "", line)
+        if re.fullmatch(r"&{2,}", s):
+            if not in_amp:
+                in_amp = True
+                continue
+            break
+        if in_amp and line:
+            item = _clean_item(line)
+            if item:
+                bullets.append(item)
+
+    # 2. 备选: 「一、日文版」到「二、中文翻译」之间的段落
+    if not bullets and any(("日文版" in l or "日本語版" in l) for l in lines):
+        in_jp = False
+        for line in lines:
+            if "日文版" in line or "日本語版" in line:
+                in_jp = True
+                continue
+            if in_jp and ("中文翻译" in line or "二、" in line or "翻訳" in line):
+                break
+            if in_jp:
+                if not line or _is_sep(line):
+                    continue
+                item = _clean_item(line)
+                if item:
+                    bullets.append(item)
+
+    # 3. 兜底: 普通多行文本
+    if not bullets:
+        for line in lines:
+            if not line or _is_sep(line):
+                continue
+            if any(tag in line for tag in ("日文版", "日本語版", "中文翻译", "一、", "二、", "翻訳")):
+                continue
+            item = _clean_item(line)
+            if item:
+                bullets.append(item)
+
+    # 中文翻译段
+    chinese = []
+    split_match = None
+    for pat in (r"二[、.·\s]*中文翻译", r"中文翻译[:：]?", r"翻訳[:：]?"):
+        m = re.search(pat, text)
+        if m:
+            split_match = m
+            break
+    if split_match:
+        cn_part = text[split_match.end():]
+        for line in cn_part.splitlines():
+            line = line.strip()
+            if not line or _is_sep(line):
+                continue
+            item = _clean_item(line)
+            if item:
+                chinese.append(item)
+
+    return {"bullets": bullets[:5], "chinese_translations": chinese[:5]}
+
+
+def _workbuddy_chat(prompt: str, *, temperature: float = 0.7, timeout: int = 180) -> Dict[str, Any]:
+    """调用 WorkBuddy 大模型 (OpenAI 兼容流式网关，配置取系统设置/内置默认)，返回 {content, model, usage}"""
+    from server.config import WORKBUDDY_MODEL
+    from server.database import get_setting
+    from server.services.workbuddy_service import chat as wb_chat, WorkBuddyError
+
+    model = (get_setting("workbuddy_model", "") or "").strip() or WORKBUDDY_MODEL
+    try:
+        content, usage = wb_chat(prompt, temperature=temperature, timeout=timeout)
+    except WorkBuddyError as exc:
+        raise RuntimeError(f"WorkBuddy 接口调用失败: {exc}")
+    return {"content": content or "", "model": model, "usage": usage or {}}
+
+
+def _write_llm_call_log(scene: str, source: str, model: str, title: str, prompt: str, response: str,
+                        status: str, error_detail: str, usage: Dict[str, Any], duration_ms: int,
+                        created_by: str) -> None:
+    """写入大模型调用日志 (失败不影响主流程)"""
+    try:
+        from server.database import get_db_connection
+        conn = get_db_connection()
+        try:
+            conn.execute("""
+                INSERT INTO llm_call_logs (scene, source, model, title, prompt, response, status, error_detail,
+                                           prompt_tokens, completion_tokens, total_tokens, duration_ms, created_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                scene, source, model, title, prompt, (response or "")[:20000],
+                status, error_detail,
+                int(usage.get("prompt_tokens", 0)), int(usage.get("completion_tokens", 0)),
+                int(usage.get("total_tokens", 0)), duration_ms, created_by
+            ))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as log_err:
+        print(f"[LLM日志] 写入失败(不影响主流程): {log_err}")
+
+
+def _translate_bullets_via_workbuddy(bullets, title: str, username: str):
+    """逐条调用 WorkBuddy 把每条日文五点描述翻译成中文 (并发执行、按原顺序返回结果列表)"""
+    import re
+    import time as _time
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _translate_one(item):
+        idx, bullet = item
+        prompt = (
+            "你是专业的日中翻译。请将下面这条日文商品五点描述完整、准确地翻译成简体中文。\n"
+            "要求：只输出中文译文本身，不要序号、引号、前缀、解释或其他多余文字。\n\n"
+            f"{bullet}"
+        )
+        started = _time.monotonic()
+        try:
+            res = _workbuddy_chat(prompt, temperature=0.3, timeout=150)
+            content = res.get("content") or ""
+            text = " ".join(l.strip() for l in content.splitlines() if l.strip())
+            text = re.sub(r'^\d+[\.、\s\-]+', '', text).strip().strip('“”"\'「」『』')
+            return {
+                "index": idx, "text": text,
+                "status": "success" if text else "error",
+                "error": "" if text else "模型未返回中文译文",
+                "usage": res.get("usage") or {}, "model": res.get("model") or "",
+                "duration_ms": int((_time.monotonic() - started) * 1000), "prompt": prompt,
+            }
+        except Exception as exc:
+            return {
+                "index": idx, "text": "", "status": "error", "error": str(exc)[:2000],
+                "usage": {}, "model": "", "prompt": prompt,
+                "duration_ms": int((_time.monotonic() - started) * 1000),
+            }
+
+    if not bullets:
+        return []
+    with ThreadPoolExecutor(max_workers=min(5, len(bullets))) as pool:
+        results = list(pool.map(_translate_one, list(enumerate(bullets))))
+    results.sort(key=lambda r: r["index"])
+    for r in results:
+        _write_llm_call_log(
+            "bullets_translate", "workbuddy", r.get("model") or "", title, r.get("prompt", ""),
+            r.get("text", ""), r["status"], r.get("error", ""),
+            r.get("usage") or {}, int(r.get("duration_ms", 0)), username
+        )
+    return results
+
+
+def _generate_bullets_and_translate(prompt: str, title: str, username: str) -> Dict[str, Any]:
+    """调用 WorkBuddy 生成五点描述，再逐条翻译成中文"""
+    import time
+
+    started = time.monotonic()
+    raw, model_used, usage = "", "", {}
+    try:
+        gen = _workbuddy_chat(prompt, temperature=0.7, timeout=180)
+        raw = gen.get("content") or ""
+        model_used = gen.get("model") or ""
+        usage = gen.get("usage") or {}
+        if not raw.strip():
+            raise RuntimeError("WorkBuddy 未返回有效内容，请重试或手动生成")
+    except Exception as exc:
+        error_detail = str(exc)[:2000]
+        _write_llm_call_log(
+            "bullets_auto", "workbuddy", model_used, title, prompt, raw, "error", error_detail,
+            usage, int((time.monotonic() - started) * 1000), username
+        )
+        raise RuntimeError(f"调用 WorkBuddy 生成五点描述失败: {error_detail}")
+
+    _write_llm_call_log(
+        "bullets_auto", "workbuddy", model_used, title, prompt, raw, "success", "",
+        usage, int((time.monotonic() - started) * 1000), username
+    )
+
+    parsed = _parse_bullets_and_translations(raw)
+    bullets = parsed["bullets"]
+    if not bullets:
+        raise RuntimeError("WorkBuddy 返回结果中未解析到五点描述，请重试或手动生成")
+    fallback_cn = parsed["chinese_translations"]
+
+    translated = _translate_bullets_via_workbuddy(bullets, title, username)
+    chinese = []
+    for i, r in enumerate(translated):
+        text = (r.get("text") or "").strip()
+        if not text and i < len(fallback_cn):
+            text = fallback_cn[i]
+        chinese.append(text)
+
+    return {
+        "bullets": bullets,
+        "chinese_translations": chinese,
+        "raw": raw,
+        "model": model_used,
+        "source": "workbuddy",
+    }
+
+
+@router.post("/generate-bullets-auto", summary="描述信息自动生成: 用提示词调用 WorkBuddy 生成 5 条五点描述并逐条翻译中文")
+async def generate_bullets_auto(request: Request, user: Dict[str, Any] = Depends(get_current_user)):
+    """录入页「描述信息 → 自动生成」按钮调用:
+
+    1. 接收前端「生成提示词」按钮取得的提示词 (未传时服务端按标题回退生成同一提示词)
+    2. 调用 WorkBuddy 大模型 (配置取系统管理 → WorkBuddy 大模型) 生成 5 条日文五点描述
+    3. 逐条调用 WorkBuddy 将日文描述翻译成中文，返回与五点一一对应的中文译文
+    """
+    import asyncio
+
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="请求体必须为 JSON")
+
+    title = (body.get("title") or "").strip()
+    prompt = (body.get("prompt") or "").strip()
+    if not prompt:
+        if not title:
+            raise HTTPException(status_code=400, detail="请先填写产品标题！")
+        prompt = build_bullets_prompt(title)
+
+    username = (user or {}).get("username", "")
+    try:
+        data = await asyncio.to_thread(_generate_bullets_and_translate, prompt, title, username)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    return {"code": 0, "msg": "生成成功", "data": data}
+
+
+@router.post("/translate-option-labels", summary="类目属性下拉选项: 日文标签批量翻译中文（WorkBuddy，带持久缓存）")
+async def translate_option_labels(request: Request, user: Dict[str, Any] = Depends(get_current_user)):
+    """录入页加载类目属性后调用: 把下拉选项中的日文标签批量翻译成中文
+
+    请求体: {"texts": ["いいえ", "はい", ...]}
+    返回:   {"code":0,"data":{"いいえ":"否","はい":"是",...}}
+    - 仅翻译含日文(假名/汉字)的标签，纯英文/代码不返回，由前端保持原文
+    - 译文写入 label_translations 表永久缓存，同一标签全站只调用一次 WorkBuddy
+    """
+    import asyncio
+
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="请求体必须为 JSON")
+
+    texts = body.get("texts")
+    if not isinstance(texts, list):
+        raise HTTPException(status_code=400, detail="texts 必须为字符串数组")
+
+    from server.services.dxm_category_service import translate_labels
+    try:
+        data = await asyncio.to_thread(translate_labels, texts)
+    except Exception as exc:  # noqa: BLE001 - 翻译失败不阻断表单渲染
+        return {"code": 0, "msg": f"翻译失败，保持原文显示: {exc}", "data": {}}
+    return {"code": 0, "msg": "获取成功", "data": data}
+
+
+# ──────────────────────────────────────────────────────────────
+# 类目属性「材料/素材」: 基于商品标题由大模型分析主要材质 (日文) + 中文解释
+# ──────────────────────────────────────────────────────────────
+_MATERIAL_ANALYSIS_CACHE: Dict[str, Dict[str, str]] = {}
+
+
+def _analyze_material_by_title(title: str, candidates: list, username: str) -> Dict[str, str]:
+    """WorkBuddy 根据商品标题判断主要材质: 返回 {material_ja, material_zh} (同标题结果进程内缓存)"""
+    import time
+    from server.services.workbuddy_service import _extract_json
+
+    key = f"{title}\x00{'|'.join(candidates[:60])}"
+    cached = _MATERIAL_ANALYSIS_CACHE.get(key)
+    if cached:
+        return dict(cached)
+
+    prompt = (
+        "你是亚马逊日本站商品信息助手。请根据下面的商品标题，判断该商品的主要材质"
+        "（用于亚马逊日本站类目属性「素材 / 材料」）。\n\n"
+        f"商品标题：{title}\n\n"
+    )
+    if candidates:
+        prompt += (
+            "可选标准材质（日文）：" + "、".join(candidates) + "\n"
+            "优先从上述标准材质中选出最贴切的一项，并原样使用其日文写法；"
+            "若标题明显属于其它材质且列表中没有，可使用常见日文材质词。\n"
+        )
+    prompt += (
+        "要求：\n"
+        "1. material_ja：只填写日文材质名称（一个主要材质，不要数量词、颜色、品牌或解释）。\n"
+        "2. material_zh：对应的简体中文解释（材质中文名 + 简短说明，不超过 40 字）。\n"
+        '严格只输出一个 JSON 对象：{"material_ja":"...","material_zh":"..."}，'
+        "不要输出任何额外文字或 markdown 代码块。"
+    )
+
+    started = time.monotonic()
+    raw, model_used, usage = "", "", {}
+    status, error_detail = "success", ""
+    try:
+        gen = _workbuddy_chat(prompt, temperature=0.1, timeout=150)
+        raw = gen.get("content") or ""
+        model_used = gen.get("model") or ""
+        usage = gen.get("usage") or {}
+        obj = _extract_json(raw) or {}
+        material_ja = str(obj.get("material_ja") or "").strip()
+        material_zh = str(obj.get("material_zh") or "").strip()
+        if not material_ja:
+            raise RuntimeError("WorkBuddy 未返回有效的日文材质")
+        data = {"material_ja": material_ja[:80], "material_zh": material_zh[:200]}
+        _MATERIAL_ANALYSIS_CACHE[key] = data
+        if len(_MATERIAL_ANALYSIS_CACHE) > 500:
+            for old_key in list(_MATERIAL_ANALYSIS_CACHE)[:100]:
+                _MATERIAL_ANALYSIS_CACHE.pop(old_key, None)
+        return dict(data)
+    except Exception as exc:
+        status, error_detail = "error", str(exc)[:2000]
+        raise RuntimeError(f"分析商品材质失败: {error_detail}")
+    finally:
+        _write_llm_call_log(
+            "material_analyze", "workbuddy", model_used, title, prompt, raw, status, error_detail,
+            usage, int((time.monotonic() - started) * 1000), username
+        )
+
+
+@router.post("/analyze-material", summary="类目属性「材料/素材」: 基于商品标题分析主要材质（日文 + 中文解释）")
+async def analyze_material(request: Request, user: Dict[str, Any] = Depends(get_current_user)):
+    """录入页类目属性加载「材料/素材」字段后调用
+
+    请求体: {"title": "商品标题", "candidates": ["アクリル", ...]}  (candidates 可选，为该类目标准材质列表)
+    返回:   {"code":0,"data":{"material_ja":"日文材质","material_zh":"中文解释"}}
+    """
+    import asyncio
+
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="请求体必须为 JSON")
+
+    title = (body.get("title") or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="请先填写产品标题！")
+
+    candidates = []
+    candidates_raw = body.get("candidates") or []
+    if isinstance(candidates_raw, list):
+        for item in candidates_raw:
+            s = str(item or "").strip()
+            if s and len(s) <= 60 and s not in candidates:
+                candidates.append(s)
+            if len(candidates) >= 100:
+                break
+
+    username = (user or {}).get("username", "")
+    try:
+        data = await asyncio.to_thread(_analyze_material_by_title, title, candidates, username)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=str(exc))
+    return {"code": 0, "msg": "分析成功", "data": data}
+
+
+# ──────────────────────────────────────────────────────────────
+# 变体明细「智能解析 SKU 尺寸」: 从聊天记录文本/图片中由 WorkBuddy 解析
+# 各 SKU 的商品本身尺寸重量 + 打包后尺寸重量
+# ──────────────────────────────────────────────────────────────
+_SKU_SPEC_SYSTEM_PROMPT = "你是跨境电商与物流数据整理专家，只输出合法 JSON，不输出任何解释或 markdown 代码块。"
+_SKU_SPEC_PROMPT_PREFIX = """请从下面提供的聊天记录文本和/或图片中，解析出所有出现的 SKU（商品规格/编码/款式），并提取每个 SKU 的两组尺寸与重量：
+1. 商品本身（未打包 / 裸品 / 单品 / 净重）的长、宽、高、重量；
+2. 打包后（含包装 / 外箱 / 发货打包 / 毛重）的长、宽、高、重量。
+
+规则：
+- 所有长度统一换算为厘米(cm)：mm÷10、m×100、cm保持、英寸×2.54；重量统一换算为千克(kg)：g÷1000、斤×0.5、磅×0.4536、盎司×0.02835、kg保持。
+- 每个 SKU 输出一条；如果多个 SKU 共用同一组尺寸，也要拆分为每个 SKU 分别输出完整记录。
+- sku 字段填写 SKU 编码/货号本身（保留原文大小写和符号）；如果原文没有 SKU 编码、只有颜色/尺码/规格名称，则用规格名称作为 sku；不要把颜色、尺码等修饰混进已有的 SKU 编码中。同一 SKU 多处出现时合并为一条，优先采用更完整/更新的数值。
+- 区分「商品本身尺寸」和「打包后尺寸」：带有 打包/包装/外箱/发货/纸箱/含包装/package 的描述归入 package；带有 裸品/单品/商品本身/未包装/净重 的归入 product。只有一组数据时，另一组字段填 null。
+- 原文未提及或无法确定的字段填 null，不要编造。
+- notes 记录无法归属到具体 SKU 的补充信息或换算说明，没有则为空数组。
+
+严格只输出一个 JSON 对象，格式如下（不要 markdown 代码块）：
+{"items":[{"sku":"SKU编码/名称","product":{"length_cm":null,"width_cm":null,"height_cm":null,"weight_kg":null},"package":{"length_cm":null,"width_cm":null,"height_cm":null,"weight_kg":null}}],"notes":[]}
+
+聊天记录/文本：
+"""
+
+
+def _sku_spec_num(value: Any) -> Optional[float]:
+    """解析模型返回的数值 (允许数字字符串，非正数/无效返回 None)"""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        f = float(value)
+    else:
+        import re
+        s = str(value).strip().replace(",", ".")
+        m = re.search(r"-?\d+(?:\.\d+)?", s)
+        if not m:
+            return None
+        f = float(m.group(0))
+    if f != f or f <= 0:
+        return None
+    return round(f, 3)
+
+
+def _sku_spec_norm_dims(node: Any) -> Dict[str, Optional[float]]:
+    node = node if isinstance(node, dict) else {}
+
+    def pick(*keys):
+        for k in keys:
+            if k in node and node.get(k) not in (None, ""):
+                return node.get(k)
+        return None
+
+    return {
+        "length_cm": _sku_spec_num(pick("length_cm", "length", "l", "长", "长度")),
+        "width_cm": _sku_spec_num(pick("width_cm", "width", "w", "宽", "宽度")),
+        "height_cm": _sku_spec_num(pick("height_cm", "height", "h", "高", "高度")),
+        "weight_kg": _sku_spec_num(pick("weight_kg", "weight", "wt", "重", "重量")),
+    }
+
+
+def _normalize_sku_spec_result(obj: Any, raw: str) -> Dict[str, Any]:
+    """校验并规范化 WorkBuddy 返回的 SKU 尺寸 JSON (按 SKU 合并去重)"""
+    if not isinstance(obj, dict):
+        raise RuntimeError("模型返回内容不是合法 JSON")
+    rows = obj.get("items")
+    if not isinstance(rows, list):
+        raise RuntimeError("模型返回 JSON 缺少 items 数组")
+
+    merged: Dict[str, Dict[str, Any]] = {}
+    order: List[str] = []
+
+    def ensure(sku: str) -> Dict[str, Any]:
+        if sku not in merged:
+            merged[sku] = {
+                "sku": sku,
+                "product": {"length_cm": None, "width_cm": None, "height_cm": None, "weight_kg": None},
+                "package": {"length_cm": None, "width_cm": None, "height_cm": None, "weight_kg": None},
+            }
+            order.append(sku)
+        return merged[sku]
+
+    for idx, row in enumerate(rows):
+        if not isinstance(row, dict):
+            continue
+        sku = str(row.get("sku") or row.get("SKU") or row.get("code") or row.get("name") or "").strip()
+        prod_node = row.get("product")
+        if not isinstance(prod_node, dict):
+            prod_node = row.get("product_size") or row.get("item") or row.get("裸品") or {}
+        pack_node = row.get("package")
+        if not isinstance(pack_node, dict):
+            pack_node = row.get("packaged") or row.get("package_size") or row.get("packaging") or row.get("打包") or {}
+        product = _sku_spec_norm_dims(prod_node)
+        package = _sku_spec_norm_dims(pack_node)
+        has_data = any(v is not None for v in product.values()) or any(v is not None for v in package.values())
+        if not sku:
+            if not has_data:
+                continue
+            sku = f"未识别SKU#{idx + 1}"
+        rec = ensure(sku)
+        for grp, dims in (("product", product), ("package", package)):
+            for k, v in dims.items():
+                if v is not None and rec[grp][k] is None:
+                    rec[grp][k] = v
+
+    items = [merged[s] for s in order]
+    if not items:
+        raise RuntimeError("未从内容中解析到任何 SKU 尺寸信息，请补充更清晰的文本或图片后重试")
+
+    notes_raw = obj.get("notes")
+    notes: List[str] = []
+    if isinstance(notes_raw, str) and notes_raw.strip():
+        notes = [notes_raw.strip()]
+    elif isinstance(notes_raw, list):
+        notes = [str(x).strip() for x in notes_raw if str(x or "").strip()]
+    return {"items": items, "notes": notes[:20], "raw": raw}
+
+
+def _parse_sku_specs_via_workbuddy(text: str, image_items: list, username: str) -> Dict[str, Any]:
+    """调用 WorkBuddy (文本 / 图片多模态) 解析 SKU 尺寸并规范化返回"""
+    import time
+    from server.config import WORKBUDDY_MODEL
+    from server.database import get_setting
+    from server.services.workbuddy_service import chat_with_image_items, _extract_json
+
+    model = (get_setting("workbuddy_model", "") or "").strip() or WORKBUDDY_MODEL
+    prompt = _SKU_SPEC_PROMPT_PREFIX + (text if text else "（无文本，仅根据附图解析）")
+    if image_items:
+        prompt += f"\n\n（另附 {len(image_items)} 张图片，请结合图片中的文字/表格/聊天记录一起解析）"
+
+    started = time.monotonic()
+    raw, usage = "", {}
+    status, error_detail = "success", ""
+    title_for_log = text[:120] if text else f"图片解析({len(image_items)}张)"
+    try:
+        raw, usage = chat_with_image_items(
+            prompt, image_items, system=_SKU_SPEC_SYSTEM_PROMPT, temperature=0.1, timeout=240
+        )
+        obj = _extract_json(raw)
+        normalized = _normalize_sku_spec_result(obj, raw)
+        return {"items": normalized["items"], "notes": normalized["notes"], "raw": raw, "model": model}
+    except Exception as exc:  # noqa: BLE001
+        status, error_detail = "error", str(exc)[:2000]
+        raise RuntimeError(f"解析 SKU 尺寸失败: {error_detail}")
+    finally:
+        _write_llm_call_log(
+            "sku_spec_parse", "workbuddy", model, title_for_log, prompt, raw, status, error_detail,
+            usage or {}, int((time.monotonic() - started) * 1000), username
+        )
+
+
+@router.post("/parse-sku-specs", summary="解析聊天记录/图片中的 SKU 商品尺寸与打包尺寸（WorkBuddy 大模型）")
+async def parse_sku_specs(
+    text: str = Form(""),
+    images: Optional[List[UploadFile]] = File(None),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """变体明细表格区域「智能解析 SKU 尺寸」弹框调用
+
+    请求: multipart/form-data
+      - text: 聊天记录 / 文本 (可选)
+      - images: 图片文件 (可选，可多张，最多 6 张，单张 <= 8MB)
+    返回: {"code":0,"data":{"items":[{"sku","product":{length_cm,width_cm,height_cm,weight_kg},
+                                                   "package":{length_cm,width_cm,height_cm,weight_kg}}],
+                            "notes":[],"raw":...,"model":...}}
+    """
+    import asyncio
+    import mimetypes
+
+    text = (text or "").strip()
+    if len(text) > 50000:
+        raise HTTPException(status_code=400, detail="文本内容过长（最多 50000 字符），请精简后重试")
+
+    image_items = []
+    files = list(images or [])
+    if len(files) > 6:
+        raise HTTPException(status_code=400, detail="最多上传 6 张图片")
+    for f in files:
+        raw_bytes = await f.read()
+        if not raw_bytes:
+            continue
+        fname = f.filename or "image"
+        if len(raw_bytes) > 8 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail=f"图片「{fname}」超过 8MB 上限，请压缩后重试")
+        mime = (f.content_type or "").split(";")[0].strip().lower()
+        if not mime.startswith("image/"):
+            mime = (mimetypes.guess_type(fname)[0] or "").lower()
+        if not mime.startswith("image/"):
+            raise HTTPException(status_code=400, detail=f"「{fname}」不是有效的图片文件")
+        image_items.append((raw_bytes, mime))
+
+    if not text and not image_items:
+        raise HTTPException(status_code=400, detail="请粘贴聊天记录文本或上传图片后再解析！")
+
+    username = (user or {}).get("username", "")
+    try:
+        data = await asyncio.to_thread(_parse_sku_specs_via_workbuddy, text, image_items, username)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=str(exc))
+    return {"code": 0, "msg": "解析成功", "data": data}
 
 
 @router.post("", summary="保存/创建商品与变体信息 (需「商品新建」按钮权限)")
