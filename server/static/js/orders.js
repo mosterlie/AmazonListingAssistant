@@ -813,7 +813,9 @@ const CN_CARRIERS = [
     url: () => "https://www.deppon.com/" },
   { code: "jd", name: "京东物流", test: n => /^(JD|JDV|JDX)\d+/i.test(n),
     url: () => "https://www.jdl.com/" },
-  { code: "youzhengguonei", name: "中国邮政", test: n => /^[A-Z]{2}\d{9}CN$/i.test(n),
+  // 中国邮政: 国际/EMS 单号 AA123456789CN; 国内邮政快递包裹 96/98 开头 13 位纯数字 (如 9823963396343)
+  { code: "youzhengguonei", name: "中国邮政",
+    test: n => /^[A-Z]{2}\d{9}CN$/i.test(n) || /^(96|98)\d{11}$/.test(n),
     url: () => "https://www.ems.com.cn/" },
   { code: "baishiwuliu", name: "百世快递", test: n => /^(HTKY|BSHT)/i.test(n),
     url: () => "https://www.800bestex.com/" },
