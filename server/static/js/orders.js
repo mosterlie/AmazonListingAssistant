@@ -2708,6 +2708,37 @@ async function jumpToForwarderLink() {
 /* ───────── 补录信息 (采购日期 / 国内包裹数量 / 国内单号) ───────── */
 let supplementOrderId = 0;
 
+/* 报关金额: 每 kg 3 USD → 重量(g) / 1000 * 3, 保留两位小数 */
+function calcOrderCustomsUsd(weightG) {
+  const s = String(weightG == null ? "" : weightG).trim();
+  const w = Number(s);
+  if (!s || !isFinite(w) || w < 0) return "";
+  return (w * 3 / 1000).toFixed(2);
+}
+
+function updateSupCustomsAmount() {
+  const wEl = document.getElementById("supProductWeight");
+  const cEl = document.getElementById("supCustomsAmount");
+  if (cEl) cEl.value = calcOrderCustomsUsd(wEl ? wEl.value : "");
+}
+
+/* 城市为空时从地址中提取: 静岡市駿河区… → 静岡市; 大分市牧… → 大分市 */
+function deriveCityFromOrderAddress(address, province) {
+  let s = String(address == null ? "" : address).replace(/\s+/g, "");
+  if (!s) return "";
+  const p = String(province == null ? "" : province).replace(/\s+/g, "");
+  if (p && s.indexOf(p) === 0 && s.length > p.length) {
+    s = s.slice(p.length);
+  } else if (!p) {
+    const mpre = s.match(/^(.{1,5}?[都道府県省])(.+)$/);
+    if (mpre && /^.{1,12}?[市区町村]/.test(mpre[2])) s = mpre[2];
+  }
+  let m = s.match(/^(.{1,12}?市)/);
+  if (m) return m[1];
+  m = s.match(/^(.{1,12}?[区町村])/);
+  return m ? m[1] : "";
+}
+
 async function openOrderSupplement(orderId) {
   const modal = document.getElementById("orderSupplementModal");
   const sub = document.getElementById("orderSuppSub");
@@ -2725,6 +2756,12 @@ async function openOrderSupplement(orderId) {
   if (priceEl) priceEl.value = "";
   const linkEl0 = document.getElementById("supPurchaseLink");
   if (linkEl0) linkEl0.value = "";
+  const weightEl0 = document.getElementById("supProductWeight");
+  if (weightEl0) weightEl0.value = "";
+  const customsEl0 = document.getElementById("supCustomsAmount");
+  if (customsEl0) customsEl0.value = "";
+  const cityEl0 = document.getElementById("supCity");
+  if (cityEl0) cityEl0.value = "";
   const priceWrap = document.getElementById("supPriceWrap");
   if (priceWrap) priceWrap.style.display = "";   // 订单管理 / 履约工作台均支持采购价
   modal.style.display = "flex";
@@ -2741,6 +2778,26 @@ async function openOrderSupplement(orderId) {
     if (priceEl) priceEl.value = o.purchase_price || "";
     const linkEl = document.getElementById("supPurchaseLink");
     if (linkEl) linkEl.value = o.purchase_link || "";
+    const weightEl = document.getElementById("supProductWeight");
+    if (weightEl) weightEl.value = o.product_weight_g || "";
+    const customsEl = document.getElementById("supCustomsAmount");
+    if (customsEl) customsEl.value = o.customs_amount_usd || calcOrderCustomsUsd(weightEl ? weightEl.value : "");
+    // 城市: 默认读取订单详情, 不可编辑; 详情列缺失时再从收货人接口补取
+    const cityEl = document.getElementById("supCity");
+    if (cityEl) {
+      cityEl.value = o.receiver_city || "";
+      if (FM_VARIANT && supplementOrderId && !cityEl.value) {
+        const oid = supplementOrderId;
+        fetch(`/api/fulfillment/orders/${oid}/receiver`, { cache: "no-store" })
+          .then(r => r.json()).then(b => {
+            if (supplementOrderId !== oid || !b || b.code !== 0 || !b.data) return;
+            const d = b.data || {};
+            const city = d.city || deriveCityFromOrderAddress(
+              d.address1 || d.address_full || d.short_address, d.province);
+            if (city) cityEl.value = city;
+          }).catch(() => {});
+      }
+    }
   } catch (e) {
     if (e.message !== "未登录") showToast("加载失败: " + e.message, "error");
   }
@@ -2773,6 +2830,24 @@ function collectOrderSupplement() {
     return null;
   }
   payload.purchase_price = price;
+  // 商品重量(g) 选填; 报关金额由后端按 3 USD/kg 自动计算
+  const weightEl = document.getElementById("supProductWeight");
+  const weight = weightEl ? String(weightEl.value || "").trim() : "";
+  if (weight && !/^\d{1,7}(\.\d{1,3})?$/.test(weight)) {
+    showToast("商品重量需为数字（g，最多三位小数）", "error");
+    return null;
+  }
+  payload.product_weight_g = weight;
+  // 报关金额: 默认随重量自动计算, 但允许手动修改; 清空则仍按重量自动计算
+  const customsEl = document.getElementById("supCustomsAmount");
+  let customs = customsEl ? String(customsEl.value || "").trim() : "";
+  if (!customs && weight) customs = calcOrderCustomsUsd(weight);
+  if (customs && !/^\d{1,7}(\.\d{1,2})?$/.test(customs)) {
+    showToast("报关金额需为数字（USD，最多两位小数）", "error");
+    return null;
+  }
+  if (customs && customsEl) customsEl.value = customs;
+  payload.customs_amount_usd = customs;
   const linkEl = document.getElementById("supPurchaseLink");
   let link = linkEl ? String(linkEl.value || "").trim() : "";
   if (link) {

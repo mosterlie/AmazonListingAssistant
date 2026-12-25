@@ -503,6 +503,31 @@
             style="margin-top:3px; padding:5px 8px; font-size:0.8rem;"
             placeholder="待补录（不填则默认记为待补录）">
         </label>
+        <label style="font-size:0.78rem; color:#334155;">
+          商品重量
+          <div style="margin-top:3px; position:relative;">
+            <input type="number" id="supProductWeight" min="0" step="0.001" class="form-input"
+              style="padding:5px 30px 5px 8px; font-size:0.8rem;" placeholder="选填"
+              oninput="updateSupCustomsAmount()">
+            <span style="position:absolute; right:8px; top:50%; transform:translateY(-50%);
+              font-size:0.74rem; color:#64748b; pointer-events:none; user-select:none;">g</span>
+          </div>
+        </label>
+        <label style="font-size:0.78rem; color:#334155;" title="默认按 3 USD/kg 自动计算，可手动修改">
+          报关金额
+          <div style="margin-top:3px; position:relative;">
+            <input type="text" id="supCustomsAmount" class="form-input" inputmode="decimal"
+              style="padding:5px 42px 5px 8px; font-size:0.8rem;" placeholder="自动计算">
+            <span style="position:absolute; right:8px; top:50%; transform:translateY(-50%);
+              font-size:0.74rem; color:#64748b; pointer-events:none; user-select:none;">USD</span>
+          </div>
+        </label>
+        <label style="font-size:0.78rem; color:#334155;" title="默认读取订单详情中的城市，不可编辑">
+          城市
+          <input type="text" id="supCity" class="form-input" readonly tabindex="-1"
+            style="margin-top:3px; padding:5px 8px; font-size:0.8rem; background:#f1f5f9; color:#334155;"
+            placeholder="—">
+        </label>
         <label style="grid-column:1 / -1; font-size:0.78rem; color:#334155;">
           采购链接 <span style="color:#94a3b8; font-size:0.7rem;">(选填)</span>
           <input type="text" id="supPurchaseLink" class="form-input"
@@ -515,8 +540,41 @@
     <div class="custom-modal-footer" style="padding:7px 12px !important;">
       <button class="btn btn-outline" type="button" style="padding:5px 14px; font-size:0.82rem;"
         onclick="closeOrderSupplement()">取消</button>
+      <button class="btn btn-primary" type="button" id="suppDxmBtn"
+        style="padding:5px 18px; font-size:0.84rem;" onclick="saveAndSubmitDxm()">保存并提交DXM</button>
       <button class="btn btn-primary" type="button" id="suppSaveBtn"
-        style="padding:5px 18px; font-size:0.84rem;" onclick="saveOrderSupplementUnified()">提交补录与素材</button>
+        style="padding:5px 18px; font-size:0.84rem;" onclick="saveOrderSupplementUnified()">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 提交店小秘进度弹窗 -->
+<div id="dxmSubmitModal" class="custom-modal" style="display:none; z-index:10040;">
+  <div class="custom-modal-backdrop"></div>
+  <div class="custom-modal-dialog" style="max-width:560px; max-height:88vh; display:flex; flex-direction:column;">
+    <div class="custom-modal-header" style="padding:10px 14px;">
+      <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+        <span style="font-size:1.15rem;">🚀</span>
+        <div style="min-width:0;">
+          <h3 style="margin:0; font-size:0.94rem; color:#0f172a; font-weight:700;">提交店小秘</h3>
+          <div id="dxmSubmitSub" style="font-size:0.74rem; color:var(--text-muted); margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">—</div>
+        </div>
+      </div>
+      <button class="custom-modal-close" type="button" id="dxmSubmitX" onclick="closeDxmSubmitModal()">✕</button>
+    </div>
+    <div class="custom-modal-body" style="padding:12px 16px; overflow:auto;">
+      <div style="height:6px; background:#e2e8f0; border-radius:9999px; overflow:hidden; margin-bottom:10px;">
+        <div id="dxmSubmitBar" style="height:100%; width:0%; background:#0ea5e9; transition:width .2s;"></div>
+      </div>
+      <div id="dxmSubmitSteps"></div>
+      <div id="dxmSubmitResult" style="margin-top:8px; font-size:0.8rem; line-height:1.5;"></div>
+    </div>
+    <div class="custom-modal-footer">
+      <button class="btn btn-outline" type="button" id="dxmSubmitStartOverBtn"
+        style="display:none; padding:5px 14px; font-size:0.82rem;" onclick="startDxmFromHead()">↻ 从头开始</button>
+      <button class="btn btn-outline" type="button" id="dxmSubmitResumeBtn"
+        style="display:none; padding:5px 14px; font-size:0.82rem;" onclick="resumeDxmSubmit()">▶ 从第 N 步开始</button>
+      <button class="btn btn-primary" type="button" id="dxmSubmitCloseBtn" onclick="closeDxmSubmitModal()" disabled>执行中...</button>
     </div>
   </div>
 </div>
@@ -754,6 +812,6 @@
   window.FM_CAN_EDIT = hasPerm('fulfillment:edit');
   window.FM_CAN_DELETE = hasPerm('fulfillment:delete');
 </script>
-<script src="/static/js/orders.js?v=20261220_cnpost1"></script>
-<script src="/static/js/fulfillment_workspace.js?v=20261220_purchlink1"></script>
+<script src="/static/js/orders.js?v=20261225_city2"></script>
+<script src="/static/js/fulfillment_workspace.js?v=20261225_dxm4"></script>
 {% endblock %}

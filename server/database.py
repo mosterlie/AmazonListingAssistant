@@ -1063,6 +1063,9 @@ def init_db():
         ("purchase_price TEXT DEFAULT ''", "purchase_price"),
         # 采购链接 (可选): 补录录入, 详情展示可点击复制
         ("purchase_link TEXT DEFAULT ''", "purchase_link"),
+        # 商品重量 (g, 补录录入) 与自动计算的报关金额 (USD, 3 USD/kg)
+        ("product_weight_g TEXT DEFAULT ''", "product_weight_g"),
+        ("customs_amount_usd TEXT DEFAULT ''", "customs_amount_usd"),
         # 配送城市 (店小秘 dxmPackageAddr.city 同步)
         ("receiver_city TEXT DEFAULT ''", "receiver_city"),
         # 原始报文 (收货人/备注等), 复制整行时使用, 保证履约模块自持数据
@@ -1308,6 +1311,20 @@ def init_db():
     );
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_fm_inv_item ON fm_invoice_items(invoice_id);")
+
+    # 履约订单「保存并提交DXM」执行步骤记录 (每单一条, 失败后从首个未成功步骤继续)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS fm_dxm_submit_runs (
+        order_id INTEGER PRIMARY KEY,
+        order_sn TEXT DEFAULT '',
+        status TEXT DEFAULT '',
+        failed_step INTEGER DEFAULT 0,
+        steps_json TEXT DEFAULT '{}',
+        error_message TEXT DEFAULT '',
+        started_at TEXT DEFAULT '',
+        updated_at TEXT DEFAULT ''
+    );
+    """)
 
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS fm_invoice_links (

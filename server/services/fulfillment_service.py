@@ -57,6 +57,7 @@ def _clean(value: Any, limit: int = 200) -> str:
 
 
 _PRICE_RE = re.compile(r"^\d{1,7}(\.\d{1,2})?$")
+_WEIGHT_G_RE = re.compile(r"^\d{1,7}(\.\d{1,3})?$")
 
 
 def _norm_purchase_price(raw: Any) -> str:
@@ -67,6 +68,27 @@ def _norm_purchase_price(raw: Any) -> str:
     if not _PRICE_RE.fullmatch(s):
         raise HTTPException(status_code=400, detail="采购价需为数字 (最多两位小数)")
     return s
+
+
+def _norm_product_weight_g(raw: Any) -> str:
+    """商品重量(g)规范化: 空 → ''; 合法数字(最多三位小数) → 原串; 其它抛 400"""
+    s = str(raw if raw is not None else "").strip()
+    if not s:
+        return ""
+    if not _WEIGHT_G_RE.fullmatch(s):
+        raise HTTPException(status_code=400, detail="商品重量需为数字 (g, 最多三位小数)")
+    return s
+
+
+def _customs_amount_usd(weight_g: str) -> str:
+    """报关金额(USD) = 商品重量(g) / 1000 * 3 USD/kg, 保留两位小数; 空重量 → ''"""
+    s = str(weight_g or "").strip()
+    if not s:
+        return ""
+    try:
+        return f"{float(s) * 3.0 / 1000.0 + 1e-9:.2f}"
+    except (TypeError, ValueError):
+        return ""
 
 
 # 终态订单: 履约工作台默认不展示 (已关闭 / 已退还)
@@ -522,7 +544,10 @@ class FulfillmentService:
             row = conn.execute("""
                 SELECT id, order_sn, purchase_date, domestic_package_count,
                        domestic_tracking_no, IFNULL(purchase_price, '') AS purchase_price,
-                       IFNULL(purchase_link, '') AS purchase_link
+                       IFNULL(purchase_link, '') AS purchase_link,
+                       IFNULL(product_weight_g, '') AS product_weight_g,
+                       IFNULL(customs_amount_usd, '') AS customs_amount_usd,
+                       IFNULL(receiver_city, '') AS receiver_city
                 FROM fm_orders WHERE id = ?
             """, (order_id,)).fetchone()
         finally:
@@ -536,8 +561,11 @@ class FulfillmentService:
                               domestic_package_count: int = 0,
                               domestic_tracking_no: str = "",
                               purchase_price: Optional[str] = None,
-                              purchase_link: Optional[str] = None) -> Dict[str, Any]:
-        """补录信息; purchase_price: None=不修改, ""=清空, 数字串=保存; purchase_link: None=不修改"""
+                              purchase_link: Optional[str] = None,
+                              product_weight_g: Optional[str] = None,
+                              customs_amount_usd: Optional[str] = None) -> Dict[str, Any]:
+        """补录信息; None=不修改, ""=清空, 数字串=保存。
+        报关金额: 不传时按重量自动算 (3 USD/kg); 传空串时仍按重量自动算; 传数字时可手动覆盖。"""
         tracking = _clean(domestic_tracking_no, 200)
         # 「待补录」允许保存 (人工标记补录已完成但暂无单号, 后续文档回补会自动覆盖);
         # 其它占位文本仍拒绝, 避免复制出去被当成真实单号
@@ -557,39 +585,38 @@ class FulfillmentService:
                     raise HTTPException(status_code=400, detail="采购链接需以 http:// 或 https:// 开头")
             else:
                 link = ""
+        weight = None if product_weight_g is None else _norm_product_weight_g(product_weight_g)
+        customs_usd = None
+        if customs_amount_usd is not None:
+            cs = str(customs_amount_usd or "").strip()
+            if cs:
+                if not re.fullmatch(r"\d{1,7}(\.\d{1,2})?", cs):
+                    raise HTTPException(status_code=400, detail="报关金额需为数字 (USD, 最多两位小数)")
+                customs_usd = f"{float(cs):.2f}"
+            else:
+                customs_usd = _customs_amount_usd(weight or "")
+        elif weight is not None:
+            customs_usd = _customs_amount_usd(weight)
         conn = get_db_connection()
         try:
-            if price is None and link is None:
-                cur = conn.execute("""
-                    UPDATE fm_orders SET purchase_date = ?, domestic_package_count = ?,
-                        domestic_tracking_no = ?, updated_at = CURRENT_TIMESTAMP
-                    WHERE id = ?
-                """, (_clean(purchase_date, 40), int(domestic_package_count or 0),
-                      tracking, order_id))
-            elif link is None:
-                cur = conn.execute("""
-                    UPDATE fm_orders SET purchase_date = ?, domestic_package_count = ?,
-                        domestic_tracking_no = ?, purchase_price = ?,
-                        updated_at = CURRENT_TIMESTAMP
-                    WHERE id = ?
-                """, (_clean(purchase_date, 40), int(domestic_package_count or 0),
-                      tracking, price, order_id))
-            elif price is None:
-                cur = conn.execute("""
-                    UPDATE fm_orders SET purchase_date = ?, domestic_package_count = ?,
-                        domestic_tracking_no = ?, purchase_link = ?,
-                        updated_at = CURRENT_TIMESTAMP
-                    WHERE id = ?
-                """, (_clean(purchase_date, 40), int(domestic_package_count or 0),
-                      tracking, link, order_id))
-            else:
-                cur = conn.execute("""
-                    UPDATE fm_orders SET purchase_date = ?, domestic_package_count = ?,
-                        domestic_tracking_no = ?, purchase_price = ?, purchase_link = ?,
-                        updated_at = CURRENT_TIMESTAMP
-                    WHERE id = ?
-                """, (_clean(purchase_date, 40), int(domestic_package_count or 0),
-                      tracking, price, link, order_id))
+            sets = ["purchase_date = ?", "domestic_package_count = ?",
+                    "domestic_tracking_no = ?", "updated_at = CURRENT_TIMESTAMP"]
+            vals: List[Any] = [_clean(purchase_date, 40), int(domestic_package_count or 0), tracking]
+            if price is not None:
+                sets.append("purchase_price = ?")
+                vals.append(price)
+            if link is not None:
+                sets.append("purchase_link = ?")
+                vals.append(link)
+            if weight is not None:
+                sets.append("product_weight_g = ?")
+                vals.append(weight)
+            if customs_usd is not None:
+                sets.append("customs_amount_usd = ?")
+                vals.append(customs_usd)
+            vals.append(order_id)
+            cur = conn.execute(
+                f"UPDATE fm_orders SET {', '.join(sets)} WHERE id = ?", vals)
             conn.commit()
             if not cur.rowcount:
                 raise HTTPException(status_code=404, detail="履约订单不存在")

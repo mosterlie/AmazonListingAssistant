@@ -568,17 +568,17 @@
   /* 统一提交: 补录字段 + 暂存素材, 全成功才关闭弹窗 */
   async function saveOrderSupplementUnified() {
     const btn = document.getElementById("suppSaveBtn");
-    if (btn && btn.disabled) return;
+    if (btn && btn.disabled) return false;
     if (typeof collectOrderSupplement !== "function") {
       showToast("页面脚本未就绪，请刷新后重试", "error");
-      return;
+      return false;
     }
     const payload = collectOrderSupplement();
-    if (!payload) return;
+    if (!payload) return false;
 
     hideSupFails();
     const oldText = btn ? btn.textContent : "";
-    if (btn) { btn.disabled = true; btn.textContent = "提交中..."; }
+    if (btn) { btn.disabled = true; btn.textContent = "保存中..."; }
 
     let saved = false;
     try {
@@ -591,24 +591,342 @@
     let result = { ok: 0, failed: [] };
     if (saved && SUP.files.length) result = await uploadSupMaterials();
 
-    if (btn) { btn.disabled = false; btn.textContent = oldText || "提交补录与素材"; }
+    if (btn) { btn.disabled = false; btn.textContent = oldText || "保存"; }
 
     if (!saved) {
       drawMaterialPanel();
-      return;
+      return false;
     }
 
     if (result.failed.length) {
       drawMaterialPanel();          // 重绘会重建失败清单容器, 之后再渲染
       showSupFails(result.failed, result.ok);
       showToast(`素材成功 ${result.ok} 个，失败 ${result.failed.length} 个`, "error");
-      return;
+      return false;
     }
 
     closeOrderSupplement();
     await loadOrders();
     showToast(result.ok ? `提交完成，已上传 ${result.ok} 个素材` : "补录信息已保存", "success");
+    return true;
   }
+
+  /* ───────── 保存并提交DXM: 串行操作店小秘 + 进度弹框, 成功后保存订单 ───────── */
+  const DXM_SUBMIT_STEPS = [
+    { idx: 1, title: "填写收货地址（城市）" },
+    { idx: 2, title: "填写报关信息（中文名称 / 英文名称 / 申报金额 / 申报重量）" },
+    { idx: 3, title: "填写物流信息（自动获取 / CH1日本佐川小包）" },
+    { idx: 4, title: "审核订单" },
+    { idx: 5, title: "申请运单号" },
+    { idx: 6, title: "移入待打单" },
+    { idx: 7, title: "保存订单" },
+  ];
+  const DXM_SUBMIT_ICON = { pending: "○", running: "⏳", success: "✅", error: "❌" };
+  let DXM_SUBMIT_RUNNING = false;
+  let DXM_READY_CTX = null;
+  let DXM_NEXT_STEP = 0;
+
+  function dxmSubmitRender(states) {
+    const box = document.getElementById("dxmSubmitSteps");
+    if (!box) return;
+    box.innerHTML = DXM_SUBMIT_STEPS.map(s => {
+      const st = states[s.idx] || { status: "pending", message: "" };
+      const color = st.status === "success" ? "#15803d" : st.status === "error" ? "#b91c1c"
+        : st.status === "running" ? "#0369a1" : "#94a3b8";
+      const icon = DXM_SUBMIT_ICON[st.status] || "○";
+      const border = st.status === "error" ? "#fecaca" : st.status === "success" ? "#bbf7d0" : "#e2e8f0";
+      const bg = st.status === "error" ? "#fef2f2" : st.status === "success" ? "#f0fdf4"
+        : st.status === "running" ? "#f0f9ff" : "#fff";
+      const msg = st.message || (st.status === "pending" ? "等待执行" : "");
+      return `<div style="display:flex; gap:10px; padding:8px 10px; margin-bottom:6px; border:1px solid ${border}; border-radius:8px; background:${bg};">
+        <div style="flex:0 0 18px; text-align:center; font-size:0.86rem; line-height:1.35;">${icon}</div>
+        <div style="min-width:0; flex:1;">
+          <div style="font-size:0.8rem; font-weight:700; color:#0f172a;">${s.idx}. ${s.title}</div>
+          <div style="font-size:0.74rem; color:${color}; margin-top:2px; word-break:break-word; line-height:1.45;">${esc(msg)}</div>
+        </div>
+      </div>`;
+    }).join("");
+    const done = DXM_SUBMIT_STEPS.filter(s => (states[s.idx] || {}).status === "success").length;
+    const bar = document.getElementById("dxmSubmitBar");
+    if (bar) bar.style.width = Math.round(done / DXM_SUBMIT_STEPS.length * 100) + "%";
+  }
+
+  function closeDxmSubmitModal() {
+    if (DXM_SUBMIT_RUNNING) return;
+    const m = document.getElementById("dxmSubmitModal");
+    if (m) m.style.display = "none";
+    const dxmBtn = document.getElementById("suppDxmBtn");
+    if (dxmBtn) dxmBtn.disabled = false;
+    DXM_READY_CTX = null;
+  }
+
+  /* 进度弹窗按钮状态: running(执行中) / ready(待选择执行方式) / failed(某步失败) / finished(全部成功) */
+  function dxmSetActionButtons(mode, nextStep) {
+    const startOverBtn = document.getElementById("dxmSubmitStartOverBtn");
+    const resumeBtn = document.getElementById("dxmSubmitResumeBtn");
+    const closeBtn = document.getElementById("dxmSubmitCloseBtn");
+    const xBtn = document.getElementById("dxmSubmitX");
+    if (mode === "running") {
+      if (startOverBtn) startOverBtn.style.display = "none";
+      if (resumeBtn) resumeBtn.style.display = "none";
+      if (closeBtn) { closeBtn.disabled = true; closeBtn.textContent = "执行中..."; }
+      if (xBtn) xBtn.disabled = true;
+      return;
+    }
+    if (mode === "ready" || mode === "failed") {
+      if (startOverBtn) { startOverBtn.style.display = ""; startOverBtn.disabled = false; }
+      const n = Number(nextStep) || 0;
+      if (resumeBtn) {
+        if (n > 1) {
+          resumeBtn.style.display = "";
+          resumeBtn.disabled = false;
+          resumeBtn.textContent = n >= 7 ? "▶ 从第 7 步开始（保存订单）" : `▶ 从第 ${n} 步开始`;
+        } else {
+          resumeBtn.style.display = "none";
+        }
+      }
+      if (closeBtn) { closeBtn.disabled = false; closeBtn.textContent = "关闭"; }
+      if (xBtn) xBtn.disabled = false;
+      return;
+    }
+    if (startOverBtn) startOverBtn.style.display = "none";
+    if (resumeBtn) resumeBtn.style.display = "none";
+    if (closeBtn) { closeBtn.disabled = false; closeBtn.textContent = "完成"; }
+    if (xBtn) xBtn.disabled = false;
+  }
+
+  function dxmNormalizeLogSteps(raw) {
+    const src = (raw && typeof raw === "object") ? raw : {};
+    const out = {};
+    for (let i = 1; i <= 6; i++) {
+      const s = src[String(i)];
+      if (s && s.status) {
+        const st = s.status === "running" ? "pending" : s.status;
+        out[i] = { status: st, message: (st === "pending" && s.status === "running") ? "上次执行中断" : (s.message || "") };
+      } else {
+        out[i] = { status: "pending", message: "" };
+      }
+    }
+    return out;
+  }
+
+  function dxmFirstPendingStep(steps) {
+    for (let i = 1; i <= 6; i++) {
+      if (!steps[i] || steps[i].status !== "success") return i;
+    }
+    return 7;
+  }
+
+  /* 点击「保存并提交DXM」: 只打开流水线弹窗并展示上次记录, 不自动执行; 由用户选择「从头开始」或「从第N步开始」 */
+  async function saveAndSubmitDxm() {
+    if (DXM_SUBMIT_RUNNING) return;
+    const oid = Number(supplementOrderId) || 0;
+    if (!oid) return;
+    // 校验: 未填写商品重量或报关金额时先提醒, 不进入弹窗
+    const weightVal = String((document.getElementById("supProductWeight") || {}).value || "").trim();
+    const customsVal = String((document.getElementById("supCustomsAmount") || {}).value || "").trim();
+    if (!weightVal || !customsVal) {
+      const missing = [];
+      if (!weightVal) missing.push("商品重量(g)");
+      if (!customsVal) missing.push("报关金额(USD)");
+      showToast(`请先填写${missing.join("和")}后再提交DXM`, "error");
+      return;
+    }
+    // 先校验补录表单(不落库); 店小秘流程成功后才保存订单
+    const formPayload = collectOrderSupplement();
+    if (!formPayload) return;
+    const city = String((document.getElementById("supCity") || {}).value || "").trim();
+    if (!city) { showToast("城市为空，无法提交店小秘", "error"); return; }
+    const modal = document.getElementById("dxmSubmitModal");
+    if (!modal) return;
+    DXM_READY_CTX = {
+      oid, city,
+      product_weight_g: formPayload.product_weight_g,
+      customs_amount_usd: formPayload.customs_amount_usd,
+    };
+    const dxmBtn = document.getElementById("suppDxmBtn");
+    if (dxmBtn) dxmBtn.disabled = true;
+    const sub = document.getElementById("dxmSubmitSub");
+    const resEl = document.getElementById("dxmSubmitResult");
+    const orderSn = String((document.getElementById("orderSuppSub") || {}).innerText || "").trim();
+    const states = {};
+    DXM_SUBMIT_STEPS.forEach(s => { states[s.idx] = { status: "pending", message: "" }; });
+    if (sub) sub.innerText = `${orderSn || ("#" + oid)} · 读取执行记录…`;
+    if (resEl) resEl.innerHTML = "";
+    dxmSubmitRender(states);
+    const bar = document.getElementById("dxmSubmitBar");
+    if (bar) bar.style.width = "0%";
+    dxmSetActionButtons("running", 0);
+    modal.style.display = "flex";
+
+    let log = null;
+    try {
+      const r = await fetch(`/api/fulfillment/orders/${oid}/dxm-submit-log`, { cache: "no-store", credentials: "include" });
+      if (r.status === 401) { window.location.href = "/login"; return; }
+      if (r.ok) {
+        const b = await r.json().catch(() => null);
+        if (b && b.code === 0) log = b.data || null;
+      }
+    } catch (e) { /* 无记录按首次处理 */ }
+    if (!DXM_READY_CTX || DXM_READY_CTX.oid !== oid) return;
+
+    const normSteps = dxmNormalizeLogSteps(log && log.steps);
+    const nextStep = dxmFirstPendingStep(normSteps);
+    DXM_NEXT_STEP = nextStep;
+    for (let i = 1; i <= 6; i++) states[i] = normSteps[i];
+    dxmSubmitRender(states);
+
+    let hint = "暂无执行记录，点击「从头开始」执行 6 步店小秘流程";
+    if (log && nextStep > 1) {
+      if (nextStep > 6) hint = "店小秘 6 步已全部成功，点击右侧按钮继续保存订单";
+      else if (log.status === "failed" || (normSteps[nextStep] && normSteps[nextStep].status === "error"))
+        hint = `上次执行到第 ${nextStep} 步失败：${(normSteps[nextStep] && normSteps[nextStep].message) || log.error_message || ""}；可从第 ${nextStep} 步开始，或从头开始`;
+      else hint = `上次已完成到第 ${nextStep - 1} 步，可从第 ${nextStep} 步开始，或从头开始`;
+    }
+    if (resEl) resEl.innerHTML = `<div style="font-size:0.76rem; color:#64748b; line-height:1.5; word-break:break-word;">${esc(hint)}</div>`;
+    if (sub) sub.innerText = `${orderSn || ("#" + oid)} · 店小秘流程（6 步）→ 成功后保存订单`;
+    dxmSetActionButtons("ready", nextStep > 1 ? nextStep : 0);
+  }
+
+  /* 开始执行流水线: startStep=1 从头开始; >1 从指定步骤开始(跳过之前已成功步骤) */
+  async function startDxmSubmit(startStep) {
+    if (DXM_SUBMIT_RUNNING) return;
+    const ctx = DXM_READY_CTX;
+    if (!ctx || !ctx.oid) return;
+    const oid = Number(startStep) || 1;
+    const sStep = oid;
+    const modal = document.getElementById("dxmSubmitModal");
+    if (!modal) return;
+    const sub = document.getElementById("dxmSubmitSub");
+    const resEl = document.getElementById("dxmSubmitResult");
+    const orderSn = String((document.getElementById("orderSuppSub") || {}).innerText || "").trim();
+    const states = {};
+    let failedStep = 0;
+    DXM_SUBMIT_STEPS.forEach(s => { states[s.idx] = { status: "pending", message: "" }; });
+    DXM_SUBMIT_RUNNING = true;
+    if (resEl) resEl.innerHTML = "";
+    if (sub) sub.innerText = `${orderSn || ("#" + ctx.oid)} · ${sStep > 1 ? ("从第 " + sStep + " 步开始执行") : "从头开始执行"}…`;
+    dxmSubmitRender(states);
+    const bar = document.getElementById("dxmSubmitBar");
+    if (bar) bar.style.width = "0%";
+    modal.style.display = "flex";
+    dxmSetActionButtons("running", 0);
+    const setStep = (idx, st, msg) => {
+      if (!states[idx]) return;
+      states[idx] = { status: st, message: msg || "" };
+      if (st === "error") failedStep = idx;
+      dxmSubmitRender(states);
+    };
+    const finish = (ok, text) => {
+      if (resEl) resEl.innerHTML = `<div style="padding:8px 10px; border-radius:8px; background:${ok ? "#f0fdf4" : "#fef2f2"}; color:${ok ? "#15803d" : "#b91c1c"}; font-weight:700; word-break:break-word;">${esc(text)}</div>`;
+      if (ok) {
+        dxmSetActionButtons("finished", 0);
+      } else {
+        const n = failedStep || DXM_NEXT_STEP || sStep || 1;
+        failedStep = n;
+        DXM_NEXT_STEP = n;
+        dxmSetActionButtons("failed", n);
+      }
+    };
+    try {
+      const resp = await fetch(`/api/fulfillment/orders/${ctx.oid}/dxm-submit`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include",
+        body: JSON.stringify({
+          city: ctx.city,
+          product_weight_g: ctx.product_weight_g,
+          customs_amount_usd: ctx.customs_amount_usd,
+          start_step: sStep,
+        }),
+      });
+      if (resp.status === 401) { window.location.href = "/login"; throw new Error("未登录"); }
+      if (!resp.ok) {
+        const b = await resp.json().catch(() => ({}));
+        throw new Error(b.detail || b.msg || ("接口错误 HTTP " + resp.status));
+      }
+      const reader = resp.body.getReader();
+      const dec = new TextDecoder("utf-8");
+      let buf = "", doneEvt = null;
+      const consume = (line) => {
+        const s = String(line || "").trim();
+        if (!s) return;
+        let evt;
+        try { evt = JSON.parse(s); } catch (e) { return; }
+        if (evt.type === "init") {
+          const prev = evt.steps || {};
+          for (let i = 1; i <= 6; i++) {
+            const p = prev[String(i)];
+            if (p && p.status) states[i] = { status: p.status === "running" ? "pending" : p.status, message: p.message || "" };
+          }
+          dxmSubmitRender(states);
+          if (sub) {
+            sub.innerText = evt.resumed && evt.start_step > 1
+              ? `${orderSn || ("#" + ctx.oid)} · 检测到执行记录，从第 ${evt.start_step} 步开始执行…`
+              : `${orderSn || ("#" + ctx.oid)} · 从头开始执行…`;
+          }
+        } else if (evt.type === "step") {
+          setStep(Number(evt.index), evt.status, evt.message);
+        } else if (evt.type === "done") {
+          doneEvt = evt;
+          if (!evt.ok && evt.failed_step) failedStep = Number(evt.failed_step) || failedStep;
+        }
+      };
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let pos;
+        while ((pos = buf.indexOf("\n")) >= 0) {
+          consume(buf.slice(0, pos));
+          buf = buf.slice(pos + 1);
+        }
+      }
+      consume(buf);
+      if (!doneEvt) throw new Error("提交连接中断，请先查看店小秘订单状态后重试");
+      if (!doneEvt.ok) throw new Error(doneEvt.error || "提交店小秘失败");
+
+      // 店小秘 6 步全部成功后, 保存订单补录信息 (+ 暂存素材)
+      setStep(7, "running", "店小秘流程已完成，正在保存订单…");
+      const saveBtn = document.getElementById("suppSaveBtn");
+      if (saveBtn) saveBtn.disabled = false;
+      const saved = await saveOrderSupplementUnified();
+      if (saved) {
+        setStep(7, "success", "订单补录信息已保存");
+        finish(true, "提交店小秘成功，订单已保存");
+      } else {
+        setStep(7, "error", "订单保存失败，请查看提示后在补录弹窗中重试保存");
+        finish(false, "店小秘流程已完成，但保存订单失败");
+      }
+    } catch (e) {
+      const runningStep = Object.keys(states).map(Number)
+        .find(i => states[i] && states[i].status === "running");
+      if (!failedStep) {
+        const idx = runningStep || sStep || 1;
+        failedStep = idx;
+        setStep(idx, "error", e.message || "执行失败");
+      } else if (runningStep && states[runningStep].status !== "error") {
+        setStep(runningStep, "error", e.message || "执行失败");
+      }
+      finish(false, e.message || "提交失败，请查看店小秘订单状态后重试");
+    } finally {
+      DXM_SUBMIT_RUNNING = false;
+    }
+  }
+
+  function resumeDxmSubmit() {
+    if (DXM_SUBMIT_RUNNING) return;
+    const n = Number(DXM_NEXT_STEP) || 0;
+    if (!n) return;
+    startDxmSubmit(n);
+  }
+
+  function startDxmFromHead() {
+    if (DXM_SUBMIT_RUNNING) return;
+    startDxmSubmit(1);
+  }
+  window.saveAndSubmitDxm = saveAndSubmitDxm;
+  window.resumeDxmSubmit = resumeDxmSubmit;
+  window.startDxmFromHead = startDxmFromHead;
+  window.closeDxmSubmitModal = closeDxmSubmitModal;
 
   /* 删除已上传素材: 发票走发票接口, 其它走文档接口; 采购单空则由后端连带删除 */
   async function deleteUploadedDoc(docId, ownerType, ownerId) {
@@ -888,7 +1206,6 @@
           esc(fmtMoney(o.online_price, o.currency))}</span>`) : ""}
             ${kv("运单号", esc(first.tracking_no))}
             ${kv("物流公司", esc(first.tracking_company))}
-            ${kv("配送城市", esc(o.receiver_city))}
             ${kv("包裹状态", esc(first.package_status_text || first.package_status))}
             ${kv("采购日期", esc(o.purchase_date))}
             ${kv("国内包裹数", esc(o.domestic_package_count || ""))}
@@ -899,12 +1216,14 @@
             ${kv("采购链接", purchaseLinkCell(o.purchase_link, esc))}
           </div>
         </div>
+        <div id="fmReceiverPanel" style="margin-top:16px;"></div>
         <div style="margin-top:16px;">
           <div style="font-weight:700; font-size:0.85rem; color:#334155; margin-bottom:8px;">📦 商品明细（${items.length}）</div>
           ${itemCards || `<div style="color:#94a3b8; font-size:0.8rem;">无商品明细</div>`}
         </div>
         <div id="fmMailPanel" style="margin-top:16px;"></div>
         <div id="fmBillPanel" style="margin-top:16px;"></div>`;
+      loadFmReceiverPanel(o.id);
       loadOrderMailPanel(o.order_sn);
       loadOrderBillPanel(first.tracking_no);
     } catch (e) {
@@ -1047,6 +1366,71 @@
       box.innerHTML = "";
     }
   }
+
+  /* 订单详情联动: 从店小秘实时获取收货人信息 (商品明细上方独立区域) */
+  function fmReceiverField(label, value, span) {
+    const style = span ? "grid-column:1 / -1;" : "";
+    return `<div style="min-width:0; ${style}">
+      <div style="font-size:0.68rem; color:#94a3b8; margin-bottom:2px;">${label}</div>
+      <div style="font-size:0.8rem; color:#0f172a; word-break:break-all; line-height:1.45;">${value || "—"}</div>
+    </div>`;
+  }
+
+  async function loadFmReceiverPanel(orderId, force) {
+    const box = document.getElementById("fmReceiverPanel");
+    if (!box) return;
+    const oid = Number(orderId) || 0;
+    if (!oid) { box.innerHTML = ""; return; }
+    const refreshBtn = `<button type="button" class="btn btn-outline btn-sm"
+        style="padding:2px 10px; font-size:0.72rem;"
+        onclick="loadFmReceiverPanel(${oid}, true)">🔄 获取收货人信息</button>`;
+    const wrap = (head, body) => `<div style="border:1px solid #e2e8f0; border-radius:8px; padding:12px; background:#f8fafc;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px; flex-wrap:wrap;">
+          <div style="font-weight:700; font-size:0.85rem; color:#334155;">👤 收货人信息</div>
+          <div style="display:flex; align-items:center; gap:8px;">${head || ""}${refreshBtn}</div>
+        </div>${body}</div>`;
+    box.innerHTML = wrap("", `<div style="color:#94a3b8; font-size:0.78rem;">⏳ 正在从店小秘获取收货人信息…</div>`);
+    try {
+      const url = `/api/fulfillment/orders/${oid}/receiver${force ? "?refresh=1&_=" + Date.now() : ""}`;
+      const resp = await fetch(url, { cache: "no-store" });
+      if (resp.status === 401) { window.location.href = "/login"; throw new Error("未登录"); }
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok || body.code !== 0) throw new Error(body.msg || body.detail || "获取收货人信息失败");
+      const d = body.data || {};
+      const bothCountry = d.country_name && d.country;
+      const countryText = [d.country_name, d.country].filter(Boolean).join("（") + (bothCountry ? "）" : "");
+      const stamp = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+      const mainFields = [
+        ["收件人", esc(d.contact_name)],
+        ["电话", esc(d.phone)],
+        ["手机", esc(d.mobile)],
+        ["邮箱", esc(d.email)],
+        ["国家/地区", esc(countryText)],
+        ["州/省", esc(d.province)],
+        ["城市", esc(d.city)],
+        ["区/县", esc(d.district)],
+        ["邮编", esc(d.zip)],
+        ["门牌号", esc(d.apartment_number)],
+        ["公司", esc(d.company_name)],
+        ["税号", esc(d.tax_number)],
+        ["买家姓名", esc(d.buyer_name)],
+        ["买家账号", esc(d.buyer_account)],
+        ["小秘包裹号", esc(d.package_no)],
+      ].map(x => fmReceiverField(x[0], x[1])).join("");
+      const addrBody = `<div style="display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:9px 16px;">${mainFields}</div>
+        <div style="margin-top:10px; padding-top:8px; border-top:1px dashed #e2e8f0; display:grid; grid-template-columns:1fr 1fr; gap:9px 16px;">
+          ${fmReceiverField("地址1", esc(d.address1), true)}
+          ${fmReceiverField("地址2", esc(d.address2), true)}
+        </div>
+        ${d.address_full ? `<div style="margin-top:9px; font-size:0.76rem; color:#475569; line-height:1.5;">
+          <span style="color:#94a3b8;">完整地址：</span>${esc(d.address_full)}</div>` : ""}
+        ${d.is_address_exception ? `<div style="margin-top:6px; font-size:0.72rem; color:#b45309;">⚠️ 店小秘标记该订单地址异常</div>` : ""}`;
+      box.innerHTML = wrap(`<span style="font-size:0.68rem; color:#94a3b8;">来源 店小秘 · ${stamp}</span>`, addrBody);
+    } catch (e) {
+      box.innerHTML = wrap("", `<div style="color:#b45309; font-size:0.78rem;">⚠️ ${esc(e.message || "获取失败")}，可点击右侧按钮重试</div>`);
+    }
+  }
+  window.loadFmReceiverPanel = loadFmReceiverPanel;
 
 
   /* 导出核算: 选择月份 (默认本月), 按《已sold》口径导出 Excel */

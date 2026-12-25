@@ -368,6 +368,10 @@ def save_order_supplement(order_id: int, payload: dict = Body(...),
                         else str(payload.get("purchase_price") or "")),
         purchase_link=(None if "purchase_link" not in payload
                        else str(payload.get("purchase_link") or "")),
+        product_weight_g=(None if "product_weight_g" not in payload
+                          else str(payload.get("product_weight_g") or "")),
+        customs_amount_usd=(None if "customs_amount_usd" not in payload
+                            else str(payload.get("customs_amount_usd") or "")),
     )
     return {"code": 0, "msg": "补录信息已保存", "data": data}
 
@@ -556,6 +560,93 @@ def update_order_purchase_price(order_id: int, payload: dict = Body(...),
 @router.get("/orders/{order_id}", summary="订单履约工作台聚合数据")
 def get_order_workspace(order_id: int, user: dict = READ_DEP):
     return {"code": 0, "msg": "success", "data": FulfillmentService.get_order_workspace(order_id)}
+
+
+@router.get("/orders/{order_id}/receiver", summary="获取订单收货人信息 (实时查店小秘)")
+def get_order_receiver(order_id: int, refresh: int = Query(0, description="忽略缓存强制重新查询"),
+                       user: dict = READ_DEP):
+    from server.database import get_db_connection
+
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT id, order_sn FROM fm_orders WHERE id = ?",
+                           (int(order_id),)).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="订单不存在")
+    order_sn = str(row["order_sn"] or "").strip()
+    if not order_sn:
+        return {"code": 1, "msg": "订单缺少平台订单号，无法查询收货人信息",
+                "data": {"found": False, "order_sn": ""}}
+    from server.services.dxm_order_service import DxmOrderService
+    try:
+        info = DxmOrderService.lookup_receiver_info(order_sn)
+    except Exception as exc:      # noqa: BLE001
+        return {"code": 1, "msg": f"获取收货人信息失败: {str(exc)[:160]}",
+                "data": {"found": False, "order_sn": order_sn}}
+    if not info.get("found"):
+        return {"code": 1, "msg": info.get("message") or "店小秘未找到该订单", "data": info}
+    return {"code": 0, "msg": "success", "data": info}
+
+
+@router.post("/orders/{order_id}/dxm-submit",
+             summary="提交店小秘: 收货地址城市→报关信息→物流(CH1/自动获取)→审核→申请运单号→移入待打单 (NDJSON 进度流)")
+def submit_order_dxm(order_id: int, payload: dict = Body(default={}),
+                     user: dict = EDIT_DEP):
+    from fastapi.responses import StreamingResponse
+
+    from server.database import get_db_connection
+    from server.services.dxm_submit_service import iter_order_dxm_submit
+
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT id FROM fm_orders WHERE id = ?", (int(order_id),)).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="订单不存在")
+    payload = payload or {}
+    city = str(payload.get("city") or "").strip()
+    weight = str(payload.get("product_weight_g") or "").strip()
+    customs = str(payload.get("customs_amount_usd") or "").strip()
+    start_step = payload.get("start_step")
+    if start_step is None or str(start_step).strip() == "":
+        start_step = None
+    else:
+        try:
+            start_step = int(start_step)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="start_step 需为 1~7 的整数")
+        if start_step < 1 or start_step > 7:
+            raise HTTPException(status_code=400, detail="start_step 需为 1~7 的整数")
+
+    def _gen():
+        for evt in iter_order_dxm_submit(order_id, city, weight, customs,
+                                         start_step=start_step):
+            yield json.dumps(evt, ensure_ascii=False) + "\n"
+
+    return StreamingResponse(
+        _gen(), media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@router.get("/orders/{order_id}/dxm-submit-log", summary="最近一次「提交店小秘」执行步骤记录")
+def get_order_dxm_submit_log(order_id: int, user: dict = READ_DEP):
+    from server.database import get_db_connection
+    from server.services.dxm_submit_service import get_submit_run
+
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT id FROM fm_orders WHERE id = ?", (int(order_id),)).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="订单不存在")
+    run = get_submit_run(order_id)
+    if run:
+        run.pop("steps_json", None)
+    return {"code": 0, "msg": "success", "data": run}
 
 
 @router.post("/orders/{order_id}/materials", summary="统一上传订单素材 (先暂存后一次性提交解析落库)")

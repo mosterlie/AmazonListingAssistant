@@ -483,6 +483,162 @@ class DxmOrderService:
         return city[:60]
 
     @staticmethod
+    def _parse_package_addr(item: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """解析店小秘列表行里的 dxmPackageAddr (可能是 dict 或 python 字面量/JSON 字符串)"""
+        import ast
+        addr = (item or {}).get("dxmPackageAddr")
+        if isinstance(addr, str):
+            s = addr.strip()
+            if not s:
+                return {}
+            try:
+                addr = json.loads(s)
+            except Exception:
+                try:
+                    addr = ast.literal_eval(s)
+                except Exception:
+                    addr = {}
+        return addr if isinstance(addr, dict) else {}
+
+    @staticmethod
+    def _city_from_address(address: str, province: str = "") -> str:
+        """从地址中提取城市 (日文/中文常见写法: 静岡市駿河区… → 静岡市; 大分市牧… → 大分市)"""
+        import re
+        s = re.sub(r"\s+", "", str(address or ""))
+        if not s:
+            return ""
+        prov = re.sub(r"\s+", "", str(province or ""))
+        if prov and s.startswith(prov) and len(s) > len(prov):
+            s = s[len(prov):]
+        elif not prov:
+            mpre = re.match(r"^(.{1,5}?[都道府県省])(.+)$", s)
+            if mpre and re.match(r"^.{1,12}?[市区町村]", mpre.group(2)):
+                s = mpre.group(2)
+        m = re.match(r"^(.{1,12}?市)", s)
+        if m:
+            return m.group(1)
+        m = re.match(r"^(.{1,12}?[区町村])", s)
+        if m:
+            return m.group(1)
+        return ""
+
+    @staticmethod
+    def _receiver_payload(item: Dict[str, Any], order_no: str) -> Dict[str, Any]:
+        """店小秘包裹行 → 前端展示用收货人信息 (地址取 dxmPackageAddr)"""
+        it = item or {}
+        addr = DxmOrderService._parse_package_addr(it)
+
+        def a(k: str) -> str:
+            v = addr.get(k)
+            return "" if v is None else str(v).strip()
+
+        def t(k: str) -> str:
+            v = it.get(k)
+            return "" if v is None else str(v).strip()
+
+        contact = a("contactPerson") or t("contactName") or t("buyerName")
+        country_name = a("countryCh") or t("countryCN")
+        country = a("country") or t("buyerCountry")
+        province, city = a("province"), a("city")
+        district, addr1, addr2 = a("district"), a("detailAddress"), a("address2")
+        if not city:
+            # 城市为空时从地址中提取 (如 静岡市駿河区… → 静岡市)
+            city = DxmOrderService._city_from_address(
+                addr1 or a("shortAddress") or a("platformAddress"), province)
+        address_full = " ".join(x for x in [province, city, district, addr1, addr2] if x)
+        if not address_full:
+            address_full = a("shortAddress")
+        return {
+            "found": True,
+            "order_sn": order_no,
+            "package_id": str(it.get("id") or ""),
+            "package_no": t("packageNumber"),
+            "order_state": t("orderState"),
+            "buyer_name": t("buyerName"),
+            "buyer_account": t("buyerAccount"),
+            "buyer_country": t("buyerCountry"),
+            "contact_name": contact,
+            "phone": a("phoneNumber"),
+            "mobile": a("mobile"),
+            "email": a("email") or t("buyerAccount"),
+            "country": country,
+            "country_name": country_name,
+            "country_en": a("countryEn"),
+            "province": province,
+            "city": city,
+            "district": district,
+            "address1": addr1,
+            "address2": addr2,
+            "apartment_number": a("apartmentNumber"),
+            "zip": a("zip"),
+            "company_name": a("companyName"),
+            "tax_number": a("taxNumber"),
+            "short_address": a("shortAddress"),
+            "address_full": address_full,
+            "is_address_exception": bool(it.get("isAddressException")),
+        }
+
+    @staticmethod
+    def lookup_receiver_info(order_no: str) -> Dict[str, Any]:
+        """亚马逊订单号 → 店小秘收货人信息 (多账号按默认顺序尝试, cookie 过期自动重读)"""
+        no = (order_no or "").strip()
+        if not no:
+            return {"found": False, "order_sn": "", "message": "缺少订单号"}
+        accounts = _cookie_accounts()
+        if not accounts:
+            cookie, ua = _load_cookie()
+            if cookie:
+                accounts = [{"key": "default", "label": "默认", "cookie": cookie, "ua": ua}]
+        if not accounts:
+            return {"found": False, "order_sn": no,
+                    "message": "未取到店小秘登录 cookie，请先在店小秘登录一次"}
+
+        def try_account(acc: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+            item = DxmOrderService._http_item(no, acc["cookie"], acc.get("ua") or "")
+            if not item:
+                return None
+            if not DxmOrderService._parse_package_addr(item) or not str(
+                    (DxmOrderService._parse_package_addr(item) or {}).get("detailAddress") or "").strip():
+                # 兜底: 列表行缺地址时查详情接口取 data.address
+                pid = str(item.get("id") or "").strip()
+                if pid:
+                    try:
+                        import requests
+                        d = requests.post(
+                            DXM_DETAIL_URL, data=f"packageId={pid}&history=",
+                            headers=DxmOrderService._http_headers(acc["cookie"], acc.get("ua") or ""),
+                            timeout=12).json()
+                        da = ((d or {}).get("data") or {}).get("address") or {}
+                        if isinstance(da, dict) and (da.get("detailAddress") or da.get("contactPerson")):
+                            item = dict(item)
+                            item["dxmPackageAddr"] = da
+                    except Exception:
+                        pass
+            res = DxmOrderService._receiver_payload(item, no)
+            res["account"] = acc.get("label") or acc.get("key") or ""
+            return res
+
+        last: Dict[str, Any] = {"found": False, "order_sn": no, "message": "店小秘未找到该订单"}
+        for acc in accounts:
+            try:
+                res = try_account(acc)
+            except Exception as exc:      # noqa: BLE001
+                last = {"found": False, "order_sn": no, "message": f"查询失败: {str(exc)[:160]}"}
+                continue
+            if res:
+                return res
+        # 全账号未命中: cookie 可能过期, 强制重读一次默认账号再试
+        try:
+            ck, ua = _load_cookie(force=True)
+            if ck:
+                res = try_account({"key": "default", "label": "默认", "cookie": ck, "ua": ua})
+                if res:
+                    return res
+        except Exception as exc:          # noqa: BLE001
+            last = {"found": False, "order_sn": no, "message": f"查询失败: {str(exc)[:160]}"}
+        return last
+
+    @staticmethod
     def refresh_receiver_cities(order_nos: Optional[List[str]] = None, limit: int = 100,
                                 only_missing: bool = True) -> Dict[str, Any]:
         """从店小秘同步订单配送城市 → fm_orders / miaoshou_orders.receiver_city
