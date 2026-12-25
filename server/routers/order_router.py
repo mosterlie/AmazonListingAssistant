@@ -860,9 +860,17 @@ def sync_suggest_days(user: dict = Depends(get_current_user)):
 
 @router.post("/sync/session/start",
              summary="同步前: 登录登陆账号配置第一套账号并同步登录态 (需「订单同步」权限)")
-def start_sync_login_session(user: dict = Depends(require_perm("order:sync"))):
+def start_sync_login_session(task_id: str = Query("", max_length=64),
+                             user: dict = Depends(require_perm("order:sync"))):
+    from server.services import sync_log_service as sl
     from server.services.sync_login_service import begin_sync_login
-    data = begin_sync_login()
+    tid = (task_id or "").strip()
+
+    def _prog(msg: str) -> None:
+        if tid:
+            sl.add_log(tid, f"🔐 {msg}")
+
+    data = begin_sync_login(on_progress=_prog)
     return {"code": 0 if data.get("ok") else 1,
             "msg": data.get("message") or "", "data": data}
 
@@ -948,6 +956,28 @@ def sync_orders(payload: OrderSyncSchema,
         if task_id:
             sl.add_log(task_id, f"① 妙手同步失败：{exc}")
         raise HTTPException(status_code=502, detail=f"妙手API调用失败: {exc}")
+    # ①-2 配送城市: 用店小秘同步新增/更新订单的收货城市 (仅补缺失的)
+    try:
+        _ids = data.get("ids") or []
+        if _ids:
+            from server.services.dxm_order_service import DxmOrderService as _DxmCity
+            from server.database import get_db_connection as _get_db_conn
+            _conn = _get_db_conn()
+            try:
+                _marks = ",".join("?" * len(_ids))
+                _sns = [r["order_sn"] for r in _conn.execute(
+                    f"SELECT order_sn FROM miaoshou_orders WHERE id IN ({_marks})", _ids).fetchall()
+                    if r["order_sn"]]
+            finally:
+                _conn.close()
+            if _sns:
+                cr = _DxmCity.refresh_receiver_cities(_sns, limit=120)
+                data["receiver_city"] = cr
+                if task_id and cr.get("updated"):
+                    sl.add_log(task_id, f"①-2 配送城市同步：更新 {cr['updated']} 单")
+    except Exception as _exc:      # noqa: BLE001
+        if task_id:
+            sl.add_log(task_id, f"①-2 配送城市同步异常：{str(_exc)[:120]}")
     if task_id:
         line = (f"① 妙手同步完成：拉取 {data['fetched']} 条，新增 {data['inserted']}，"
                 f"更新 {data['updated']}（{data['pages']} 页），待刷新轨迹 {len(data.get('ids') or [])} 单")

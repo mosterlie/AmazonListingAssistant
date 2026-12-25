@@ -466,6 +466,110 @@ class DxmOrderService:
         return lst[0] if lst else None
 
     @staticmethod
+    def _extract_city(item: Optional[Dict[str, Any]]) -> str:
+        """从店小秘订单行解析收货城市 (dxmPackageAddr.city, 可能是 dict 或 python 字面量字符串)"""
+        import ast
+        addr = (item or {}).get("dxmPackageAddr")
+        if isinstance(addr, str):
+            try:
+                addr = ast.literal_eval(addr)
+            except Exception:
+                addr = {}
+        if not isinstance(addr, dict):
+            return ""
+        city = str(addr.get("city") or "").strip()
+        if city.lower() in ("none", "null"):
+            return ""
+        return city[:60]
+
+    @staticmethod
+    def refresh_receiver_cities(order_nos: Optional[List[str]] = None, limit: int = 100,
+                                only_missing: bool = True) -> Dict[str, Any]:
+        """从店小秘同步订单配送城市 → fm_orders / miaoshou_orders.receiver_city
+
+        复用存量接口 _http_item (/api/package/list.json 按订单号查), cookie 失效自动重读。
+        返回 {"checked","updated","not_found","failed","error"}
+        """
+        stats: Dict[str, Any] = {"checked": 0, "updated": 0, "not_found": 0, "failed": 0, "error": ""}
+        lim = max(1, min(int(limit or 100), 500))
+        conn = get_db_connection()
+        try:
+            if order_nos:
+                cand = [str(x or "").strip() for x in order_nos if str(x or "").strip()]
+                if not cand:
+                    return stats
+                marks = ",".join("?" * len(cand))
+                if only_missing:
+                    rows = conn.execute(
+                        f"SELECT order_sn FROM fm_orders WHERE order_sn IN ({marks}) "
+                        "AND IFNULL(receiver_city, '') = '' LIMIT ?", cand + [lim]).fetchall()
+                    got = [r["order_sn"] for r in rows]
+                    if len(got) < len(cand):
+                        # fm_orders 里可能还没该单: 从 miaoshou 补
+                        rows2 = conn.execute(
+                            f"SELECT order_sn FROM miaoshou_orders WHERE order_sn IN ({marks}) "
+                            "AND IFNULL(receiver_city, '') = '' LIMIT ?", cand + [lim]).fetchall()
+                        for r in rows2:
+                            if r["order_sn"] not in got:
+                                got.append(r["order_sn"])
+                    cand = got[:lim]
+                else:
+                    cand = cand[:lim]
+            else:
+                rows = conn.execute(
+                    "SELECT order_sn FROM fm_orders WHERE IFNULL(order_sn, '') <> '' "
+                    "AND IFNULL(receiver_city, '') = '' "
+                    "AND IFNULL(order_status, '') NOT IN ('cancelled','closed','returned','refunded') "
+                    "ORDER BY gmt_order DESC LIMIT ?", (lim,)).fetchall()
+                cand = [r["order_sn"] for r in rows]
+        finally:
+            conn.close()
+        if not cand:
+            return stats
+
+        cookie, ua = _load_cookie()
+        if not cookie:
+            stats["error"] = "未取到店小秘登录 cookie"
+            stats["checked"] = len(cand)
+            return stats
+        conn = get_db_connection()
+        try:
+            for sn in cand:
+                stats["checked"] += 1
+                try:
+                    item = DxmOrderService._http_item(sn, cookie, ua)
+                except Exception as exc:
+                    msg = str(exc)
+                    if "验证失败" in msg or "code=2001" in msg:
+                        try:
+                            cookie, ua = _load_cookie(force=True)
+                            item = DxmOrderService._http_item(sn, cookie, ua)
+                        except Exception as exc2:
+                            stats["failed"] += 1
+                            stats["error"] = f"店小秘登录态失效且重读失败: {str(exc2)[:80]}"
+                            continue
+                    else:
+                        stats["failed"] += 1
+                        continue
+                if not item:
+                    stats["not_found"] += 1
+                    continue
+                city = DxmOrderService._extract_city(item)
+                if not city:
+                    stats["not_found"] += 1
+                    continue
+                conn.execute("UPDATE fm_orders SET receiver_city = ?, updated_at = CURRENT_TIMESTAMP "
+                             "WHERE order_sn = ?", (city, sn))
+                conn.execute("UPDATE miaoshou_orders SET receiver_city = ?, updated_at = ? "
+                             "WHERE order_sn = ?",
+                             (city, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), sn))
+                stats["updated"] += 1
+            conn.commit()
+        finally:
+            conn.close()
+        return stats
+
+    @staticmethod
     def refresh_deadlines(order_nos: List[str]) -> Dict[str, Any]:
         """拉取待发货订单的发货剩余时间 (orderTimeoutTime), 登记到 dxm_order_deadlines
 

@@ -581,7 +581,8 @@ def start_server():
     """启动本地开发服务器"""
     # reload=True 会使 Chrome 从 multiprocessing worker 派生时 sandbox 初始化失败
     # (退出码 21), 且代码热重载会中断运行中的任务; 生产固定关闭。
-    uvicorn.run("server.app:app", host=SERVER_HOST, port=SERVER_PORT, reload=False)
+    uvicorn.run("server.app:app", host=SERVER_HOST, port=SERVER_PORT, reload=False,
+                timeout_keep_alive=65)
 
 
 # 同端口广告分析服务反向代理 (纯 ASGI, 放在最外层: 命中广告路径直接转发, 不经过 ERP 中间件)

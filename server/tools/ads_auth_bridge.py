@@ -194,6 +194,14 @@ def _login_site_fresh(auth_flow, site: str, account: str, password: str,
     return last
 
 
+def _progress(msg: str) -> None:
+    """向父进程输出可读进度 (stderr, 父进程转写同步任务日志)"""
+    try:
+        print(f"@@PROGRESS {msg}", file=sys.stderr, flush=True)
+    except Exception:      # noqa: BLE001
+        pass
+
+
 def do_login(payload: Dict[str, Any]) -> Dict[str, Any]:
     from backend import auth_flow
     from backend.cookies import set_default_account
@@ -206,6 +214,7 @@ def do_login(payload: Dict[str, Any]) -> Dict[str, Any]:
                        str(payload.get("dxm_pass") or "")),
     }
     result: Dict[str, Any] = {"ok": False, "steps": {}}
+    _progress("打开两站登录页并清理旧登录态…")
     fresh_info, open_err = _open_fresh_pages(auth_flow)
     for key in ("open", "open_retry"):
         if fresh_info.get(key):
@@ -213,15 +222,25 @@ def do_login(payload: Dict[str, Any]) -> Dict[str, Any]:
     if fresh_info.get("old_session_retry"):
         result["steps"]["old_session_retry"] = True
     if open_err:
+        _progress(f"打开登录页失败：{str(open_err)[:100]}")
         result["error"] = open_err
         return result
+    _progress("全新登录页已就绪，开始依次登录赛狐 / 店小秘…")
 
     login_res: Dict[str, Any] = {}
     for site, (account, password) in creds.items():
+        sname = SITE_LABELS.get(site, site)
         if not account or not password:
             login_res[site] = {"ok": False, "error": "账号或密码为空"}
+            _progress(f"{sname} 账号或密码为空，跳过")
             continue
-        login_res[site] = _login_site_fresh(auth_flow, site, account, password)
+        _progress(f"正在登录{sname}（{account}）…")
+        r = _login_site_fresh(auth_flow, site, account, password)
+        login_res[site] = r
+        if (r or {}).get("ok"):
+            _progress(f"{sname} 登录成功")
+        else:
+            _progress(f"{sname} 登录失败：{str((r or {}).get('error') or '')[:100]}")
     result["steps"]["login"] = login_res
 
     logged = [s for s in SITES if (login_res.get(s) or {}).get("ok")]
@@ -230,6 +249,7 @@ def do_login(payload: Dict[str, Any]) -> Dict[str, Any]:
                                    "error": "两站均未登录成功"}
         return result
 
+    _progress("同步两站登录态到本地…")
     try:
         # 直接用 adsAutoAna 的「同步登录态」实现, 跟随其规则更新
         sync_res = auth_flow.sync_login_states(label)
@@ -253,6 +273,7 @@ def do_login(payload: Dict[str, Any]) -> Dict[str, Any]:
     result["synced_sites"] = synced
     both_login = all((login_res.get(s) or {}).get("ok") for s in SITES)
     result["ok"] = bool(both_login and set(synced) == set(SITES))
+    _progress("登录与同步登录态完成" if result["ok"] else "登录未完全成功，正在清理…")
     if not result["ok"]:
         # 未完全成功: 只清理本次新产生的登录态, 避免残留本次登录或误删既有账号
         result["cleanup"] = _cleanup_partial(auth_flow, logged, synced_keys)

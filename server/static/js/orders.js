@@ -39,7 +39,25 @@ function decodeEntities(s) {
 }
 
 async function orderApi(url, options = {}) {
-  const resp = await fetch(url, { headers: { "Content-Type": "application/json" }, ...options });
+  const method = String((options && options.method) || "GET").toUpperCase();
+  const maxAttempts = method === "GET" ? 3 : 1;   // 仅 GET 幂等请求自动重试网络抖动
+  let resp = null;
+  let netErr = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      resp = await fetch(url, { headers: { "Content-Type": "application/json" }, ...options });
+      netErr = null;
+      break;
+    } catch (e) {
+      netErr = e;
+      if (attempt < maxAttempts) {
+        await new Promise(r => setTimeout(r, 350 * attempt));   // 350ms / 700ms 退避后重试
+      }
+    }
+  }
+  if (netErr || !resp) {
+    throw new Error("网络连接中断，请重试（" + ((netErr && netErr.message) || "Failed to fetch") + "）");
+  }
   if (resp.status === 401) { window.location.href = "/login"; throw new Error("未登录"); }
   const body = await resp.json().catch(() => ({}));
   if (!resp.ok || body.code !== 0) throw new Error(body.detail || body.msg || "请求失败");
@@ -1167,6 +1185,7 @@ async function openOrderTrack(orderId, purchaseDate, trackingNo) {
       trackNoItem("跨境运单号", crossNo),
       d.track_status_name ? trackChip(d.track_status_name) : "",   // 与列表「运单状态」列同为彩色胶囊
       d.tracking_company ? escapeHtml(d.tracking_company) : "",
+      d.receiver_city ? `📍 ${escapeHtml(d.receiver_city)}` : "",
       sgInfo.found ? `<span style="display:inline-block; padding:2px 8px; border-radius:9999px;
         background:#fef3c7; color:#92400e; font-size:0.72rem; font-weight:700;"
         title="佐川官网实时轨迹">佐川 ${escapeHtml(sgInfo.status || "")}${
@@ -1332,8 +1351,12 @@ async function loadOrders() {
     renderOrderPager();
   } catch (e) {
     if (e.message !== "未登录") {
-      tbody.innerHTML = `<tr><td colspan="24" style="text-align:center; padding:40px; color:#dc2626;">
-        ❌ 加载失败: ${escapeHtml(e.message)}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="24" style="text-align:center; padding:36px; color:#dc2626;">
+        ⚠️ 列表加载失败：${escapeHtml(e.message)}
+        <div style="margin-top:10px;">
+          <button type="button" class="btn btn-outline" style="padding:4px 14px; font-size:0.78rem;"
+            onclick="loadOrders()">🔄 重新加载</button>
+        </div></td></tr>`;
     }
   } finally {
     orderState.loading = false;
@@ -2157,6 +2180,7 @@ async function openOrderDetail(id) {
           ${infoRow("收货地区", escapeHtml([consignee.countryName || consignee.country, consignee.state].filter(Boolean).join(" / ")))}
           ${trackingRow}
           ${infoRow("物流公司", escapeHtml(logistics.logisticsCompany || logistics.productName || "—"))}
+          ${infoRow("配送城市", escapeHtml(o.receiver_city))}
           ${infoRow("采购日期", escapeHtml(o.purchase_date))}
           ${infoRow("国内包裹数", o.domestic_package_count ? String(o.domestic_package_count) : "")}
           ${infoRow("国内单号", o.domestic_tracking_no
@@ -2846,17 +2870,34 @@ const SYNC_DAY_OPTIONS = [
   { value: 0, label: "不限时间（全量）" },
 ];
 
-function renderSyncDayChips(defaultValue = 1) {
-  const box = document.getElementById("syncDayChips");
-  if (!box) return;
-  box.innerHTML = SYNC_DAY_OPTIONS.map(o => `
+/* 动态追加「最近 N 天」选项 (实际建议天数, 不局限固定档位) */
+function syncDayOptions(extraDays) {
+  const list = SYNC_DAY_OPTIONS.slice();
+  const d = Number(extraDays || 0);
+  if (d > 0 && !list.some(o => Number(o.value) === d)) {
+    const opt = { value: d, label: `最近 ${d} 天`, isDynamic: true };
+    // 插入到按天数升序的位置 (0 不限时间始终最后)
+    const idx = list.findIndex(o => Number(o.value) === 0 || Number(o.value) > d);
+    if (idx < 0) list.push(opt); else list.splice(idx, 0, opt);
+  }
+  return list;
+}
+
+function chipHtml(o, defaultValue) {
+  return `
     <label class="sync-day-chip" style="display:inline-flex; align-items:center; gap:5px;
       padding:5px 12px; border-radius:9999px; border:1px solid #cbd5e1; background:#fff;
       font-size:0.8rem; color:#334155; cursor:pointer; user-select:none;">
       <input type="radio" name="syncDayRadio" value="${o.value}"
         ${o.value === defaultValue ? "checked" : ""} style="width:13px; height:13px; cursor:pointer;">
       ${escapeHtml(o.label)}
-    </label>`).join("");
+    </label>`;
+}
+
+function renderSyncDayChips(defaultValue = 1, extraDays = 0) {
+  const box = document.getElementById("syncDayChips");
+  if (!box) return;
+  box.innerHTML = syncDayOptions(extraDays).map(o => chipHtml(o, defaultValue)).join("");
   const paint = () => {
     box.querySelectorAll("label.sync-day-chip").forEach(lab => {
       const inp = lab.querySelector("input");
@@ -2882,11 +2923,23 @@ function readSyncDays() {
 
 /* 同步前置: 登录「登陆账号配置」中的第一套账号并同步登录态 (参考 adsAutoAna 自动化任务)
    成功后保持登录态直到调用 endSyncLogin(); 失败时 orderApi 直接抛错中止本次同步 */
-async function startSyncLogin(progEl, btn) {
+async function startSyncLogin(progEl, btn, taskId = "") {
   if (progEl) progEl.innerHTML = "🔍 正在检查当前登录态；如未登录将自动启动 9222 登录并同步登录态（可能需几十秒）…";
   if (btn) btn.innerText = "⏳ 检查登录态";
-  const r = await orderApi("/api/orders/sync/session/start", { method: "POST" });
-  return r.data || {};
+  // 心跳: 登录/同步登录态期间每 12 秒写一条等待日志, 避免看起来卡死
+  let waited = 0;
+  const hb = taskId ? setInterval(() => {
+    waited += 12;
+    appendSyncTaskLog(taskId, `⏳ 登录/同步登录态进行中，已等待 ${waited}s…`);
+  }, 12000) : null;
+  try {
+    const url = "/api/orders/sync/session/start" +
+      (taskId ? `?task_id=${encodeURIComponent(taskId)}` : "");
+    const r = await orderApi(url, { method: "POST" });
+    return r.data || {};
+  } finally {
+    if (hb) clearInterval(hb);
+  }
 }
 
 /* 同步完成(成功/失败)后退出两站登录并清理登录态 */
@@ -2939,7 +2992,17 @@ function setSyncLogStatus(text) {
   const modal = syncLogModal();
   if (!modal) return;
   const el = modal.querySelector("[data-synclog-status]");
-  if (el) el.textContent = text || "";
+  if (!el) return;
+  const t = text || "";
+  el.textContent = t;
+  // 只有失败/完成才用红/绿; 普通进度(①②③/⏳/🔐…)一律中性灰, 避免看起来像报错
+  if (t.startsWith("❌")) {
+    el.style.cssText = "font-size:0.86rem; font-weight:700; margin-top:2px; color:#b91c1c;";
+  } else if (t.startsWith("✅")) {
+    el.style.cssText = "font-size:0.86rem; font-weight:700; margin-top:2px; color:#15803d;";
+  } else {
+    el.style.cssText = "font-size:0.78rem; font-weight:400; margin-top:2px; color:#64748b;";
+  }
 }
 
 function renderSyncLogPanel() {
@@ -3187,7 +3250,7 @@ async function runSyncWorkflow(opts) {
     }
     if (btn) btn.innerText = "⏳ 检查登录态";
     await appendSyncTaskLog(taskId, "🔍 检查当前登录态（赛狐 / 店小秘 Cookie 是否有效）…");
-    const login = await startSyncLogin(prog, btn);
+    const login = await startSyncLogin(prog, btn, taskId);
     if (!login.ok) throw new Error(login.message || "登录第一套账号失败");
     loginStarted = true;
     if (login.reused) {
@@ -3301,12 +3364,36 @@ async function loadSyncSuggestHint() {
       el.innerHTML = "✅ 当前没有未配达订单，选「最近 1 天」即可";
       return;
     }
-    // 提示里的建议档位蓝色高亮
+    const days = Math.max(1, Number(d.suggested_days) || 1);
+    // 按实际天数动态加入「最近 N 天」芯片 (不局限于固定选项)
+    const box = document.getElementById("syncDayChips");
+    if (box && !box.querySelector(`input[name="syncDayRadio"][value="${days}"]`)) {
+      const tmp = document.createElement("div");
+      tmp.innerHTML = syncDayOptions(days).map(o => chipHtml(o, 0)).join("");
+      box.innerHTML = tmp.innerHTML;
+      const rePaint = () => {
+        box.querySelectorAll("label.sync-day-chip").forEach(lab => {
+          const on = !!(lab.querySelector("input") || {}).checked;
+          lab.style.background = on ? "#eff6ff" : "#fff";
+          lab.style.borderColor = on ? "#93c5fd" : "#cbd5e1";
+          lab.style.color = on ? "#1d4ed8" : "#334155";
+          lab.style.fontWeight = on ? "700" : "400";
+        });
+      };
+      box.querySelectorAll("input").forEach(inp => inp.addEventListener("change", () => {
+        rePaint();
+        box.dataset.userTouched = "1";
+      }));
+      const dyn = box.querySelector(`input[name="syncDayRadio"][value="${days}"]`);
+      if (dyn && box.dataset.userTouched !== "1") dyn.checked = true;
+      rePaint();
+    }
+    const hint = d.options_hint || `最近 ${days} 天`;
     const msgHtml = escapeHtml(d.message).replace(
-      `「${escapeHtml(d.options_hint || "")}」`,
-      `<b style="color:#1d4ed8;">「${escapeHtml(d.options_hint || "")}」</b>`);
-    el.innerHTML = `💡 ${msgHtml}<br>已默认选择推荐时间范围「${escapeHtml(d.options_hint || "")}」，可按需手动调整`;
-    markSuggestedDayChip(d);
+      `「${escapeHtml(hint)}」`,
+      `<b style="color:#1d4ed8;">「${escapeHtml(hint)}」</b>`);
+    el.innerHTML = `💡 ${msgHtml}<br>已默认选择推荐时间范围「${escapeHtml(hint)}」，可按需手动调整`;
+    markSuggestedDayChip(Object.assign({}, d, { suggested_option: days, suggested_days: days }));
   } catch (e) {
     el.innerHTML = "";
   }
@@ -3549,6 +3636,8 @@ async function startOrderSync() {
   if (!statuses.length) { showToast("请至少选择一个订单状态", "error"); return; }
   const days = readSyncDays();
   if (days === null) { showToast("请至少选择一个时间范围", "error"); return; }
+  // 点击开始更新后立即关闭配置弹窗, 进度看执行日志弹窗
+  closeSyncModal();
   const withTrack = !!(document.getElementById("syncWithTrack") || {}).checked;
   const withDomestic = !!(document.getElementById("syncWithDomestic") || {}).checked;
   const withMail = !!(document.getElementById("syncWithMail") || {}).checked;

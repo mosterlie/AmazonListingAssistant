@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -179,7 +180,8 @@ def _parse_bridge_output(stdout: str) -> Optional[Dict[str, Any]]:
 
 
 def _run_bridge(action: str, payload: Optional[Dict[str, Any]] = None,
-                timeout: float = BRIDGE_LOGIN_TIMEOUT) -> Dict[str, Any]:
+                timeout: float = BRIDGE_LOGIN_TIMEOUT,
+                on_progress=None) -> Dict[str, Any]:
     ads_dir = ads_autoana_dir()
     if not os.path.isfile(BRIDGE_SCRIPT):
         raise RuntimeError(f"缺少桥接脚本: {BRIDGE_SCRIPT}")
@@ -189,20 +191,79 @@ def _run_bridge(action: str, payload: Optional[Dict[str, Any]] = None,
     env["PYTHONUNBUFFERED"] = "1"
     old_pp = env.get("PYTHONPATH") or ""
     env["PYTHONPATH"] = ads_dir + (os.pathsep + old_pp if old_pp else "")
-    proc = subprocess.run(
+    # 用独立进程组 + 逐行读取 stderr: 可实时回传阶段进度, 超时时整组强杀 (含残留子进程)
+    proc = subprocess.Popen(
         [sys.executable, BRIDGE_SCRIPT, action],
-        input=json.dumps(payload or {}, ensure_ascii=False),
-        text=True,
-        capture_output=True,
-        cwd=ads_dir,
-        env=env,
-        timeout=timeout,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, cwd=ads_dir, env=env, start_new_session=True,
     )
-    data = _parse_bridge_output(proc.stdout)
-    if data is None:
-        tail = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()[-400:]
-        raise RuntimeError(f"登录桥接脚本无有效输出 (exit={proc.returncode}): {tail}")
-    return data
+    out_lines: list = []
+    err_lines: list = []
+
+    def _read_out():
+        try:
+            for line in proc.stdout:
+                out_lines.append(line)
+        except Exception:      # noqa: BLE001
+            pass
+
+    def _read_err():
+        try:
+            for line in proc.stderr:
+                if line.startswith("@@PROGRESS "):
+                    if on_progress:
+                        try:
+                            on_progress(line[len("@@PROGRESS "):].strip())
+                        except Exception:      # noqa: BLE001
+                            pass
+                else:
+                    err_lines.append(line)
+                    if len(err_lines) > 400:
+                        del err_lines[:200]
+        except Exception:      # noqa: BLE001
+            pass
+
+    t_out = threading.Thread(target=_read_out, daemon=True)
+    t_err = threading.Thread(target=_read_err, daemon=True)
+    t_out.start()
+    t_err.start()
+    try:
+        try:
+            proc.stdin.write(json.dumps(payload or {}, ensure_ascii=False))
+            proc.stdin.close()
+        except Exception:      # noqa: BLE001
+            pass
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except Exception:      # noqa: BLE001
+                try:
+                    proc.kill()
+                except Exception:      # noqa: BLE001
+                    pass
+            try:
+                proc.wait(timeout=5)
+            except Exception:      # noqa: BLE001
+                pass
+            raise RuntimeError(
+                f"桥接脚本 {action} 超时（{timeout}s）已终止；若日志停在某个阶段，说明该阶段卡住")
+        t_out.join(timeout=3)
+        t_err.join(timeout=3)
+        stdout = "".join(out_lines)
+        stderr = "".join(err_lines)
+        data = _parse_bridge_output(stdout)
+        if data is None:
+            tail = (stderr + "\n" + stdout).strip()[-400:]
+            raise RuntimeError(f"登录桥接脚本无有效输出 (exit={proc.returncode}): {tail}")
+        return data
+    finally:
+        if proc.poll() is None:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except Exception:      # noqa: BLE001
+                pass
 
 
 # ───────────────────────── 结果整理 ─────────────────────────
@@ -358,7 +419,8 @@ def _check_existing_login() -> Dict[str, Any]:
     return _summarize_check(raw)
 
 
-def begin_sync_login(owner: str = "frontend", reuse: bool = True) -> Dict[str, Any]:
+def begin_sync_login(owner: str = "frontend", reuse: bool = True,
+                     on_progress=None) -> Dict[str, Any]:
     """同步前: 用第一套启用账号登录两站并同步登录态
 
     - 先检查当前保存/浏览器中的两站登录态: 已登录则直接复用, 不启动 9222、
@@ -410,6 +472,11 @@ def begin_sync_login(owner: str = "frontend", reuse: bool = True) -> Dict[str, A
 
     try:
         # 2) 先检查当前登录态: 已登录则直接复用, 不启动 9222 / 不重新登录
+        if on_progress:
+            try:
+                on_progress("正在验证赛狐 / 店小秘当前登录态（只读探测，约几秒）…")
+            except Exception:      # noqa: BLE001
+                pass
         check = _check_existing_login()
         if check.get("ok"):
             started_text = _now()
@@ -462,7 +529,8 @@ def begin_sync_login(owner: str = "frontend", reuse: bool = True) -> Dict[str, A
             "dxm_user": cfg.get("dxm_user") or "",
             "dxm_pass": cfg.get("dxm_pass") or "",
         }
-        raw = _run_bridge("login", payload, timeout=BRIDGE_LOGIN_TIMEOUT)
+        raw = _run_bridge("login", payload, timeout=BRIDGE_LOGIN_TIMEOUT,
+                          on_progress=on_progress)
         summary = _summarize_login(raw, cfg)
         if not summary.get("ok"):
             # 登录/同步态失败: 桥接脚本已清理本次产生的部分登录态, 这里只释放会话锁

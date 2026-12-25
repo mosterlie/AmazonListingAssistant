@@ -757,25 +757,15 @@ class OrderService:
             delta = (date.today() - d0).days
         except Exception:
             delta = 0
-        days = max(1, delta + 1)          # +1 覆盖下单当天, 保证能同步到最早那单
-        picked, label = None, ""
-        for v, txt in ((1, "最近 1 天"), (3, "最近 3 天"), (7, "最近 7 天"), (15, "最近 15 天"),
-                       (30, "最近 30 天"), (90, "最近 90 天")):
-            if v >= days:
-                picked, label = v, txt
-                break
-        if picked:
-            msg = (f"最早未配达订单 {row['order_sn']}（{earliest} 下单），"
-                   f"共 {cnt} 单未配达 → 建议选「{label}」")
-            hint = label
-        else:
-            msg = (f"最早未配达订单 {row['order_sn']}（{earliest} 下单），"
-                   f"共 {cnt} 单未配达 → 已超出 90 天，建议选「不限时间（全量）」")
-            hint = "不限时间（全量）"
+        # 按实际情况给出精确天数 (+1 覆盖下单当天, 保证能同步到最早那单), 不再套固定档位
+        days = max(1, min(3650, delta + 1))
+        label = f"最近 {days} 天"
+        msg = (f"最早未配达订单 {row['order_sn']}（{earliest} 下单），"
+               f"共 {cnt} 单未配达 → 建议选「{label}」")
         return {"earliest_order_sn": row["order_sn"], "earliest_date": earliest,
                 "undelivered_count": int(cnt), "suggested_days": days,
-                "suggested_option": picked if picked else 0,
-                "options_hint": hint, "message": msg}
+                "suggested_option": days,
+                "options_hint": label, "message": msg}
 
     @staticmethod
     def _fallback_track_ids(days: int = 30, limit: int = 300) -> List[int]:
@@ -975,7 +965,8 @@ class OrderService:
             row = conn.execute(
                 "SELECT id, order_sn, tracking_no, tracking_no_manual, tracking_company, "
                 "dest_country, track_status_manual, track_status_name, track_desc, "
-                "track_time, track_refreshed_at FROM miaoshou_orders WHERE id = ?",
+                "track_time, track_refreshed_at, IFNULL(receiver_city, '') AS receiver_city "
+                "FROM miaoshou_orders WHERE id = ?",
                 (int(order_id),)).fetchone()
         finally:
             conn.close()
@@ -998,6 +989,7 @@ class OrderService:
                 "last_track_desc": row["track_desc"] or "",
                 "last_track_time": row["track_time"] or "",
                 "track_refreshed_at": row["track_refreshed_at"] or "",
+                "receiver_city": row["receiver_city"] or "",
                 "details": [],
                 "sagawa": None,
             }
@@ -1056,6 +1048,7 @@ class OrderService:
             "last_track_desc": summary.get("last_track_desc", ""),
             "last_track_time": summary.get("last_track_time", ""),
             "track_refreshed_at": refreshed_at,
+            "receiver_city": row["receiver_city"] or "",
             "details": details,
             "sagawa": sagawa_info,
         }

@@ -888,6 +888,7 @@
           esc(fmtMoney(o.online_price, o.currency))}</span>`) : ""}
             ${kv("运单号", esc(first.tracking_no))}
             ${kv("物流公司", esc(first.tracking_company))}
+            ${kv("配送城市", esc(o.receiver_city))}
             ${kv("包裹状态", esc(first.package_status_text || first.package_status))}
             ${kv("采购日期", esc(o.purchase_date))}
             ${kv("国内包裹数", esc(o.domestic_package_count || ""))}

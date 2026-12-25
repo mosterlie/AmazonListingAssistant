@@ -147,6 +147,14 @@ class OrderDailySyncService:
                     progress(f"② 发货时限更新 {dl.get('updated', 0)} 单")
                 except Exception as exc:
                     summary["steps"]["fulfillment"]["deadline_error"] = str(exc)
+                # 配送城市: 店小秘同步缺失的收货城市 (dxmPackageAddr.city)
+                try:
+                    from server.services.dxm_order_service import DxmOrderService as _DxmCity
+                    cr = _DxmCity.refresh_receiver_cities(limit=100)
+                    summary["steps"]["fulfillment"]["city_updated"] = cr.get("updated", 0)
+                    progress(f"② 配送城市更新 {cr.get('updated', 0)} 单")
+                except Exception as exc:
+                    summary["steps"]["fulfillment"]["city_error"] = str(exc)
             except Exception as exc:
                 summary["steps"]["fulfillment"] = {"error": f"{exc.__class__.__name__}: {exc}"}
                 progress(f"② 履约同步失败: {exc}")

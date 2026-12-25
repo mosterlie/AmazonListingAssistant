@@ -222,6 +222,20 @@ def sync_orders(payload: SyncSchema, user: dict = EDIT_DEP,
     except Exception as e:
         data["deadline_refresh"] = {"error": f"{type(e).__name__}: {e}"}
         log(f"②-3 发货时限刷新失败：{type(e).__name__}: {str(e)[:140]}")
+    # ②-4 配送城市: 店小秘同步缺失的收货城市 (dxmPackageAddr.city)
+    try:
+        from server.services.dxm_order_service import DxmOrderService as _DxmCity
+        log("②-4 配送城市同步：从店小秘获取缺失订单的收货城市…")
+        cr = _DxmCity.refresh_receiver_cities(limit=50)
+        data["receiver_city"] = cr
+        log(f"②-4 配送城市同步完成：检查 {cr.get('checked', 0)} 单，更新 {cr.get('updated', 0)} 单"
+            + (f"，未查到 {cr.get('not_found', 0)} 单" if cr.get("not_found") else "")
+            + (f"，异常：{str(cr.get('error'))[:120]}" if cr.get("error") else ""))
+        if cr.get("updated"):
+            msg += f"；配送城市更新 {cr['updated']} 单"
+    except Exception as e:
+        data["receiver_city"] = {"error": f"{type(e).__name__}: {e}"}
+        log(f"②-4 配送城市同步失败：{type(e).__name__}: {str(e)[:140]}")
     # 说明: 国内单号回补 / 在线登记判定已改由 POST /orders/check-registration 单独处理,
     #       必须在「更新运单轨迹」之后调用, 否则基于的是旧运单状态 (未上网判定会不准)。
     return {"code": 0, "msg": msg, "data": data}

@@ -203,6 +203,8 @@ _install_pw_sync_deadline()
 
 
 _DEFAULT_CHROME_MACOS = [
+    # 9222 专用副本(带 CTRL 黄标图标)，优先于系统原版 Chrome
+    os.path.expanduser("~/Applications/Chrome CTRL.app/Contents/MacOS/Google Chrome"),
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     os.path.expanduser("~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
     "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",

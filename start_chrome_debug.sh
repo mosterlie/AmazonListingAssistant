@@ -7,6 +7,7 @@ mkdir -p "$USER_DATA"
 
 CHROME_PATH=""
 for p in \
+  "$HOME/Applications/Chrome CTRL.app/Contents/MacOS/Google Chrome" \
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
   "$HOME/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; do
   if [ -x "$p" ]; then

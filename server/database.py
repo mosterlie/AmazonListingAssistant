@@ -855,8 +855,11 @@ def init_db():
         ("domestic_tracking_no TEXT DEFAULT ''", "domestic_tracking_no"),
         # 采购价 (可选): 列表内联编辑与补录弹窗共用同一字段
         ("purchase_price TEXT DEFAULT ''", "purchase_price"),
+        # 配送城市 (店小秘 dxmPackageAddr.city 同步)
+        ("receiver_city TEXT DEFAULT ''", "receiver_city"),
         # 采购链接 (可选): 补录录入, 详情展示可点击复制
         ("purchase_link TEXT DEFAULT ''", "purchase_link"),
+
     ]:
         if col_name not in existing_order_cols:
             cursor.execute(f"ALTER TABLE miaoshou_orders ADD COLUMN {col_def};")
@@ -1060,6 +1063,8 @@ def init_db():
         ("purchase_price TEXT DEFAULT ''", "purchase_price"),
         # 采购链接 (可选): 补录录入, 详情展示可点击复制
         ("purchase_link TEXT DEFAULT ''", "purchase_link"),
+        # 配送城市 (店小秘 dxmPackageAddr.city 同步)
+        ("receiver_city TEXT DEFAULT ''", "receiver_city"),
         # 原始报文 (收货人/备注等), 复制整行时使用, 保证履约模块自持数据
         ("raw_json TEXT DEFAULT '{}'", "raw_json"),
         # 在线发货文档登记情况: -1 未判定 / 1 已登记 / 0 未在线登记 / 2 在线缺信息 (仅运单未上网的订单会判定)
