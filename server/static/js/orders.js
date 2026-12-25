@@ -1880,6 +1880,11 @@ const ROW_ICONS = {
          <path d="M10.8 3.6h-6a1.6 1.6 0 0 0-1.6 1.6v6"/>`,
   track: `<path d="M12.2 6.8c0 3.2-4.2 6.4-4.2 6.4S3.8 10 3.8 6.8a4.2 4.2 0 1 1 8.4 0z"/>
           <circle cx="8" cy="6.8" r="1.5"/>`,
+  /* 发货: 打包箱 + 向上出库箭头 */
+  ship: `<path d="M3 7.8h10v6H3z"/>
+         <path d="M3 10h2.4"/>
+         <path d="M8 2.2v4.8"/>
+         <path d="m5.9 4.1 2.1-2.2 2.1 2.2"/>`,
 };
 
 /* 套装二: 彩色徽章底 (row-act-view/edit/copy/track, 配色见 app.css) */
@@ -1890,6 +1895,37 @@ function rowIconBtn(kind, title, onclick, extraClass = "") {
     <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor"
       stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ROW_ICONS[kind] || ""}</svg>
   </button>`;
+}
+
+/* 操作列发货按钮: 仅待发货且有运单号的订单显示 */
+function canShipOrder(o) {
+  if (!o) return false;
+  const st = String(o.package_status || o.order_status || "");
+  return st === "wait_seller_send" && !!String(o.tracking_no || "").trim();
+}
+
+let SHIP_BUSY = {};
+/* 发货: 调店小秘发货接口, 等待2s核验发货成功, 更新本地已发货并消除倒计时 */
+async function shipFulfillmentOrder(orderId) {
+  const oid = Number(orderId) || 0;
+  if (!oid || SHIP_BUSY[oid]) return;
+  SHIP_BUSY[oid] = true;
+  const row = document.querySelector(`#orderTableBody tr[data-oid="${oid}"]`);
+  const btn = row ? row.querySelector(".row-act-ship") : null;
+  if (btn) { btn.disabled = true; btn.style.opacity = "0.5"; }
+  showToast("正在调用店小秘发货，请稍候…", "success");
+  try {
+    const res = await orderApi(`/api/fulfillment/orders/${oid}/ship`, {
+      method: "POST", body: JSON.stringify({}),
+    });
+    showToast((res && res.msg) || "发货成功，订单已更新为已发货", "success");
+    await loadOrders();
+  } catch (e) {
+    if (e.message !== "未登录") showToast("发货失败：" + (e.message || "未知错误"), "error");
+  } finally {
+    SHIP_BUSY[oid] = false;
+    if (btn) { btn.disabled = false; btn.style.opacity = ""; }
+  }
 }
 
 /* 复制按钮 + 悬停浮层: 仅复制 (保持原效果) / 复制跳转 (复制完打开货代在线链接) */
@@ -1969,7 +2005,7 @@ function renderOrderRows(tbody, rows) {
           </div>
           <div style="display:flex; gap:4px;">
             ${copySplitBtn(o.id)}
-            ${o.tracking_no && trackOrderId(o) ? rowIconBtn("track", "查看运单轨迹", `openOrderTrack(${trackOrderId(o)}, '${purchaseDateArg(o)}', '${escapeHtml(String(o.tracking_no || ""))}')`) : ""}
+            ${canShipOrder(o) ? rowIconBtn("ship", "发货（调用店小秘完成发货）", `shipFulfillmentOrder(${Number(o.id) || 0})`) : ""}
           </div>
         </div>
       </td>

@@ -613,13 +613,14 @@
 
   /* ───────── 保存并提交DXM: 串行操作店小秘 + 进度弹框, 成功后保存订单 ───────── */
   const DXM_SUBMIT_STEPS = [
-    { idx: 1, title: "填写收货地址（城市）" },
-    { idx: 2, title: "填写报关信息（中文名称 / 英文名称 / 申报金额 / 申报重量）" },
-    { idx: 3, title: "填写物流信息（自动获取 / CH1日本佐川小包）" },
-    { idx: 4, title: "审核订单" },
-    { idx: 5, title: "申请运单号" },
-    { idx: 6, title: "移入待打单" },
-    { idx: 7, title: "保存订单" },
+    { idx: 1, title: "审核订单" },
+    { idx: 2, title: "填写收货地址（城市）" },
+    { idx: 3, title: "填写报关信息（中文名称 / 英文名称 / 申报金额 / 申报重量）" },
+    { idx: 4, title: "填写物流信息（自动获取 / CH1日本佐川小包）" },
+    { idx: 5, title: "申请运单号（物流信息填写后等待 5 秒）" },
+    { idx: 6, title: "移入待打单（申请运单号后等待 3 秒）" },
+    { idx: 7, title: "订单检核（城市 / 报关 / 物流 / 运单号 / 状态）" },
+    { idx: 8, title: "保存订单" },
   ];
   const DXM_SUBMIT_ICON = { pending: "○", running: "⏳", success: "✅", error: "❌" };
   let DXM_SUBMIT_RUNNING = false;
@@ -680,7 +681,7 @@
         if (n > 1) {
           resumeBtn.style.display = "";
           resumeBtn.disabled = false;
-          resumeBtn.textContent = n >= 7 ? "▶ 从第 7 步开始（保存订单）" : `▶ 从第 ${n} 步开始`;
+          resumeBtn.textContent = n >= 8 ? "▶ 从第 8 步开始（保存订单）" : `▶ 从第 ${n} 步开始`;
         } else {
           resumeBtn.style.display = "none";
         }
@@ -698,7 +699,7 @@
   function dxmNormalizeLogSteps(raw) {
     const src = (raw && typeof raw === "object") ? raw : {};
     const out = {};
-    for (let i = 1; i <= 6; i++) {
+    for (let i = 1; i <= 8; i++) {
       const s = src[String(i)];
       if (s && s.status) {
         const st = s.status === "running" ? "pending" : s.status;
@@ -711,10 +712,20 @@
   }
 
   function dxmFirstPendingStep(steps) {
-    for (let i = 1; i <= 6; i++) {
+    for (let i = 1; i <= 8; i++) {
       if (!steps[i] || steps[i].status !== "success") return i;
     }
-    return 7;
+    return 0;  // 全部 8 步已完成
+  }
+
+  /* 持久化第 8 步（保存订单）结果, 再次打开弹窗可看到已完成/失败状态 */
+  async function recordDxmSaveStep(oid, status, message) {
+    try {
+      await fetch(`/api/fulfillment/orders/${Number(oid)}/dxm-submit-step`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include",
+        body: JSON.stringify({ step: 8, status, message }),
+      });
+    } catch (e) { /* 忽略记录失败, 不影响主流程 */ }
   }
 
   /* 点击「保存并提交DXM」: 只打开流水线弹窗并展示上次记录, 不自动执行; 由用户选择「从头开始」或「从第N步开始」 */
@@ -772,20 +783,25 @@
 
     const normSteps = dxmNormalizeLogSteps(log && log.steps);
     const nextStep = dxmFirstPendingStep(normSteps);
+    const allDone = nextStep === 0;
     DXM_NEXT_STEP = nextStep;
-    for (let i = 1; i <= 6; i++) states[i] = normSteps[i];
+    for (let i = 1; i <= 8; i++) states[i] = normSteps[i];
     dxmSubmitRender(states);
 
-    let hint = "暂无执行记录，点击「从头开始」执行 6 步店小秘流程";
-    if (log && nextStep > 1) {
-      if (nextStep > 6) hint = "店小秘 6 步已全部成功，点击右侧按钮继续保存订单";
+    let hint = "暂无执行记录，点击「从头开始」执行完整流程（7 步店小秘 + 保存订单）";
+    if (log && allDone) {
+      hint = "全部 8 步已完成（含保存订单）；如需重新执行可点击「从头开始」";
+    } else if (log && nextStep > 1) {
+      if (nextStep === 8) hint = "店小秘 7 步（含订单检核）已全部成功，可点击「从第 8 步开始（保存订单）」或从头开始";
       else if (log.status === "failed" || (normSteps[nextStep] && normSteps[nextStep].status === "error"))
         hint = `上次执行到第 ${nextStep} 步失败：${(normSteps[nextStep] && normSteps[nextStep].message) || log.error_message || ""}；可从第 ${nextStep} 步开始，或从头开始`;
       else hint = `上次已完成到第 ${nextStep - 1} 步，可从第 ${nextStep} 步开始，或从头开始`;
+    } else if (log && nextStep === 1 && normSteps[1] && normSteps[1].status === "error") {
+      hint = `上次执行到第 1 步失败：${normSteps[1].message || log.error_message || ""}；可从第 1 步开始，或从头开始`;
     }
     if (resEl) resEl.innerHTML = `<div style="font-size:0.76rem; color:#64748b; line-height:1.5; word-break:break-word;">${esc(hint)}</div>`;
-    if (sub) sub.innerText = `${orderSn || ("#" + oid)} · 店小秘流程（6 步）→ 成功后保存订单`;
-    dxmSetActionButtons("ready", nextStep > 1 ? nextStep : 0);
+    if (sub) sub.innerText = `${orderSn || ("#" + oid)} · 店小秘流程（7 步，含订单检核）→ 成功后保存订单`;
+    dxmSetActionButtons("ready", allDone ? 0 : (nextStep > 1 ? nextStep : 0));
   }
 
   /* 开始执行流水线: startStep=1 从头开始; >1 从指定步骤开始(跳过之前已成功步骤) */
@@ -853,14 +869,16 @@
         try { evt = JSON.parse(s); } catch (e) { return; }
         if (evt.type === "init") {
           const prev = evt.steps || {};
-          for (let i = 1; i <= 6; i++) {
+          for (let i = 1; i <= 7; i++) {
             const p = prev[String(i)];
             if (p && p.status) states[i] = { status: p.status === "running" ? "pending" : p.status, message: p.message || "" };
           }
           dxmSubmitRender(states);
           if (sub) {
             sub.innerText = evt.resumed && evt.start_step > 1
-              ? `${orderSn || ("#" + ctx.oid)} · 检测到执行记录，从第 ${evt.start_step} 步开始执行…`
+              ? (evt.start_step >= 8
+                  ? `${orderSn || ("#" + ctx.oid)} · 店小秘步骤已全部完成，继续保存订单…`
+                  : `${orderSn || ("#" + ctx.oid)} · 检测到执行记录，从第 ${evt.start_step} 步开始执行…`)
               : `${orderSn || ("#" + ctx.oid)} · 从头开始执行…`;
           }
         } else if (evt.type === "step") {
@@ -884,16 +902,18 @@
       if (!doneEvt) throw new Error("提交连接中断，请先查看店小秘订单状态后重试");
       if (!doneEvt.ok) throw new Error(doneEvt.error || "提交店小秘失败");
 
-      // 店小秘 6 步全部成功后, 保存订单补录信息 (+ 暂存素材)
-      setStep(7, "running", "店小秘流程已完成，正在保存订单…");
+      // 店小秘 7 步(含订单检核)全部成功后, 保存订单补录信息 (+ 暂存素材)
+      setStep(8, "running", "订单检核已完成，正在保存订单…");
       const saveBtn = document.getElementById("suppSaveBtn");
       if (saveBtn) saveBtn.disabled = false;
       const saved = await saveOrderSupplementUnified();
       if (saved) {
-        setStep(7, "success", "订单补录信息已保存");
+        setStep(8, "success", "订单补录信息已保存");
+        await recordDxmSaveStep(ctx.oid, "success", "订单补录信息已保存");
         finish(true, "提交店小秘成功，订单已保存");
       } else {
-        setStep(7, "error", "订单保存失败，请查看提示后在补录弹窗中重试保存");
+        setStep(8, "error", "订单保存失败，请查看提示后在补录弹窗中重试保存");
+        await recordDxmSaveStep(ctx.oid, "error", "订单保存失败，请查看提示后在补录弹窗中重试保存");
         finish(false, "店小秘流程已完成，但保存订单失败");
       }
     } catch (e) {
@@ -1190,6 +1210,7 @@
             <div style="font-weight:700; font-size:0.85rem; color:#334155; margin-bottom:6px;">📋 订单信息</div>
             ${kv("平台订单号", esc(o.order_sn))}
             ${kv("妙手包裹号", esc(o.app_package_no || first.app_package_no || ""))}
+            ${kv("妙手包裹ID", esc(first.source_package_id || ""))}
             ${kv("店铺", esc(o.shop_name))}
             ${kv("下单时间", esc(o.gmt_order))}
             ${kv("支付时间", esc(o.gmt_pay))}

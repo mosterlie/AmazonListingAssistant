@@ -617,9 +617,9 @@ def submit_order_dxm(order_id: int, payload: dict = Body(default={}),
         try:
             start_step = int(start_step)
         except (TypeError, ValueError):
-            raise HTTPException(status_code=400, detail="start_step 需为 1~7 的整数")
-        if start_step < 1 or start_step > 7:
-            raise HTTPException(status_code=400, detail="start_step 需为 1~7 的整数")
+            raise HTTPException(status_code=400, detail="start_step 需为 1~8 的整数")
+        if start_step < 1 or start_step > 8:
+            raise HTTPException(status_code=400, detail="start_step 需为 1~8 的整数")
 
     def _gen():
         for evt in iter_order_dxm_submit(order_id, city, weight, customs,
@@ -629,6 +629,52 @@ def submit_order_dxm(order_id: int, payload: dict = Body(default={}),
     return StreamingResponse(
         _gen(), media_type="application/x-ndjson",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@router.post("/orders/{order_id}/ship", summary="发货: 调店小秘 shipGoods 并核验发货成功, 更新本地已发货并消除倒计时")
+def ship_order(order_id: int, payload: dict = Body(default={}), user: dict = EDIT_DEP):
+    from server.database import get_db_connection
+    from server.services.dxm_submit_service import ship_order_via_dxm
+
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT id FROM fm_orders WHERE id = ?", (int(order_id),)).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="订单不存在")
+    try:
+        data = ship_order_via_dxm(order_id)
+    except HTTPException:
+        raise
+    except Exception as exc:      # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(exc)[:300])
+    return {"code": 0, "msg": "发货成功，订单已更新为已发货", "data": data}
+
+
+@router.post("/orders/{order_id}/dxm-submit-step", summary="记录「保存并提交DXM」第 8 步保存订单结果")
+def record_order_dxm_submit_step(order_id: int, payload: dict = Body(default={}),
+                                 user: dict = EDIT_DEP):
+    from server.database import get_db_connection
+    from server.services.dxm_submit_service import record_submit_step
+
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT id FROM fm_orders WHERE id = ?", (int(order_id),)).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="订单不存在")
+    payload = payload or {}
+    try:
+        data = record_submit_step(order_id, int(payload.get("step", 8)),
+                                  str(payload.get("status") or "success"),
+                                  str(payload.get("message") or ""))
+    except Exception as exc:      # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(exc)[:300])
+    if data:
+        data.pop("steps_json", None)
+    return {"code": 0, "msg": "success", "data": data}
 
 
 @router.get("/orders/{order_id}/dxm-submit-log", summary="最近一次「提交店小秘」执行步骤记录")
