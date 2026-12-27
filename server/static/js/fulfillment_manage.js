@@ -121,6 +121,16 @@
       </tr>`).join("")}</tbody></table>`;
   }
 
+  function invoiceKindChip(kind) {
+    const label = kind || "发票";
+    const text = String(label);
+    let cls = "other";
+    let icon = "🧾";
+    if (text.includes("采购")) { cls = "purchase"; icon = "📄"; }
+    else if (text.includes("物流") || text.includes("货代")) { cls = "logistics"; icon = "🚚"; }
+    return `<span class="inv-kind ${cls}"><span class="inv-kind-icon">${icon}</span>${FM.esc(label)}</span>`;
+  }
+
   function renderInvoices(data) {
     if (!data.items.length) return '<div class="fm-doc-empty" style="padding:30px; text-align:center;">暂无发票</div>';
     const widths = invColWidths();
@@ -130,7 +140,7 @@
     return `<div class="fm-table-scroll"><table class="fm-table inv-table"
       style="table-layout:fixed; width:100%; min-width:${widths.reduce((a, b) => a + b, 0)}px;">${colgroup}<thead><tr>${ths}</tr></thead><tbody>
       ${data.items.map(inv => `<tr>
-        <td><b>${FM.esc(inv.invoice_kind || "发票")}</b></td>
+        <td>${invoiceKindChip(inv.invoice_kind)}</td>
         <td class="fm-monospace inv-ellip inv-half inv-no" title="点击复制：${FM.esc(inv.invoice_number || "")}"
           data-no="${FM.esc(inv.invoice_number || "")}"
           onclick="copyInvNo(this)">${FM.esc(inv.invoice_number || "—")}</td>
@@ -427,7 +437,8 @@
 
   function uploadInvoiceStandalone(ownerType, ownerId) {
     const fields = [
-      { key: "invoice_kind", label: "发票类型", type: "select", value: "其他发票",
+      { key: "invoice_kind", label: "发票类型", type: "radio",
+        value: ownerType ? "其他发票" : "采购发票",
         options: ["采购发票", "物流发票", "其他发票"].map(v => ({ value: v, label: v })) },
       { key: "file", label: "发票文件", type: "file", required: true, accept: ".jpg,.jpeg,.png,.webp,.pdf" },
     ];

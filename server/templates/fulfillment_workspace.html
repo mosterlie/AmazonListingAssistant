@@ -321,20 +321,20 @@
 
   <div class="card-body" style="padding:0;">
     <div class="table-wrapper order-table-wrap" style="overflow-x:auto;">
-      <table class="matrix-table" id="orderTable" style="min-width:1718px; width:100%;">
+      <table class="matrix-table" id="orderTable" style="min-width:1790px; width:100%;">
         <thead>
           <tr style="background:#f8fafc;">
             <th style="width:34px; text-align:center; padding:10px 4px;">
               <input type="checkbox" id="orderCheckAll" style="width:14px; height:14px; cursor:pointer;">
             </th>
-            <th style="width:130px; text-align:center;">amazon 订单号</th>
+            <th style="width:100px; text-align:center;">amazon 订单号</th>
             <th style="width:64px; text-align:center;">商品图</th>
             <th style="width:118px; text-align:center;">商品标识</th>
-            <th style="width:132px; text-align:center;">SKU</th>
+            <th style="width:100px; text-align:center;">SKU</th>
             <th style="width:1%; white-space:nowrap; text-align:center;">订单金额</th>
             <th style="width:1%; white-space:nowrap; text-align:center;">下单时间</th>
             <th style="width:1%; white-space:nowrap; text-align:center;">订单状态</th>
-            <th style="width:1%; white-space:nowrap; text-align:center;">运单号</th>
+            <th style="width:108px; white-space:nowrap; text-align:center;">运单号</th>
             <th style="width:1%; white-space:nowrap; text-align:center;">运单状态</th>
             <th class="track-desc-col">最新轨迹</th>
             <th class="track-time-col">更新时间</th>
@@ -342,9 +342,10 @@
             <th style="width:86px; text-align:center; white-space:nowrap;">采购价</th>
             <th style="width:86px; text-align:center; white-space:nowrap;">运费</th>
             <th style="width:86px; text-align:center; white-space:nowrap;">其他扣费</th>
+            <th style="width:124px; text-align:center; white-space:nowrap;">备注</th>
+            <th class="doc-col">采购发票</th>
             <th class="doc-col">采购单截图</th>
             <th class="doc-col">转账凭证</th>
-            <th class="doc-col">采购发票</th>
             <th class="doc-col">发货单</th>
             <th class="doc-col">签收单</th>
             <th class="doc-col">货代发票</th>
@@ -353,7 +354,7 @@
           </tr>
         </thead>
         <tbody id="orderTableBody">
-          <tr><td colspan="24" style="text-align:center; padding:40px; color:var(--text-muted);">⏳ 正在加载订单数据...</td></tr>
+          <tr><td colspan="25" style="text-align:center; padding:40px; color:var(--text-muted);">⏳ 正在加载订单数据...</td></tr>
         </tbody>
       </table>
     </div>
@@ -384,7 +385,7 @@
         <span style="font-size:1.2rem;">📋</span>
         <div style="min-width:0;">
           <h3 style="margin:0; font-size:1rem; color:#0f172a; font-weight:700;">核算明细</h3>
-          <div id="accountingDetailSub" style="font-size:0.74rem; color:var(--text-muted); margin-top:2px;">当月送达订单（派送妥投 / 标记送达）</div>
+          <div id="accountingDetailSub" style="font-size:0.74rem; color:var(--text-muted); margin-top:2px;">当月送达订单（派送妥投 / 标记送达）· 默认按下单时间倒序</div>
         </div>
       </div>
       <button class="custom-modal-close" onclick="closeAccountingDetail()">✕</button>
@@ -737,7 +738,7 @@
       </label>
       <label style="display:flex; align-items:center; gap:6px; margin-top:10px; font-size:0.82rem; color:#334155; cursor:pointer;">
         <input type="checkbox" id="syncWithDomestic" checked style="width:15px; height:15px;">
-        更新轨迹后检查发货文档（回补国内单号 + 在线登记判定，约 10~20 秒）
+        后台异步刷新发货文档/在线登记（回补国内单号+登记判定，不阻塞同步）
       </label>
       <label style="display:flex; align-items:center; gap:6px; margin-top:10px; font-size:0.82rem; color:#334155; cursor:pointer;">
         <input type="checkbox" id="syncWithMail" checked style="width:15px; height:15px;">
@@ -814,6 +815,6 @@
   window.FM_CAN_EDIT = hasPerm('fulfillment:edit');
   window.FM_CAN_DELETE = hasPerm('fulfillment:delete');
 </script>
-<script src="/static/js/orders.js?v=20261225_ship1"></script>
-<script src="/static/js/fulfillment_workspace.js?v=20261225_step8a"></script>
+<script src="/static/js/orders.js?v=20261227_totals"></script>
+<script src="/static/js/fulfillment_workspace.js?v=20261227_totals"></script>
 {% endblock %}

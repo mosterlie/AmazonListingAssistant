@@ -220,11 +220,16 @@
       return;
     }
     // 默认指向最新的采购单 / 包裹 (无则留空, 由后端自动建档)
-    if (!SUP.poId && pos().length) {
-      SUP.poId = Number(pos().slice().sort((a, b) => Number(b.id) - Number(a.id))[0].id) || 0;
+    // 已选中的 id 若不在当前订单的列表里 (如原采购单已随发票删除) 必须清空, 否则会提交失效归属
+    const poList = pos();
+    if (SUP.poId && !poList.some(p => Number(p.id) === Number(SUP.poId))) SUP.poId = 0;
+    if (!SUP.poId && poList.length) {
+      SUP.poId = Number(poList.slice().sort((a, b) => Number(b.id) - Number(a.id))[0].id) || 0;
     }
-    if (!SUP.pkgId && pkgs().length) {
-      SUP.pkgId = Number(pkgs().slice().sort((a, b) => Number(b.id) - Number(a.id))[0].id) || 0;
+    const pkgList = pkgs();
+    if (SUP.pkgId && !pkgList.some(p => Number(p.id) === Number(SUP.pkgId))) SUP.pkgId = 0;
+    if (!SUP.pkgId && pkgList.length) {
+      SUP.pkgId = Number(pkgList.slice().sort((a, b) => Number(b.id) - Number(a.id))[0].id) || 0;
     }
     const pkgsHtml = pkgs().length
       ? pkgs().map(p => `<option value="${p.id}" ${Number(SUP.pkgId) === Number(p.id) ? "selected" : ""}>包裹 ${esc(p.app_package_no || p.tracking_no || p.id)}</option>`).join("")
@@ -436,21 +441,24 @@
   function entryFor(file) {
     const meta = secMeta(file.section);
     const entry = { file_index: 0, category: "", target_type: "", target_id: 0 };
-    const poSel = Number((document.getElementById("fmSupPo") || {}).value || 0);
-    const pkgSel = Number((document.getElementById("fmSupPkg") || {}).value || 0) || SUP.pkgId || 0;
+    // 归属以下拉框当前显示值为准 (选「自动建档」就是 0, 不再回退到可能已失效的 SUP.poId/pkgId)
+    const poEl = document.getElementById("fmSupPo");
+    const pkgEl = document.getElementById("fmSupPkg");
+    const poSel = poEl ? Number(poEl.value || 0) : (Number(SUP.poId) || 0);
+    const pkgSel = pkgEl ? Number(pkgEl.value || 0) : (Number(SUP.pkgId) || 0);
     if (file.section === "purchase_order_shot") {
       entry.category = "purchase_order_shot";
       // 首次提交(无归属)由后端建档; 选了采购单则追加为它的截图
       entry.target_type = "purchase_order";
-      entry.target_id = poSel || SUP.poId || 0;
+      entry.target_id = poSel;
     } else if (file.section === "transfer_voucher") {
       entry.category = "transfer_voucher";
       entry.target_type = "purchase_order";
-      entry.target_id = poSel || SUP.poId || 0;
+      entry.target_id = poSel;
     } else if (file.section === "invoice_purchase") {
       entry.category = "invoice";
       entry.target_type = "purchase_order";
-      entry.target_id = poSel || SUP.poId || 0;
+      entry.target_id = poSel;
       entry.invoice_kind = "采购发票";
     } else if (file.section === "invoice_forwarder") {
       entry.category = "invoice";
@@ -1630,6 +1638,216 @@
   window.loadAccountingStats = loadAccountingStats;
 
   /* ───────── 核算明细 (按月份展示当月送达订单) ───────── */
+  /* 导出列: 可勾选; 未勾选的列导出后隐藏该列 (数据仍保留在 Excel 中) */
+  const AC_DETAIL_EXPORT_COLUMNS = [
+    { key: "order_sn", label: "amazon订单号" },
+    { key: "pic", label: "商品图" },
+    { key: "label", label: "商品标识" },
+    { key: "sku", label: "SKU" },
+    { key: "order_amount", label: "订单金额(JPY)" },
+    { key: "gmt_order", label: "下单时间" },
+    { key: "order_status", label: "订单状态" },
+    { key: "tracking_no", label: "运单号" },
+    { key: "track_status", label: "运单状态" },
+    { key: "track_desc", label: "最新轨迹" },
+    { key: "track_time", label: "更新时间" },
+    { key: "tax", label: "税费(JPY)" },
+    { key: "commission", label: "佣金(JPY)" },
+    { key: "points", label: "积分(JPY)" },
+    { key: "income_jpy", label: "订单收益(JPY)" },
+    { key: "income", label: "订单收益(CNY)" },
+    { key: "purchase_price", label: "采购价(CNY)" },
+    { key: "bill_freight", label: "运费(CNY)" },
+    { key: "other_fee", label: "其他扣费(CNY)" },
+    { key: "remark", label: "备注" },
+    { key: "invoice", label: "发票附件" },
+  ];
+  const AC_DETAIL_DEFAULT_HIDDEN = ["sku", "order_status", "tracking_no", "track_status",
+    "tax", "commission", "points", "income"];
+  let acDetailSelectedCols = null;
+  function acDetailDefaultSelected() {
+    return new Set(AC_DETAIL_EXPORT_COLUMNS
+      .map(c => c.key)
+      .filter(k => !AC_DETAIL_DEFAULT_HIDDEN.includes(k)));
+  }
+  function ensureAcDetailCols() {
+    if (!acDetailSelectedCols) acDetailSelectedCols = acDetailDefaultSelected();
+    return acDetailSelectedCols;
+  }
+  function refreshAcDetailColCount() {
+    const cnt = document.getElementById("acExportColCount");
+    if (cnt) cnt.innerText = String(ensureAcDetailCols().size);
+  }
+  function toggleAcDetailCol(input) {
+    const set = ensureAcDetailCols();
+    const key = String((input && input.dataset.key) || "");
+    if (!key) return;
+    if (input.checked) set.add(key); else set.delete(key);
+    refreshAcDetailColCount();
+  }
+  window.toggleAcDetailCol = toggleAcDetailCol;
+  function toggleAcExportColsPanel() {
+    const panel = document.getElementById("acExportColPanel");
+    if (!panel) return;
+    const shown = panel.style.display && panel.style.display !== "none";
+    panel.style.display = shown ? "none" : "flex";
+  }
+  window.toggleAcExportColsPanel = toggleAcExportColsPanel;
+  function acDetailSelectAllCols(checked) {
+    const set = ensureAcDetailCols();
+    set.clear();
+    if (checked) AC_DETAIL_EXPORT_COLUMNS.forEach(c => set.add(c.key));
+    document.querySelectorAll("#acExportColPanel input[data-key]").forEach(inp => {
+      inp.checked = !!checked;
+    });
+    refreshAcDetailColCount();
+  }
+  window.acDetailSelectAllCols = acDetailSelectAllCols;
+  function acDetailResetCols() {
+    acDetailSelectedCols = acDetailDefaultSelected();
+    document.querySelectorAll("#acExportColPanel input[data-key]").forEach(inp => {
+      inp.checked = acDetailSelectedCols.has(inp.dataset.key);
+    });
+    refreshAcDetailColCount();
+  }
+  window.acDetailResetCols = acDetailResetCols;
+
+  /* 核算明细弹框: 各列可拖动调整宽度, 双击手柄或复位按钮恢复默认 */
+  const AC_DETAIL_COL_WIDTH_KEY = "ac_detail_col_widths_v2";
+  const AC_DETAIL_TRACK_DESC_COL = 9;
+  const AC_DETAIL_DEFAULT_WIDTHS = [
+    100, 48, 64, 68, 88, 88, 64, 56, 66, 0,
+    88, 70, 70, 58, 102, 84, 84, 78, 94, 0,
+  ];
+  let _acDetailMeasureCanvas = null;
+
+  function acDetailTextWidth(text, font) {
+    try {
+      if (!_acDetailMeasureCanvas) _acDetailMeasureCanvas = document.createElement("canvas");
+      const ctx = _acDetailMeasureCanvas.getContext("2d");
+      ctx.font = font;
+      return ctx.measureText(String(text || "")).width;
+    } catch (e) {
+      return String(text || "").length * 8;
+    }
+  }
+
+  /* 默认列宽: 最新轨迹按内容自适应, 其余列固定, 剩余宽度全部给「备注」填满弹框 */
+  function acDetailCalcDefaultWidths(table) {
+    const widths = AC_DETAIL_DEFAULT_WIDTHS.slice();
+    const ths = [...table.querySelectorAll("thead th")];
+    const trs = [...table.querySelectorAll("tbody tr")].filter(tr => tr.children.length > 1);
+    const headTh = ths[AC_DETAIL_TRACK_DESC_COL];
+    if (headTh) {
+      const headFont = getComputedStyle(headTh).font || "bold 11px sans-serif";
+      let maxW = acDetailTextWidth((headTh.textContent || "").trim(), headFont);
+      trs.forEach(tr => {
+        const td = tr.children[AC_DETAIL_TRACK_DESC_COL];
+        if (!td) return;
+        const font = getComputedStyle(td).font || "11px sans-serif";
+        maxW = Math.max(maxW, acDetailTextWidth(String(td.textContent || "").trim(), font));
+      });
+      widths[AC_DETAIL_TRACK_DESC_COL] = Math.max(56, Math.ceil(maxW) + 18);
+    }
+    const parent = table.parentElement;
+    const containerW = parent ? Math.max(0, parent.clientWidth - 1) : 0;
+    const otherSum = widths.slice(0, widths.length - 1).reduce((sum, w) => sum + w, 0);
+    widths[widths.length - 1] = Math.max(120, containerW ? containerW - otherSum : 120);
+    return widths;
+  }
+
+  function acDetailSaveColWidths(cols) {
+    const widths = {};
+    cols.forEach((c, idx) => { widths[idx] = Math.round(parseFloat(c.style.width) || 0); });
+    try { localStorage.setItem(AC_DETAIL_COL_WIDTH_KEY, JSON.stringify(widths)); } catch (e) { /* 忽略 */ }
+  }
+
+  function initAcDetailResize() {
+    const table = document.getElementById("acDetailTable");
+    if (!table) return;
+    const ths = [...table.querySelectorAll("thead th")];
+    if (!ths.length) return;
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(AC_DETAIL_COL_WIDTH_KEY) || "{}") || {}; } catch (e) { saved = {}; }
+    const defaultWidths = acDetailCalcDefaultWidths(table);
+
+    const colgroup = document.createElement("colgroup");
+    const cols = [];
+    ths.forEach((th, i) => {
+      const col = document.createElement("col");
+      const w = Math.max(40, Number(saved[i]) || defaultWidths[i]
+        || Math.round(th.getBoundingClientRect().width) || 80);
+      col.style.width = `${w}px`;
+      colgroup.appendChild(col);
+      cols.push(col);
+      th.style.width = "";
+      th.style.minWidth = "";
+      th.style.maxWidth = "";
+      if (getComputedStyle(th).position === "static") th.style.position = "relative";
+    });
+    table.querySelectorAll("colgroup").forEach(g => g.remove());
+    table.insertBefore(colgroup, table.firstChild);
+    table.style.tableLayout = "fixed";
+    table.style.minWidth = "0";
+    const syncTableWidth = () => {
+      const total = cols.reduce((sum, c) => sum + (parseFloat(c.style.width) || 0), 0);
+      table.style.width = `${Math.round(total)}px`;
+    };
+    syncTableWidth();
+
+    ths.forEach((th, i) => {
+      const grip = document.createElement("span");
+      grip.className = "col-grip";
+      grip.title = "拖动调整列宽（双击复位）";
+      th.appendChild(grip);
+
+      let startX = 0;
+      let startW = 0;
+      const onMove = ev => {
+        const w = Math.max(40, Math.round(startW + (ev.clientX - startX)));
+        cols[i].style.width = `${w}px`;
+        syncTableWidth();
+      };
+      const onUp = () => {
+        document.removeEventListener("mousemove", onMove);
+        document.removeEventListener("mouseup", onUp);
+        document.body.style.cursor = "";
+        grip.classList.remove("dragging");
+        acDetailSaveColWidths(cols);
+      };
+      grip.addEventListener("mousedown", ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        startX = ev.clientX;
+        startW = parseFloat(cols[i].style.width) || defaultWidths[i] || 80;
+        document.body.style.cursor = "col-resize";
+        grip.classList.add("dragging");
+        document.addEventListener("mousemove", onMove);
+        document.addEventListener("mouseup", onUp);
+      });
+      grip.addEventListener("dblclick", ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        cols[i].style.width = `${defaultWidths[i] || 80}px`;
+        syncTableWidth();
+        acDetailSaveColWidths(cols);
+      });
+    });
+  }
+  window.initAcDetailResize = initAcDetailResize;
+
+  function resetAcDetailColWidths() {
+    try { localStorage.removeItem(AC_DETAIL_COL_WIDTH_KEY); } catch (e) { /* 忽略 */ }
+    const table = document.getElementById("acDetailTable");
+    if (!table) return;
+    const defaultWidths = acDetailCalcDefaultWidths(table);
+    const cols = [...table.querySelectorAll("colgroup col")];
+    cols.forEach((c, idx) => { c.style.width = `${defaultWidths[idx] || 80}px`; });
+    const total = cols.reduce((sum, c) => sum + (parseFloat(c.style.width) || 0), 0);
+    table.style.width = `${Math.round(total)}px`;
+  }
+  window.resetAcDetailColWidths = resetAcDetailColWidths;
+
   function openAccountingDetail() {
     const modal = document.getElementById("accountingDetailModal");
     if (!modal) return;
@@ -1660,55 +1878,91 @@
       sub.innerText = `${d.month} · 当月送达 ${d.count} 单 · 金额 ¥${money(t.order_amount)} · 收益 ¥${money(t.income)} · 利润 ¥${money(t.profit)}`;
       const rows = (d.rows || []).map(x => {
         const label = x.label_zh || x.label_en || "";
+        const remark = String(x.remark || "");
+        const gmtDate = String(x.gmt_order || "").slice(0, 10);
+        const trackDate = String(x.track_time || "").slice(0, 10);
         return `<tr>
-          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${escHtml(x.order_sn)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;"><span class="ac-ellipsis" title="${escHtml(x.order_sn)}">${escHtml(x.order_sn)}</span></td>
           <td style="padding:4px 6px; border-bottom:1px solid #f1f5f9; text-align:center;">${
             x.pic ? `<img src="${escHtml(x.pic)}" loading="lazy" referrerpolicy="no-referrer"
               style="width:36px; height:36px; object-fit:cover; border-radius:4px; border:1px solid #e2e8f0;"
               onerror="this.style.visibility='hidden'">` : ""}</td>
-          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; max-width:110px; white-space:normal; word-break:break-all;">${escHtml(label)}</td>
-          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; max-width:150px; white-space:normal; word-break:break-word;">${escHtml(x.sku)}</td>
-          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.order_amount)}</td>
-          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${escHtml(x.gmt_order)}</td>
-          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${escHtml(x.order_status_text)}</td>
-          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${escHtml(x.tracking_no)}</td>
+          <td style="padding:5px 6px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap;"><span class="ac-ellipsis" style="text-align:center;" title="${escHtml(label)}">${escHtml(label)}</span></td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;"><span class="ac-ellipsis" title="${escHtml(x.sku)}">${escHtml(x.sku)}</span></td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap;">${money(x.order_amount)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;" title="${escHtml(x.gmt_order)}">${escHtml(gmtDate)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;"><span class="ac-ellipsis" title="${escHtml(x.order_status_text)}">${escHtml(x.order_status_text)}</span></td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;"><span class="ac-ellipsis" title="${escHtml(x.tracking_no)}">${escHtml(x.tracking_no)}</span></td>
           <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${escHtml(x.track_status_name)}</td>
-          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${escHtml(x.track_desc)}</td>
-          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${escHtml(x.track_time)}</td>
-          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.tax)}</td>
-          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.commission)}</td>
-          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${escHtml(x.points)}</td>
-          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.income_jpy)}</td>
-          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.income)}</td>
-          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.purchase_price)}</td>
-          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.bill_freight)}</td>
-          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.other_fee)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;" title="${escHtml(x.track_desc)}">${escHtml(x.track_desc)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;" title="${escHtml(x.track_time)}">${escHtml(trackDate)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap;">${money(x.tax)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap;">${money(x.commission)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap;">${escHtml(x.points)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap;">${money(x.income_jpy)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap;">${money(x.income)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap;">${money(x.purchase_price)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap;">${money(x.bill_freight)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap;">${money(x.other_fee)}</td>
+          <td style="padding:5px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;"><span class="ac-ellipsis" title="${escHtml(remark)}">${escHtml(remark)}</span></td>
         </tr>`;
       }).join("");
-      const th = (t2, cny) => `<th style="padding:7px 8px; white-space:nowrap; word-break:keep-all; text-align:center;${cny ? " color:#b45309;" : ""}">${t2}</th>`;
+      const th = (t2, cny, sumVal, hasSum, widthPx) => {
+        const sumHtml = hasSum
+          ? `<div style="margin-top:2px; font-size:0.66rem; font-weight:700; color:#2563eb; white-space:nowrap;">${money(sumVal)}</div>`
+          : "";
+        const widthStyle = widthPx
+          ? ` width:${widthPx}px; min-width:${widthPx}px; max-width:${widthPx}px;` : "";
+        return `<th style="padding:7px 8px;${widthStyle} white-space:nowrap; word-break:keep-all; text-align:center; vertical-align:middle;${cny ? " color:#b45309;" : ""}">${t2}${sumHtml}</th>`;
+      };
+      const selectedCols = ensureAcDetailCols();
+      const colChecks = AC_DETAIL_EXPORT_COLUMNS.map(c => `<label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; white-space:nowrap;">
+          <input type="checkbox" data-key="${c.key}" ${selectedCols.has(c.key) ? "checked" : ""}
+            onchange="toggleAcDetailCol(this)" style="width:13px; height:13px; cursor:pointer;">
+          ${escHtml(c.label)}
+        </label>`).join("");
       body.innerHTML = `
-        <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px;">
+        <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
           <label style="font-size:0.76rem; color:#64748b;">月份</label>
           <input type="month" value="${escHtml(d.month)}" id="acDetailMonth" class="form-input"
             style="padding:4px 8px; font-size:0.78rem; width:130px;"
             onchange="loadAccountingDetail(this.value)">
-          <span style="font-size:0.72rem; color:#94a3b8;">送达口径：运单状态为派送妥投（配達日期）或标记送达（登记日期）</span>
+          <span style="font-size:0.72rem; color:#94a3b8;">送达口径：运单状态为派送妥投（配達日期）或标记送达（登记日期）· 默认按下单时间倒序</span>
+          <button type="button" class="btn btn-outline btn-sm"
+            style="margin-left:auto; padding:3px 10px; font-size:0.74rem;"
+            onclick="toggleAcExportColsPanel()">⚙️ 导出列 (<span id="acExportColCount">${selectedCols.size}</span>/${AC_DETAIL_EXPORT_COLUMNS.length})</button>
+          <button type="button" class="btn btn-outline btn-sm"
+            style="padding:3px 10px; font-size:0.74rem;"
+            title="恢复各列默认宽度" onclick="resetAcDetailColWidths()">↺ 复位列宽</button>
+        </div>
+        <div id="acExportColPanel" style="display:none; flex-wrap:wrap; gap:5px 12px; align-items:center;
+          margin-bottom:8px; padding:7px 10px; border:1px solid #e2e8f0; border-radius:8px;
+          background:#f8fafc; font-size:0.72rem; color:#334155;">
+          ${colChecks}
+          <span style="display:inline-flex; gap:6px; margin-left:auto;">
+            <button type="button" class="btn btn-outline btn-sm" style="padding:1px 8px; font-size:0.68rem;" onclick="acDetailSelectAllCols(true)">全选</button>
+            <button type="button" class="btn btn-outline btn-sm" style="padding:1px 8px; font-size:0.68rem;" onclick="acDetailSelectAllCols(false)">全不选</button>
+            <button type="button" class="btn btn-outline btn-sm" style="padding:1px 8px; font-size:0.68rem;" onclick="acDetailResetCols()">恢复默认</button>
+          </span>
+          <div style="width:100%; color:#94a3b8; font-size:0.68rem;">未勾选的列导出后隐藏该列（数据仍保留在 Excel 中）</div>
         </div>
         <div style="overflow:auto; max-height:58vh; border:1px solid var(--border); border-radius:8px;">
-          <table style="width:100%; min-width:1720px; border-collapse:collapse; font-size:0.72rem; color:#334155;">
+          <table id="acDetailTable" style="width:100%; min-width:1540px; border-collapse:collapse; font-size:0.72rem; color:#334155;">
             <thead>
               <tr style="background:#deebf7; color:#1e3a5f; font-weight:700; position:sticky; top:0;">
-                ${th("amazon订单号")}${th("商品图")}${th("商品标识")}${th("SKU")}
-                ${th("订单金额(JPY)")}${th("下单时间")}${th("订单状态")}${th("运单号")}
-                ${th("运单状态")}${th("最新轨迹")}${th("更新时间")}
+                ${th("amazon订单号", 0, null, 0, 100)}${th("商品图")}${th("商品标识", 0, null, 0, 64)}${th("SKU", 0, null, 0, 45)}
+                ${th("订单金额(JPY)")}${th("下单时间", 0, null, 0, 88)}${th("订单状态", 0, null, 0, 64)}${th("运单号", 0, null, 0, 56)}
+                ${th("运单状态")}${th("最新轨迹")}${th("更新时间", 0, null, 0, 88)}
                 ${th("税费(JPY)")}${th("佣金(JPY)")}${th("积分(JPY)")}
-                ${th("订单收益(JPY)")}${th("订单收益(CNY)", 1)}
-                ${th("采购价(CNY)", 1)}${th("运费(CNY)", 1)}${th("其他扣费(CNY)", 1)}
+                ${th("订单收益(JPY)", 0, t.income_jpy, 1)}${th("订单收益(CNY)", 1, t.income, 1)}
+                ${th("采购价(CNY)", 1, t.purchase_price, 1)}${th("运费(CNY)", 1, t.bill_freight, 1)}${th("其他扣费(CNY)", 1, t.other_fee, 1)}
+                ${th("备注")}
               </tr>
             </thead>
-            <tbody>${rows || `<tr><td colspan="19" style="text-align:center; padding:24px; color:#94a3b8;">该月暂无送达订单</td></tr>`}</tbody>
+            <tbody>${rows || `<tr><td colspan="20" style="text-align:center; padding:24px; color:#94a3b8;">该月暂无送达订单</td></tr>`}</tbody>
           </table>
         </div>`;
+      initAcDetailResize();
     } catch (e) {
       sub.innerText = "";
       body.innerHTML = `<div style="text-align:center; padding:40px; color:#dc2626;">❌ ${escHtml(e.message)}</div>`;
@@ -1721,9 +1975,13 @@
     const btn = document.getElementById("acDetailExportBtn");
     const month = ((document.getElementById("acDetailMonth") || {}).value || "").trim()
       || new Date().toISOString().slice(0, 7);
+    const selected = AC_DETAIL_EXPORT_COLUMNS
+      .filter(c => ensureAcDetailCols().has(c.key))
+      .map(c => c.key);
+    const qs = new URLSearchParams({ month, cols: selected.join(",") });
     if (btn) { btn.disabled = true; btn.innerText = "⏳ 导出中..."; }
     try {
-      const res = await fetch(`/api/fulfillment/accounting/delivery-detail/export?month=${encodeURIComponent(month)}`);
+      const res = await fetch(`/api/fulfillment/accounting/delivery-detail/export?${qs.toString()}`);
       if (!res.ok) {
         let msg = "导出失败";
         try { const j = await res.json(); msg = j.detail || msg; } catch (e) {}

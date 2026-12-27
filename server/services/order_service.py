@@ -11,6 +11,7 @@
 import json
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
@@ -895,17 +896,13 @@ class OrderService:
         return details, info, ""
 
     @staticmethod
-    def apply_sagawa_tracks(order_ids: List[int], limit: int = 200,
-                            on_progress=None) -> Dict[str, Any]:
-        """批量: 未签收的佐川订单拉官网轨迹并回写 (供每日定时任务用)
-
-        一个浏览器实例批量查 (sagawa_service.track_many), 每单只落库「最新轨迹/派送妥投」。
-        """
+    def _sagawa_candidates(order_ids: List[int], limit: int = 200):
+        """筛选需要查佐川的单 (跳过已终态/非佐川单号) → (candidates, stats)"""
         stats: Dict[str, Any] = {"checked": 0, "queried": 0, "delivered": 0,
                                  "updated": 0, "missing": 0, "failed": 0, "skipped": 0}
         ids = [int(i) for i in (order_ids or [])][:max(1, int(limit or 200))]
         if not ids:
-            return stats
+            return [], stats
         rows: List[Dict[str, Any]] = []
         conn = get_db_connection()
         try:
@@ -932,12 +929,76 @@ class OrderService:
                 continue
             candidates.append(r)
         stats["checked"] = len(candidates)
+        return candidates, stats
+
+    @staticmethod
+    def start_sagawa_prefetch(order_ids: List[int], limit: int = 200,
+                              on_progress=None) -> Dict[str, Any]:
+        """启动佐川官网批量查询 (后台线程), 立即返回句柄 → 可与初岛轨迹刷新并行
+
+        只做网络查询, 不写库; 写库统一在 finish_sagawa_prefetch 里串行完成。
+        """
+        candidates, stats = OrderService._sagawa_candidates(order_ids, limit)
+        plan: Dict[str, Any] = {"candidates": candidates, "stats": stats,
+                                "future": None, "pool": None, "limit": limit}
         if not candidates:
+            return plan
+        pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sagawa-prefetch")
+        fut = pool.submit(sagawa_track_many,
+                          [str(r["tracking_no"]).strip() for r in candidates],
+                          on_progress=on_progress)
+        plan["pool"] = pool
+        plan["future"] = fut
+        return plan
+
+    @staticmethod
+    def finish_sagawa_prefetch(plan: Optional[Dict[str, Any]],
+                               on_progress=None) -> Dict[str, Any]:
+        """等待后台佐川结果并按最新库状态回写 (派送妥投 / 更新最新轨迹)"""
+        if not plan:
+            return {"checked": 0, "queried": 0, "delivered": 0,
+                    "updated": 0, "missing": 0, "failed": 0, "skipped": 0}
+        stats = plan.get("stats") or {"checked": 0, "queried": 0, "delivered": 0,
+                                      "updated": 0, "missing": 0, "failed": 0, "skipped": 0}
+        fut, pool = plan.get("future"), plan.get("pool")
+        if not fut:
             return stats
-        results = sagawa_track_many([r["tracking_no"] for r in candidates],
-                                    on_progress=on_progress)
-        for r in candidates:
-            no = str(r["tracking_no"]).strip()
+        try:
+            results = fut.result()
+        except Exception as exc:        # noqa: BLE001
+            stats["failed"] += len(plan.get("candidates") or [])
+            results = {}
+            if on_progress:
+                try:
+                    on_progress(None, {"error": f"佐川批量查询失败: {type(exc).__name__}: {exc}"})
+                except Exception:      # noqa: BLE001
+                    pass
+        finally:
+            try:
+                pool.shutdown(wait=False)
+            except Exception:          # noqa: BLE001
+                pass
+        # 重新读当前库行: 初岛刷新可能刚写入新状态, 需要以最新值为准避免旧结果覆盖新轨迹
+        cand_ids = [int(r["id"]) for r in (plan.get("candidates") or [])]
+        if not cand_ids:
+            return stats
+        fresh: Dict[int, Any] = {}
+        conn = get_db_connection()
+        try:
+            for i in range(0, len(cand_ids), 400):
+                chunk = cand_ids[i:i + 400]
+                marks = ",".join("?" * len(chunk))
+                for r in conn.execute(
+                        f"SELECT id, tracking_no, tracking_company, dest_country, track_status_name, "
+                        f"track_desc, track_time FROM miaoshou_orders WHERE id IN ({marks})", chunk):
+                    fresh[int(r["id"])] = r
+        finally:
+            conn.close()
+        for cid in cand_ids:
+            r = fresh.get(cid)
+            if not r:
+                continue
+            no = str(r["tracking_no"] or "").strip()
             sg = results.get(no) or {}
             if sg.get("error"):
                 stats["failed"] += 1
@@ -945,17 +1006,32 @@ class OrderService:
             if not sg.get("found"):
                 stats["missing"] += 1
                 continue
+            # 二次过滤: 初岛刚确认终态(派送妥投 + 配達完了)则不再被佐川结果覆盖
+            st_name = str(r["track_status_name"] or "")
+            st_desc = str(r["track_desc"] or "")
+            if st_name in FINAL_TRACK_STATUSES or (
+                    bool(_REAL_DELIVERED_RE.search(st_name)) and "配達完了" in st_desc):
+                stats["skipped"] += 1
+                continue
             stats["queried"] += 1
             latest = (sg.get("details") or [{}])[0]
             desc = str(latest.get("track_description") or "").strip()
             when = str(latest.get("track_occur_date") or "")[:19]
             if sg.get("status") == "配達完了":
-                OrderService._save_delivered_by_sagawa(int(r["id"]), desc or "配達完了", when)
+                OrderService._save_delivered_by_sagawa(cid, desc or "配達完了", when)
                 stats["delivered"] += 1
             elif desc and _is_newer(when, r["track_time"]):
-                OrderService._save_latest_track_text(int(r["id"]), desc, when)
+                OrderService._save_latest_track_text(cid, desc, when)
                 stats["updated"] += 1
         return stats
+
+    @staticmethod
+    def apply_sagawa_tracks(order_ids: List[int], limit: int = 200,
+                            on_progress=None) -> Dict[str, Any]:
+        """批量: 未签收的佐川订单拉官网轨迹并回写 (串行版, 保留兼容)"""
+        plan = OrderService.start_sagawa_prefetch(order_ids, limit=limit,
+                                                  on_progress=on_progress)
+        return OrderService.finish_sagawa_prefetch(plan, on_progress=on_progress)
 
     @staticmethod
     def get_track_detail(order_id: int) -> Dict[str, Any]:
@@ -996,6 +1072,14 @@ class OrderService:
         number = (row["tracking_no"] or "").strip()
         if not number and not (row["order_sn"] or "").strip():
             raise ValueError("该订单没有运单号，无法查询轨迹")
+        # 初岛与佐川官网并行查询: 佐川放后台线程先发起 (只发请求, 合并/写库仍在本线程串行)
+        sg_pre: Optional[Dict[str, Any]] = None
+        sg_pool = None
+        sg_fut = None
+        if number and looks_like_sagawa(number, row["tracking_company"] or "",
+                                        row["dest_country"] or ""):
+            sg_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sagawa-track")
+            sg_fut = sg_pool.submit(sagawa_track, number)
         track, used, last_err = OrderService._track_for_order(
             row["order_sn"], number, int(row["tracking_no_manual"] or 0) == 1)
         channel_no = ""
@@ -1032,10 +1116,18 @@ class OrderService:
         if not channel_no:
             channel_no = OrderService._waybill_channel_no(number, row["order_sn"])
         # ── 佐川补轨迹: 真实未送达的订单 (含人工「标记送达」) 都拉官网轨迹并与初岛拼接 ──
+        if sg_fut is not None:
+            try:
+                sg_pre = sg_fut.result()
+            except Exception as exc:        # noqa: BLE001
+                sg_pre = {"found": False, "error": f"{type(exc).__name__}: {exc}"}
+            finally:
+                try: sg_pool.shutdown(wait=False)
+                except Exception: pass
         details = list((track or {}).get("details") or [])
         details, sagawa_info, sagawa_saved_at = OrderService._apply_sagawa_merge(
             order_id, number, row["tracking_company"] or "", row["dest_country"] or "",
-            summary, details)
+            summary, details, sg=sg_pre)
         if sagawa_saved_at:
             refreshed_at = sagawa_saved_at
         return {
@@ -1170,68 +1262,124 @@ class OrderService:
         first_call = True
         synced_pkg_ids: List[str] = []   # 本次同步涉及的包裹 (供批量更新轨迹用)
 
-        for status in statuses:
-            if fetched >= max_packages:
-                break
-            if deadline and time.time() > deadline:
-                failed.append({"status": status, "page": "-",
-                               "reason": f"超出本次同步时间预算 {budget_s}s，已跳过"})
-                continue
-            page = 1
-            max_pages = 1 if latest_only else MAX_PAGES_PER_STATUS
-            while page <= max_pages and fetched < max_packages:
-                if not first_call:
-                    time.sleep(CALL_INTERVAL)  # 妙手限频
-                first_call = False
-                body = {"page": page, "pageSize": PAGE_SIZE, "appPackageStatus": status}
-                if gmt_from:
-                    body["gmtCreateFrom"] = gmt_from
-                print(f"[OrderSync] 拉取 {status} 第{page}页 ...", flush=True)
+        max_pages = 1 if latest_only else MAX_PAGES_PER_STATUS
+
+        def _fetch_page(body: Dict[str, Any], label: str, page_no: int):
+            """请求一页妙手列表; 无数据返回 None; 其它错误记录 failed 并返回 None"""
+            nonlocal first_call
+            if not first_call:
+                time.sleep(CALL_INTERVAL)  # 妙手限频
+            first_call = False
+            print(f"[OrderSync] 拉取 {label} 第{page_no}页 ...", flush=True)
+            if on_progress:
+                try:
+                    on_progress(f"拉取 {label} 第 {page_no} 页…")
+                except Exception:               # noqa: BLE001
+                    pass
+            try:
+                resp = MiaoshouService.call(
+                    "/open/v1/order/package/fetch/search_package_list", body,
+                    max_retries=max_retries)
+            except MiaoshouApiError as exc:
+                msg = str(exc)
+                if "没有符合条件" in msg:
+                    return None
+                failed.append({"status": label, "page": str(page_no), "reason": msg})
                 if on_progress:
                     try:
-                        on_progress(f"拉取 {status} 第 {page} 页…")
-                    except Exception:               # noqa: BLE001
+                        on_progress(f"{label} 第 {page_no} 页失败：{msg[:140]}")
+                    except Exception:           # noqa: BLE001
                         pass
+                return None
+            return resp.get("data") or {}
+
+        if len(statuses) > 1:
+            # 多状态合并为一次查询: 不传 appPackageStatus 返回全部状态, 本地按所选状态过滤
+            # 避免 8 个状态串行 8 次请求 + 1.1s 限频等待
+            status_set = set(statuses)
+            page = 1
+            while page <= max_pages and fetched < max_packages:
                 if deadline and time.time() > deadline:
-                    failed.append({"status": status, "page": str(page),
+                    failed.append({"status": "all", "page": str(page),
                                    "reason": f"超出本次同步时间预算 {budget_s}s，已中止后续翻页"})
                     break
-                try:
-                    resp = MiaoshouService.call(
-                        "/open/v1/order/package/fetch/search_package_list", body,
-                        max_retries=max_retries)
-                except MiaoshouApiError as exc:
-                    msg = str(exc)
-                    if "没有符合条件" in msg:
-                        break  # 该状态下无数据
-                    failed.append({"status": status, "page": str(page), "reason": msg})
-                    if on_progress:
-                        try:
-                            on_progress(f"{status} 第 {page} 页失败：{msg[:140]}")
-                        except Exception:           # noqa: BLE001
-                            pass
+                body = {"page": page, "pageSize": PAGE_SIZE}
+                if gmt_from:
+                    body["gmtCreateFrom"] = gmt_from
+                data = _fetch_page(body, "所选状态", page)
+                if data is None:
                     break
-                data = resp.get("data") or {}
                 packages = data.get("orderPackageList") or []
                 if not packages:
                     break
-                rows = [OrderService._row_from_package(p) for p in packages]
+                picked = []
+                for p in packages:
+                    st = str(((p.get("orderInfo") or {}).get("appOrderStatus")) or "").strip()
+                    if st in status_set:
+                        picked.append(p)
+                rows = [OrderService._row_from_package(p) for p in picked]
                 synced_pkg_ids += [r["package_id"] for r in rows if r.get("package_id")]
-                print(f"[OrderSync] 落库 {len(rows)} 条 ...", flush=True)
-                ins, upd = OrderService._upsert_rows(rows)
-                inserted += ins
-                updated += upd
-                fetched += len(rows)
+                if rows:
+                    print(f"[OrderSync] 落库 {len(rows)} 条 ...", flush=True)
+                    ins, upd = OrderService._upsert_rows(rows)
+                    inserted += ins
+                    updated += upd
+                    fetched += len(rows)
+                    for p in picked:
+                        st = str(((p.get("orderInfo") or {}).get("appOrderStatus")) or "").strip()
+                        by_status[st] = by_status.get(st, 0) + 1
+                    if on_progress:
+                        on_progress(f"所选状态 第{page}页: 命中 {len(rows)} 条"
+                                    f" (新增{ins}/更新{upd})")
+                elif on_progress:
+                    on_progress(f"所选状态 第{page}页: 0 条命中 (跳过 {len(packages)} 条其它状态)")
                 pages += 1
-                by_status[status] = by_status.get(status, 0) + len(rows)
-                if on_progress:
-                    on_progress(f"{status} 第{page}页: {len(rows)} 条 (新增{ins}/更新{upd})")
                 total = int(data.get("total") or 0)
                 if total and page * PAGE_SIZE >= total:
                     break
                 if len(packages) < PAGE_SIZE and not total:
                     break
                 page += 1
+        else:
+            for status in statuses:
+                if fetched >= max_packages:
+                    break
+                if deadline and time.time() > deadline:
+                    failed.append({"status": status, "page": "-",
+                                   "reason": f"超出本次同步时间预算 {budget_s}s，已跳过"})
+                    continue
+                page = 1
+                while page <= max_pages and fetched < max_packages:
+                    if deadline and time.time() > deadline:
+                        failed.append({"status": status, "page": str(page),
+                                       "reason": f"超出本次同步时间预算 {budget_s}s，已中止后续翻页"})
+                        break
+                    body = {"page": page, "pageSize": PAGE_SIZE, "appPackageStatus": status}
+                    if gmt_from:
+                        body["gmtCreateFrom"] = gmt_from
+                    data = _fetch_page(body, status, page)
+                    if data is None:
+                        break
+                    packages = data.get("orderPackageList") or []
+                    if not packages:
+                        break
+                    rows = [OrderService._row_from_package(p) for p in packages]
+                    synced_pkg_ids += [r["package_id"] for r in rows if r.get("package_id")]
+                    print(f"[OrderSync] 落库 {len(rows)} 条 ...", flush=True)
+                    ins, upd = OrderService._upsert_rows(rows)
+                    inserted += ins
+                    updated += upd
+                    fetched += len(rows)
+                    pages += 1
+                    by_status[status] = by_status.get(status, 0) + len(rows)
+                    if on_progress:
+                        on_progress(f"{status} 第{page}页: {len(rows)} 条 (新增{ins}/更新{upd})")
+                    total = int(data.get("total") or 0)
+                    if total and page * PAGE_SIZE >= total:
+                        break
+                    if len(packages) < PAGE_SIZE and not total:
+                        break
+                    page += 1
 
         # 首次同步进来的订单 (以及历史缺漏) 自动识别商品标识; 大模型异常不影响同步结果
         try:

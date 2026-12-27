@@ -734,6 +734,32 @@ def refresh_order_tracks(payload: TrackRefreshSchema, user: dict = Depends(get_c
 
     # ids 为空时由服务层兜底 (近 30 天未签收订单)
     ids = (payload.ids or [])[:200]
+
+    def _sg_prog(no, res):
+        if not task_id:
+            return
+        r = res or {}
+        if r.get("error"):
+            log(f"佐川 [{no}] 失败：{str(r.get('error'))[:120]}")
+        elif r.get("found"):
+            log(f"佐川 [{no}] {r.get('status') or '命中'}"
+                f"{' · ' + str(r.get('status_zh') or '') if r.get('status_zh') else ''}")
+        else:
+            log(f"佐川 [{no}] 无数据")
+
+    # 佐川官网查询可与初岛并行: 先后台发起 (只查不写), 初岛刷新完成后再统一落库
+    sg_plan = None
+    if payload.with_sagawa:
+        try:
+            sg_ids = list(ids) if ids else OrderService._fallback_track_ids()
+            log(f"③-2 并行发起佐川官网查询（候选 {len(sg_ids)} 单，与初岛同时进行）…")
+            sg_plan = OrderService.start_sagawa_prefetch(
+                sg_ids, limit=200, on_progress=_sg_prog if task_id else None)
+            log(f"③-2 佐川预查询已启动（候选 {len(sg_plan.get('candidates') or [])} 单）")
+        except Exception as exc:        # noqa: BLE001
+            sg_plan = None
+            log(f"③-2 佐川并行启动失败（将在初岛后重试）：{str(exc)[:120]}")
+
     log(f"③ 刷新初岛轨迹：本批 {len(ids) or '兜底'} 单…")
     data = OrderService.refresh_tracks(ids, on_progress=log)
     msg = f"已刷新 {len(data['refreshed'])} 单"
@@ -742,24 +768,18 @@ def refresh_order_tracks(payload: TrackRefreshSchema, user: dict = Depends(get_c
     if data["failed"]:
         msg += f", 失败 {len(data['failed'])} 单"
     log(f"③ 初岛轨迹完成：成功 {len(data['refreshed'])} 单"
-        + (f"，跳过已终态 {data['skipped_final']} 单" if data.get("skipped_final") else "")
+        + (f"，跳过已终态 {data.get('skipped_final')} 单" if data.get("skipped_final") else "")
         + (f"，失败 {len(data['failed'])} 单" if data["failed"] else ""))
-    # 佐川官网轨迹: 补全签收状态 (配達完了 → 派送妥投)
+    # 佐川官网轨迹: 等待并行结果并回写 (配達完了 → 派送妥投)
     if payload.with_sagawa:
         try:
-            sg_ids = ids or [int(x.get("id")) for x in (data.get("refreshed") or [])]
-            log(f"③-2 查询佐川官网轨迹（候选 {len(sg_ids)} 单）…")
-            def _sg_prog(no, res):
-                r = res or {}
-                if r.get("error"):
-                    log(f"佐川 [{no}] 失败：{str(r.get('error'))[:120]}")
-                elif r.get("found"):
-                    log(f"佐川 [{no}] {r.get('status') or '命中'}"
-                        f"{' · ' + str(r.get('status_zh') or '') if r.get('status_zh') else ''}")
-                else:
-                    log(f"佐川 [{no}] 无数据")
-            sg = OrderService.apply_sagawa_tracks(sg_ids, limit=200,
-                                                  on_progress=_sg_prog if task_id else None)
+            if sg_plan is not None:
+                sg = OrderService.finish_sagawa_prefetch(
+                    sg_plan, on_progress=_sg_prog if task_id else None)
+            else:
+                sg_ids = ids or [int(x) for x in (data.get("refreshed") or [])]
+                sg = OrderService.apply_sagawa_tracks(
+                    sg_ids, limit=200, on_progress=_sg_prog if task_id else None)
             data["sagawa"] = sg
             log(f"③-2 佐川完成：命中 {sg.get('queried', 0)} 单，签收 {sg.get('delivered', 0)} 单，"
                 f"更新 {sg.get('updated', 0)} 单，无数据 {sg.get('missing', 0)} 单")

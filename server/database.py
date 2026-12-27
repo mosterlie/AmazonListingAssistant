@@ -1083,6 +1083,8 @@ def init_db():
         ("bill_freight TEXT DEFAULT ''", "bill_freight"),
         # 其他扣费: 核算时从利润中扣除 (列表可编辑)
         ("other_fee TEXT DEFAULT ''", "other_fee"),
+        # 订单备注: 列表内联编辑, 核算明细/导出展示
+        ("remark TEXT DEFAULT ''", "remark"),
     ]:
         if _col_name not in _fm_order_cols:
             cursor.execute(f"ALTER TABLE fm_orders ADD COLUMN {_col_def};")
@@ -1311,6 +1313,14 @@ def init_db():
     );
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_fm_inv_item ON fm_invoice_items(invoice_id);")
+
+    # 店小秘缺运单号回填检查缓存 (避免每次同步重复查询同一批查不到的订单)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS dxm_tracking_check_cache (
+        order_sn TEXT PRIMARY KEY,
+        checked_at TEXT DEFAULT ''
+    );
+    """)
 
     # 履约订单「保存并提交DXM」执行步骤记录 (每单一条, 失败后从首个未成功步骤继续)
     cursor.execute("""

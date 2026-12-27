@@ -8,6 +8,7 @@
 同一订单在文档里出现多行 (分批发货) → 国内单号拼接为 "A、B"。
 """
 import re
+import threading
 import time
 from datetime import datetime
 from typing import Any, Dict, List
@@ -17,10 +18,16 @@ from server.services.tencent_doc_extractor import TencentDocExtractor
 
 DOC_URL = "https://docs.qq.com/sheet/DZUhLTndIdmJyY0dH?tab=BB08J2"
 TARGET_SHEET = "发货数据"      # 只读这个 sheet (模糊匹配, 排除「已发货数据」)
-CACHE_TTL = 300               # 采集结果缓存 5 分钟
+CACHE_TTL = 600               # 采集结果缓存 10 分钟 (同步连续执行时复用，减少重复起浏览器)
 
 _CACHE: Dict[str, Any] = {"at": 0.0, "map": {}}
 _LAST_ERROR = {"msg": ""}      # 最近一次读取失败的真实原因 (供页面/日志排查)
+_FETCH_LOCK = threading.Lock()  # 同一时刻只允许一个浏览器采集在线文档
+_BG_LOCK = threading.Lock()     # 后台在线登记刷新单飞锁
+_BG_STATE: Dict[str, Any] = {
+    "running": False, "pending": False,
+    "started_at": "", "last_finished_at": "", "last_result": {}, "last_error": "",
+}
 
 ORDER_RE = re.compile(r"^\d{3}-\d{7}-\d{7}$")
 # 占位/无效值: 不能当成真实国内单号
@@ -89,15 +96,91 @@ class ShipDocService:
     # ───────── 缓存 ─────────
     @staticmethod
     def fetch_map(use_cache: bool = True) -> Dict[str, List[str]]:
-        """{订单号: [国内单号]}, 进程内缓存 5 分钟"""
+        """{订单号: [国内单号]}, 进程内缓存 10 分钟; 并发调用只起一个浏览器"""
         now = time.time()
         if use_cache and _CACHE["map"] and (now - _CACHE["at"]) < CACHE_TTL:
             return _CACHE["map"]
-        data = ShipDocService._fetch_from_doc()
-        if data:
-            _CACHE["map"] = data
-            _CACHE["at"] = now
-        return data
+        with _FETCH_LOCK:
+            now = time.time()
+            if use_cache and _CACHE["map"] and (now - _CACHE["at"]) < CACHE_TTL:
+                return _CACHE["map"]
+            data = ShipDocService._fetch_from_doc()
+            if data:
+                _CACHE["map"] = data
+                _CACHE["at"] = now
+            return data
+
+    # ───────── 异步后台刷新 (有订单后即可触发, 不阻塞同步主流程) ─────────
+    @staticmethod
+    def registration_background_status() -> Dict[str, Any]:
+        with _BG_LOCK:
+            return dict(_BG_STATE)
+
+    @staticmethod
+    def start_registration_refresh_background(task_id: str = "", backfill: bool = True,
+                                              limit: int = 200) -> Dict[str, Any]:
+        """后台线程执行「发货文档回补国内单号 + 在线登记判定」。
+
+        - 调用即返回, 不阻塞同步主流程; 有订单数据后即可执行
+        - 同一时刻只跑一个后台任务; 运行中再次触发会置 pending, 本轮完成后自动再跑一轮
+        """
+        with _BG_LOCK:
+            if _BG_STATE["running"]:
+                _BG_STATE["pending"] = True
+                return {"started": False, "queued": True, "running": True}
+            _BG_STATE["running"] = True
+            _BG_STATE["pending"] = False
+            _BG_STATE["started_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        tid = str(task_id or "").strip()
+
+        def _log(msg: str) -> None:
+            if tid:
+                try:
+                    from server.services import sync_log_service as sl
+                    sl.add_log(tid, msg)
+                except Exception:          # noqa: BLE001
+                    pass
+            print(f"[ShipDocBG] {msg}", flush=True)
+
+        def _run() -> None:
+            while True:
+                _log("④ 在线登记检查（后台异步）：读取发货文档，回补国内单号 + 判定在线登记…")
+                res: Dict[str, Any] = {"backfill": {}, "registration": {}, "msg": "", "error": ""}
+                try:
+                    if backfill:
+                        res["backfill"] = ShipDocService.backfill_domestic(limit=limit)
+                    reg = ShipDocService.mark_registration()
+                    res["registration"] = reg
+                    parts: List[str] = []
+                    dom = res["backfill"] or {}
+                    if dom.get("updated"):
+                        parts.append(f"国内单号回补 {dom['updated']} 单")
+                    if reg.get("error"):
+                        parts.append(f"登记判定未完成（{reg['error']}）")
+                    else:
+                        if reg.get("missing"):
+                            parts.append(f"{reg['missing']} 单未在线登记")
+                        if reg.get("incomplete"):
+                            parts.append(f"{reg['incomplete']} 单在线缺信息")
+                        if not reg.get("missing") and not reg.get("incomplete"):
+                            parts.append("已登记全部齐全")
+                    res["msg"] = "；".join(parts) or "在线登记检查完成"
+                    _log(f"④ 在线登记检查（后台异步）完成：{res['msg']}")
+                except Exception as exc:       # noqa: BLE001
+                    res["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
+                    _log(f"④ 在线登记检查（后台异步）失败：{res['error']}")
+                with _BG_LOCK:
+                    _BG_STATE["last_finished_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    _BG_STATE["last_result"] = res
+                    _BG_STATE["last_error"] = res.get("error", "")
+                    if not _BG_STATE["pending"]:
+                        _BG_STATE["running"] = False
+                        break
+                    _BG_STATE["pending"] = False
+
+        threading.Thread(target=_run, name="ship-doc-registration-bg", daemon=True).start()
+        return {"started": True, "queued": False, "running": True}
 
     # ───────── 登记判定 ─────────
     @staticmethod

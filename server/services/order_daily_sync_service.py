@@ -126,7 +126,7 @@ class OrderDailySyncService:
             try:
                 progress("② 写入履约订单…")
                 from server.services.fulfillment_service import FulfillmentService
-                fm = FulfillmentService.sync_from_miaoshou(days=days, pull=False, username="system")
+                fm = FulfillmentService.sync_from_miaoshou(days=days, pull=False, username="system", tag_labels=False)
                 summary["steps"]["fulfillment"] = {"orders": fm.get("orders", 0),
                                                    "packages": fm.get("packages", 0)}
                 progress(f"② 履约完成: {fm.get('orders', 0)} 单 / {fm.get('packages', 0)} 包裹")
@@ -160,6 +160,16 @@ class OrderDailySyncService:
                 progress(f"② 履约同步失败: {exc}")
 
             # 3) 初岛轨迹 (ids 为空时服务层自动兜底近 30 天未签收订单)
+            #    佐川官网查询与初岛并行: 先后台发起 (只查不写), 初岛完成后统一落库
+            sg_plan = None
+            try:
+                progress("③-2 并行发起佐川官网查询…")
+                sg_plan = OrderService.start_sagawa_prefetch(
+                    ids, limit=cfg.get("sagawa_limit", 300))
+                progress(f"③-2 佐川预查询已启动 (候选 {len(sg_plan.get('candidates') or [])} 单)")
+            except Exception as exc:
+                sg_plan = None
+                progress(f"③-2 佐川并行启动失败 (初岛后重试): {exc}")
             progress(f"③ 刷新初岛轨迹 (妙手同步 {len(ids)} 单)…")
             tracks = OrderService.refresh_tracks(ids)
             summary["steps"]["chudao"] = {"refreshed": len(tracks.get("refreshed") or []),
@@ -168,8 +178,10 @@ class OrderDailySyncService:
                      f"失败 {summary['steps']['chudao']['failed']}")
             # 3.1 佐川官网校正: 配達完了 → 派送妥投; 与手动轨迹刷新保持一致
             try:
-                progress("③-2 查询佐川官网轨迹…")
-                sg = OrderService.apply_sagawa_tracks(ids, limit=cfg.get("sagawa_limit", 300))
+                if sg_plan is not None:
+                    sg = OrderService.finish_sagawa_prefetch(sg_plan)
+                else:
+                    sg = OrderService.apply_sagawa_tracks(ids, limit=cfg.get("sagawa_limit", 300))
                 summary["steps"]["sagawa"] = sg
                 progress(f"③-2 佐川完成: 命中 {sg.get('queried', 0)} 单 / "
                          f"签收 {sg.get('delivered', 0)} / 更新 {sg.get('updated', 0)}")

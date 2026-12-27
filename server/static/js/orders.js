@@ -92,9 +92,9 @@ function cnyTip(amount) {
 /* 履约工作台模式下, 附件列改用履约素材分类 (数据来自 fm_* 体系) */
 const FM_VARIANT = window.FM_VARIANT === "fulfillment";
 const DOC_TYPES = FM_VARIANT ? [
+  { key: "invoice_purchase", label: "采购发票", icon: "📄" },
   { key: "purchase_order_shot", label: "采购单截图", icon: "🧾" },
   { key: "transfer_voucher", label: "转账凭证", icon: "💳" },
-  { key: "invoice_purchase", label: "采购发票", icon: "📄" },
   { key: "delivery_note", label: "发货单", icon: "📦" },
   { key: "receipt", label: "签收单", icon: "✍️" },
   { key: "invoice_forwarder", label: "货代发票", icon: "🚚" },
@@ -897,8 +897,8 @@ function prevTrackingLine(o) {
   const cur = String(o.tracking_no || "").trim();
   if (!prev || prev === cur) return "";
   return `<div style="font-size:0.68rem; color:#94a3b8; text-decoration:line-through;
-    margin-top:2px; max-width:150px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"
-    >${escapeHtml(prev)}</div>`;
+    margin-top:2px; max-width:96px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"
+    title="${escapeHtml(prev)}">${escapeHtml(prev)}</div>`;
 }
 
 /* 运单号单元格右侧的跳转图标: 自动复制单号并打开对应查询网站 */
@@ -907,6 +907,7 @@ function trackJumpCell(o) {
   if (!no) return `<span style="color:#cbd5e1;">—</span>`;
   const sagawa = isSagawaTracking(o);
   return `<div class="cell-flex"><span class="copy-chip" data-v="${escapeHtml(no)}"
+      title="${escapeHtml(no)}（点击复制运单号）"
       onclick="copyTrackingNo(this.dataset.v)">${escapeHtml(no)}</span>
     <button class="mini-tag" type="button" data-no="${escapeHtml(no)}"
       data-site="${sagawa ? "sagawa" : "track17"}"
@@ -1334,7 +1335,7 @@ async function loadOrders() {
     page: orderState.page,
     page_size: orderState.page_size,
   });
-  tbody.innerHTML = `<tr><td colspan="24" style="text-align:center; padding:40px; color:var(--text-muted);">⏳ 加载中...</td></tr>`;
+  tbody.innerHTML = `<tr><td colspan="25" style="text-align:center; padding:40px; color:var(--text-muted);">⏳ 加载中...</td></tr>`;
   try {
     // 履约工作台: 列表数据来自履约模块 (fm_orders + 包裹/采购/发票/清关报税), 字段与订单管理同构
     const body = await orderApi((FM_VARIANT ? "/api/fulfillment/orders?" : "/api/orders?") + params.toString());
@@ -1351,7 +1352,7 @@ async function loadOrders() {
     renderOrderPager();
   } catch (e) {
     if (e.message !== "未登录") {
-      tbody.innerHTML = `<tr><td colspan="24" style="text-align:center; padding:36px; color:#dc2626;">
+      tbody.innerHTML = `<tr><td colspan="25" style="text-align:center; padding:36px; color:#dc2626;">
         ⚠️ 列表加载失败：${escapeHtml(e.message)}
         <div style="margin-top:10px;">
           <button type="button" class="btn btn-outline" style="padding:4px 14px; font-size:0.78rem;"
@@ -1555,6 +1556,54 @@ async function saveOtherFee(el) {
   } catch (e) {
     el.value = old;
     el.dataset.old = old;
+    if (e.message !== "未登录") showToast("保存失败: " + e.message, "error");
+  } finally {
+    el.classList.remove("saving");
+  }
+}
+
+/* 备注 (列表可直接编辑, 交互与运费列一致; 过长省略展示, 悬停 title 浮框展示全文) */
+function remarkCell(o) {
+  const v = String((o && o.remark) || "").trim();
+  return `<input class="pp-input remark-input" type="text" maxlength="500"
+    value="${escapeHtml(v)}" data-oid="${Number(o.id)}" data-old="${escapeHtml(v)}"
+    placeholder="-" title="${escapeHtml(v)}"
+    oninput="this.title=this.value"
+    onkeydown="if(event.key==='Enter'){this.blur();}else if(event.key==='Escape'){this.dataset.cancel='1';this.blur();}"
+    onblur="saveRemark(this)">`;
+}
+
+async function saveRemark(el) {
+  const oid = Number(el.dataset.oid || 0);
+  if (!oid) return;
+  const val = String(el.value || "").trim();
+  const old = String(el.dataset.old || "").trim();
+  if (el.dataset.cancel === "1") {
+    el.dataset.cancel = "";
+    el.value = old;
+    el.title = old;
+    return;
+  }
+  if (val === old) {
+    el.value = old;
+    el.title = old;
+    return;
+  }
+  el.classList.add("saving");
+  try {
+    const r = await orderApi(`/api/fulfillment/orders/${oid}/remark`, {
+      method: "POST", body: JSON.stringify({ remark: val }),
+    });
+    const saved = String((r.data && r.data.remark) || "").trim();
+    el.value = saved;
+    el.dataset.old = saved;
+    el.title = saved;
+    const row = orderState.rows.find(x => Number(x.id) === oid);
+    if (row) row.remark = saved;
+    showToast(saved ? "备注已保存" : "备注已清空", "success");
+  } catch (e) {
+    el.value = old;
+    el.title = old;
     if (e.message !== "未登录") showToast("保存失败: " + e.message, "error");
   } finally {
     el.classList.remove("saving");
@@ -1941,7 +1990,7 @@ function copySplitBtn(orderId) {
 
 function renderOrderRows(tbody, rows) {
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="24" style="text-align:center; padding:40px; color:var(--text-muted);">
+    tbody.innerHTML = `<tr><td colspan="25" style="text-align:center; padding:40px; color:var(--text-muted);">
       🧾 暂无订单数据，点击右上角「🔄 批量更新」拉取</td></tr>`;
     syncOrderSelectionUI();
     return;
@@ -1963,7 +2012,7 @@ function renderOrderRows(tbody, rows) {
       </td>
       <td style="text-align:center;">${orderImgCell(o)}</td>
       <td style="text-align:center;">${productCell(o)}</td>
-      <td style="font-size:0.76rem; color:#334155; max-width:132px; white-space:nowrap; text-align:center;">
+      <td style="font-size:0.76rem; color:#334155; max-width:100px; white-space:nowrap; text-align:center;">
         ${skuCell(o)}
       </td>
       <td title="${escapeHtml(cnyTip(o.order_amount))}"
@@ -1975,10 +2024,10 @@ function renderOrderRows(tbody, rows) {
           ${shipDeadlineInline(o)}
         </div>
       </td>
-      <td style="font-size:0.78rem; white-space:nowrap;">
+      <td style="font-size:0.78rem; white-space:nowrap; max-width:108px; overflow:hidden;">
         ${o.tracking_no ? `${trackJumpCell(o)}
             ${prevTrackingLine(o)}
-            ${o.tracking_company ? `<div style="font-size:0.68rem; color:#94a3b8; margin-top:2px;">${escapeHtml(o.tracking_company)}</div>` : ""}`
+            ${o.tracking_company ? `<div style="font-size:0.68rem; color:#94a3b8; margin-top:2px; max-width:96px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHtml(o.tracking_company)}">${escapeHtml(o.tracking_company)}</div>` : ""}`
           : `<span style="color:#cbd5e1;">—</span>`}
       </td>
       <td class="js-track-status" style="text-align:center; white-space:nowrap;">
@@ -1994,6 +2043,7 @@ function renderOrderRows(tbody, rows) {
       <td style="text-align:center; white-space:nowrap; font-size:0.76rem; color:#334155;">${purchasePriceCell(o)}</td>
       <td style="text-align:center; white-space:nowrap; font-size:0.76rem; color:#334155;">${billFreightCell(o)}</td>
       <td style="text-align:center; white-space:nowrap; font-size:0.76rem; color:#334155;">${otherFeeCell(o)}</td>
+      <td style="text-align:center; white-space:nowrap; font-size:0.76rem; color:#334155;">${remarkCell(o)}</td>
       ${DOC_TYPES.map(dt => `<td class="doc-cell">${docCell(o, dt.key)}</td>`).join("")}
       <td style="text-align:center; padding:2px 2px;">
         <div style="display:flex; flex-direction:column; gap:2px; align-items:center;">
@@ -3277,15 +3327,41 @@ async function executeOrderSyncSteps(opts) {
       const fbody = await orderApi("/api/fulfillment/orders/sync", {
         method: "POST",
         body: JSON.stringify({ days, pull: false, order_sn: "",
-          backfill_domestic: false, task_id: taskId || "" }),
+          backfill_domestic: false, auto_registration: !!withDomestic,
+          task_id: taskId || "" }),
       });
       fmMsg = (fbody && fbody.msg) || "履约数据已更新";
       setProg(summary + `<div style="margin-top:4px;">✅ ${escapeHtml(fmMsg)}</div>`);
+      if (withDomestic) {
+        const bg = (fbody.data || {}).registration_background || {};
+        if (bg.started) regMsg = "在线登记检查已转后台异步刷新";
+        else if (bg.queued) regMsg = "在线登记检查后台执行中，本轮结束后自动补刷";
+        else if (bg.error) regMsg = "在线登记后台启动失败: " + bg.error;
+        else regMsg = "在线登记检查已转后台异步刷新";
+      }
     } catch (e) {
       if (e.message === "未登录") throw e;
       fmMsg = "履约数据写入失败: " + e.message;
       setProg(summary + `<div style="margin-top:4px; color:#dc2626;">❌ ${escapeHtml(fmMsg)}</div>`);
     }
+  }
+
+  // 邮件同步与轨迹/登记互不依赖：后台并行执行，缩短整体耗时
+  let mailPromise = null;
+  if (withMail) {
+    mailPromise = (async () => {
+      try {
+        const md = await orderApi(
+          `/api/mail/ingest?days=${days > 0 ? days : 3650}&with_local=true&task_id=${encodeURIComponent(taskId || "")}`,
+          { method: "POST" });
+        const mdata = md.data || {};
+        return md.code === 0
+          ? `📬 邮件同步完成：新增 ${mdata.inserted || 0} 封 / 跳过 ${mdata.skipped || 0} 封`
+          : `📬 邮件同步失败：${md.msg || "未知错误"}`;
+      } catch (e) {
+        return { __error: (e && e.message) ? e.message : "未知错误" };
+      }
+    })();
   }
 
   if (withTrack) {
@@ -3302,42 +3378,27 @@ async function executeOrderSyncSteps(opts) {
   }
 
   if (withDomestic && FM_VARIANT) {
-    if (btn) btn.innerText = "⏳ 检查在线登记...";
-    setSyncLogStatus("④ 正在检查在线登记…");
+    // 在线登记检查已改为后端异步后台刷新，这里不再等待（也不阻塞同步结束）
     const pre = summary
       + (fmMsg ? `<div style="margin-top:4px;">${escapeHtml(fmMsg)}</div>` : "")
       + (trackMsg ? `<div style="margin-top:4px;">${escapeHtml(trackMsg)}</div>` : "");
-    setProg(pre + `<div style="margin-top:4px;">⏳ 正在读发货文档：回补国内单号 + 判定在线登记…</div>`);
-    try {
-      const rbody = await orderApi(
-        `/api/fulfillment/orders/check-registration?backfill=true&limit=200&task_id=${encodeURIComponent(taskId || "")}`,
-        { method: "POST" });
-      regMsg = (rbody && rbody.msg) || "在线登记检查完成";
-    } catch (e) {
-      if (e.message === "未登录") throw e;
-      regMsg = "在线登记检查失败: " + e.message;
-    }
+    setProg(pre + `<div style="margin-top:4px;">🔄 ${escapeHtml(regMsg || "在线登记检查已转后台异步刷新")}（不阻塞同步，完成后下次刷新列表可见）</div>`);
   }
 
   if (withMail) {
-    if (btn) btn.innerText = "⏳ 同步邮件...";
-    setSyncLogStatus(`⑤ 正在同步${dayLabel}邮件…`);
+    if (btn) btn.innerText = "⏳ 等待邮件同步...";
+    setSyncLogStatus("⑤ 等待邮件同步完成…");
     const pre = summary
       + (fmMsg ? `<div style="margin-top:4px;">${escapeHtml(fmMsg)}</div>` : "")
       + (trackMsg ? `<div style="margin-top:4px;">${escapeHtml(trackMsg)}</div>` : "")
       + (regMsg ? `<div style="margin-top:4px;">${escapeHtml(regMsg)}</div>` : "");
-    setProg(pre + `<div style="margin-top:4px;">📬 正在同步${dayLabel}的邮件（解析后落库）…</div>`);
-    try {
-      const md = await orderApi(
-        `/api/mail/ingest?days=${days > 0 ? days : 3650}&with_local=true&task_id=${encodeURIComponent(taskId || "")}`,
-        { method: "POST" });
-      const mdata = md.data || {};
-      mailMsg = md.code === 0
-        ? `📬 邮件同步完成：新增 ${mdata.inserted || 0} 封 / 跳过 ${mdata.skipped || 0} 封`
-        : `📬 邮件同步失败：${md.msg || "未知错误"}`;
-    } catch (e) {
-      if (e.message === "未登录") throw e;
-      mailMsg = "📬 邮件同步失败: " + e.message;
+    setProg(pre + `<div style="margin-top:4px;">📬 正在等待后台邮件同步完成…</div>`);
+    const mr = await mailPromise;
+    if (mr && typeof mr === "object" && mr.__error) {
+      if (mr.__error === "未登录") throw new Error("未登录");
+      mailMsg = "📬 邮件同步失败: " + mr.__error;
+    } else {
+      mailMsg = String(mr || "");
     }
   }
   setSyncLogStatus("✅ 同步步骤完成，正在刷新列表…");

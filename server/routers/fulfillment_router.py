@@ -42,6 +42,7 @@ class SyncSchema(BaseModel):
     backfill_domestic: bool = Field(False, description="(已废弃) 请改用 check-registration")
     domestic_limit: int = Field(100, ge=1, le=500, description="(已废弃)")
     task_id: str = Field("", max_length=64, description="同步任务日志 id (可选)")
+    auto_registration: bool = Field(True, description="订单落库后是否后台异步刷新发货文档/在线登记 (不阻塞同步)")
 
 
 class PurchaseOrderSchema(BaseModel):
@@ -183,7 +184,7 @@ def sync_orders(payload: SyncSchema, user: dict = EDIT_DEP,
     data = FulfillmentService.sync_from_miaoshou(
         days=payload.days, order_sn=payload.order_sn.strip(),
         pull=payload.pull, username=user.get("username", ""),
-        progress=log)
+        progress=log, tag_labels=False)
     msg = f"已导入 {data['orders']} 个订单 / {data['packages']} 个包裹"
     log(f"② 履约落库完成：{data['orders']} 个订单 / {data['packages']} 个包裹"
         + (f"；商品标识识别 {data['labeled']} 单" if data.get("labeled") else ""))
@@ -194,6 +195,20 @@ def sync_orders(payload: SyncSchema, user: dict = EDIT_DEP,
     if data.get("pull_error"):
         msg += f"；妙手在线同步失败: {data['pull_error']}"
         log(f"② 妙手在线同步失败：{str(data['pull_error'])[:160]}")
+    # 有订单数据后立即后台异步刷新在线登记(与后续轨迹/回填并行)，不阻塞同步主流程
+    if payload.auto_registration:
+        try:
+            from server.services.ship_doc_service import ShipDocService
+            bg = ShipDocService.start_registration_refresh_background(
+                task_id=task_id, backfill=True, limit=max(200, int(payload.domestic_limit or 200)))
+            data["registration_background"] = bg
+            if bg.get("started"):
+                log("④ 在线登记检查已转后台异步刷新（不阻塞同步）")
+            else:
+                log("④ 在线登记检查已在后台运行，本轮结束后自动补刷")
+        except Exception as exc:      # noqa: BLE001
+            data["registration_background"] = {"started": False, "error": str(exc)[:200]}
+            log(f"④ 在线登记后台刷新启动失败：{str(exc)[:160]}")
     # 同步完成后: 仍缺运单号的订单用店小秘按订单号查询并回填
     if payload.backfill_tracking:
         from server.services.dxm_order_service import DxmOrderService as _Dxm
@@ -238,6 +253,9 @@ def sync_orders(payload: SyncSchema, user: dict = EDIT_DEP,
         log(f"②-4 配送城市同步失败：{type(e).__name__}: {str(e)[:140]}")
     # 说明: 国内单号回补 / 在线登记判定已改由 POST /orders/check-registration 单独处理,
     #       必须在「更新运单轨迹」之后调用, 否则基于的是旧运单状态 (未上网判定会不准)。
+    bg_info = data.get("registration_background") or {}
+    if bg_info.get("started"):
+        msg += "；在线登记检查后台异步刷新中"
     return {"code": 0, "msg": msg, "data": data}
 
 
@@ -390,14 +408,18 @@ def accounting_feishu_images(payload: dict = Body(default={}), user: dict = EDIT
 
 
 @router.get("/accounting/delivery-detail/export", summary="核算明细导出 Excel")
-def accounting_delivery_detail_export(month: str = Query("", max_length=7), user: dict = EDIT_DEP):
+def accounting_delivery_detail_export(month: str = Query("", max_length=7),
+                                      cols: Optional[str] = Query(
+                                          None, max_length=500,
+                                          description="勾选的导出列 key(逗号分隔), 未选列导出后隐藏"),
+                                      user: dict = EDIT_DEP):
     from urllib.parse import quote
 
     from fastapi.responses import StreamingResponse
 
     from server.services.accounting_export_service import AccountingExportService
     try:
-        buf, filename, _ = AccountingExportService.delivery_detail_xlsx(month)
+        buf, filename, _ = AccountingExportService.delivery_detail_xlsx(month, cols=cols)
     except Exception as exc:      # noqa: BLE001
         raise HTTPException(status_code=400, detail=f"导出失败: {exc}")
     headers = {"Content-Disposition":
@@ -542,6 +564,19 @@ def update_order_other_fee(order_id: int, payload: dict = Body(...),
     except Exception as exc:      # noqa: BLE001
         raise HTTPException(status_code=400, detail=str(exc))
     return {"code": 0, "msg": "其他扣费已保存", "data": data}
+
+
+@router.post("/orders/{order_id}/remark", summary="工作台列表内联编辑订单备注")
+def update_order_remark(order_id: int, payload: dict = Body(...),
+                        user: dict = EDIT_DEP):
+    try:
+        data = FulfillmentService.update_remark(
+            order_id, str(payload.get("remark") or ""))
+    except HTTPException:
+        raise
+    except Exception as exc:      # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"code": 0, "msg": "备注已保存", "data": data}
 
 
 @router.post("/orders/{order_id}/purchase-price", summary="工作台列表内联编辑采购价")

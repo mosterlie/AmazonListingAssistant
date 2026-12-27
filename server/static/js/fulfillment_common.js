@@ -79,6 +79,13 @@
         control = `<select id="${id}" data-key="${FM.esc(f.key)}">` + (f.options || []).map(o =>
           `<option value="${FM.esc(o.value)}" ${String(o.value) === String(value) ? "selected" : ""}>${FM.esc(o.label)}</option>`
         ).join("") + "</select>";
+      } else if (f.type === "radio") {
+        const opts = f.options || [];
+        const current = value === "" && opts.length ? opts[0].value : value;
+        const groupName = "fmr_" + Math.random().toString(36).slice(2, 8);
+        control = `<div class="fm-radio-group" data-key="${FM.esc(f.key)}">` + opts.map(o =>
+          `<label class="fm-radio-option"><input type="radio" name="${groupName}" value="${FM.esc(o.value)}" ${String(o.value) === String(current) ? "checked" : ""}><span>${FM.esc(o.label)}</span></label>`
+        ).join("") + "</div>";
       } else if (f.type === "textarea") {
         control = `<textarea id="${id}" data-key="${FM.esc(f.key)}" placeholder="${FM.esc(f.placeholder || "")}">${FM.esc(value)}</textarea>`;
       } else if (f.type === "file") {
@@ -87,7 +94,8 @@
         control = `<input id="${id}" data-key="${FM.esc(f.key)}" type="${f.type || "text"}"
           value="${FM.esc(value)}" placeholder="${FM.esc(f.placeholder || "")}" ${f.step ? `step="${f.step}"` : ""}>`;
       }
-      return `<div class="fm-field"><label for="${id}">${FM.esc(f.label)}${f.required ? ' <span style="color:#ef4444;">*</span>' : ""}</label>${control}</div>`;
+      const labelHtml = `${FM.esc(f.label)}${f.required ? ' <span style="color:#ef4444;">*</span>' : ""}`;
+      return `<div class="fm-field">${f.type === "radio" ? `<label>${labelHtml}</label>` : `<label for="${id}">${labelHtml}</label>`}${control}</div>`;
     }).join("");
 
     overlay.innerHTML = `
@@ -114,7 +122,12 @@
       const btn = this;
       const values = {};
       overlay.querySelectorAll("[data-key]").forEach(el => {
-        values[el.dataset.key] = el.type === "file" ? (el.files && el.files[0]) || null : el.value;
+        if (el.classList.contains("fm-radio-group")) {
+          const checked = el.querySelector('input[type="radio"]:checked');
+          values[el.dataset.key] = checked ? checked.value : "";
+        } else {
+          values[el.dataset.key] = el.type === "file" ? (el.files && el.files[0]) || null : el.value;
+        }
       });
       btn.disabled = true;
       btn.textContent = "处理中…";

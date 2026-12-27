@@ -17,7 +17,7 @@ import smtplib
 import threading
 import time
 import traceback
-from datetime import datetime
+from datetime import datetime, timedelta
 from email.header import Header
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -76,6 +76,7 @@ _OCR = None  # ddddocr 惰性单例 (仅模拟登录时加载)
 # ───────── 直连店小秘接口 (不经页面): 仅从 9222 浏览器借 cookie ─────────
 DXM_LIST_URL = "https://www.dianxiaomi.com/api/package/list.json"
 DXM_DETAIL_URL = "https://www.dianxiaomi.com/api/package/detail.json"
+TRACK_BACKFILL_SKIP_HOURS = 12   # 同期回填未命中的订单 N 小时内不重复查询
 _COOKIE_TTL = 1800          # cookie 缓存 30 分钟
 _FALLBACK_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
                 "(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36")
@@ -925,6 +926,8 @@ class DxmOrderService:
         limit = max(1, min(int(limit or 20), 200))
         stats: Dict[str, Any] = {"checked": 0, "filled": 0, "not_found": 0,
                                  "failed": 0, "samples": [], "error": ""}
+        cutoff = (datetime.now() - timedelta(hours=TRACK_BACKFILL_SKIP_HOURS)).strftime(
+            "%Y-%m-%d %H:%M:%S")
         conn = get_db_connection()
         try:
             rows = conn.execute("""
@@ -932,15 +935,21 @@ class DxmOrderService:
                     SELECT p.order_sn AS order_sn, o.id AS oid, IFNULL(o.gmt_order, '') AS t
                       FROM fm_packages p JOIN fm_orders o ON o.order_sn = p.order_sn
                      WHERE IFNULL(p.tracking_no, '') = '' AND IFNULL(p.order_sn, '') <> ''
+                       AND NOT EXISTS (
+                           SELECT 1 FROM dxm_tracking_check_cache c
+                            WHERE c.order_sn = p.order_sn AND c.checked_at >= ?)
                     UNION
                     SELECT m.order_sn AS order_sn, 0 AS oid, IFNULL(m.gmt_order, '') AS t
                       FROM miaoshou_orders m
                      WHERE IFNULL(m.tracking_no, '') = '' AND IFNULL(m.tracking_no_manual, 0) = 0
                        AND IFNULL(m.order_sn, '') <> ''
+                       AND NOT EXISTS (
+                           SELECT 1 FROM dxm_tracking_check_cache c
+                            WHERE c.order_sn = m.order_sn AND c.checked_at >= ?)
                 ) GROUP BY order_sn
                 ORDER BY MAX(t) DESC, MAX(oid) DESC
                 LIMIT ?
-            """, (limit,)).fetchall()
+            """, (cutoff, cutoff, limit)).fetchall()
         finally:
             conn.close()
         nos = [r["order_sn"] for r in rows]
@@ -979,6 +988,17 @@ class DxmOrderService:
                     stats["filled"] += 1
                     if len(stats["samples"]) < 8:
                         stats["samples"].append({"order_sn": no, "tracking_no": track})
+            # 记录已检查时间: 未命中订单在 TTL 内不再重复查店小秘
+            for no in nos:
+                d = (res or {}).get(no)
+                if not isinstance(d, dict):
+                    continue
+                if str(d.get("message") or "").startswith("查询失败"):
+                    continue
+                conn.execute(
+                    "INSERT INTO dxm_tracking_check_cache(order_sn, checked_at) VALUES (?, ?) "
+                    "ON CONFLICT(order_sn) DO UPDATE SET checked_at = excluded.checked_at",
+                    (no, now_str))
             conn.commit()
         finally:
             conn.close()

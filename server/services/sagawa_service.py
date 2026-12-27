@@ -9,6 +9,7 @@
 
 仅供「未送达且未人工标记送达」的订单补轨迹用; 单号命中规则见 looks_like_sagawa()。
 """
+import asyncio
 import os
 import re
 import time
@@ -16,7 +17,9 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 URL = "https://k2k.sagawa-exp.co.jp/p/sagawa/web/okurijoinput.jsp"
-CACHE_TTL = 600            # 同一单号 10 分钟内不重复起浏览器
+CACHE_TTL = 600            # 同一单号命中结果 10 分钟内不重复起浏览器
+EMPTY_CACHE_TTL = 1800     # 无数据结果 30 分钟内不重复查询
+MAX_CONCURRENCY = 2        # 多页并发上限(低并发, 避免佐川官网限流)
 
 _CACHE: Dict[str, Dict[str, Any]] = {}
 
@@ -131,6 +134,60 @@ def _query_page(page, number: str) -> Dict[str, Any]:
     return page.evaluate(_PARSE_JS)
 
 
+async def _query_page_async(page, number: str) -> Dict[str, Any]:
+    """异步版页面查询: 在已打开 page 上提交一次查询"""
+    await page.goto(URL, wait_until="domcontentloaded", timeout=30000)
+    await page.wait_for_selector('input[id="main:no1"]', timeout=20000)
+    await page.fill('input[id="main:no1"]', number)
+    await page.click('input[id="main:toiStart"]')
+    await page.wait_for_load_state("load", timeout=30000)
+    await page.wait_for_timeout(400)
+    return await page.evaluate(_PARSE_JS)
+
+
+async def _track_many_async(todo: List[str], out: Dict[str, Dict[str, Any]],
+                            on_progress=None) -> None:
+    """单浏览器多页并发查询 (并发上限 MAX_CONCURRENCY, 每页启动错峰 0.6s)"""
+    from playwright.async_api import async_playwright
+
+    sem = asyncio.Semaphore(MAX_CONCURRENCY)
+
+    async def one(index: int, number: str) -> None:
+        async with sem:
+            # 错峰启动, 避免多页同一毫秒请求官网触发限流
+            await asyncio.sleep((index % MAX_CONCURRENCY) * 0.6)
+            page = None
+            try:
+                page = await browser.new_page()
+                result = _build_result(number, await _query_page_async(page, number))
+            except Exception as exc:      # noqa: BLE001
+                result = _empty(number)
+                result["error"] = f"{exc.__class__.__name__}: {exc}"
+            finally:
+                if page is not None:
+                    try:
+                        await page.close()
+                    except Exception:     # noqa: BLE001
+                        pass
+            out[number] = result
+            _CACHE[number] = {"at": time.time(), "data": dict(result)}
+            if on_progress:
+                try:
+                    on_progress(number, result)
+                except Exception:     # noqa: BLE001
+                    pass
+
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(headless=True)
+        try:
+            await asyncio.gather(*(one(i, no) for i, no in enumerate(todo)))
+        finally:
+            try:
+                await browser.close()
+            except Exception:         # noqa: BLE001
+                pass
+
+
 def track_many(numbers: List[str], use_cache: bool = True,
                on_progress=None) -> Dict[str, Dict[str, Any]]:
     """批量查询 (一个浏览器实例跑完所有未缓存单号); 返回 {单号: 结果}"""
@@ -140,44 +197,19 @@ def track_many(numbers: List[str], use_cache: bool = True,
     now = time.time()
     for no in want:
         cached = _CACHE.get(no)
-        if use_cache and cached and now - cached["at"] < CACHE_TTL:
+        ttl = CACHE_TTL if (cached and cached.get("data", {}).get("found")) else EMPTY_CACHE_TTL
+        if use_cache and cached and now - cached["at"] < ttl:
             out[no] = dict(cached["data"])
         else:
             todo.append(no)
     if not todo:
         return out
 
-    try:
-        from playwright.sync_api import sync_playwright
-    except Exception as exc:               # 没装 playwright 时不影响主流程
-        for no in todo:
-            out[no] = _empty(no)
-            out[no]["error"] = f"Playwright 不可用: {exc}"
-        return out
-
     # Playwright 驱动是 Node 进程, 宿主注入的 NODE_OPTIONS 失效会导致驱动起不来
     saved = os.environ.pop("NODE_OPTIONS", None)
     try:
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=True)
-            try:
-                page = browser.new_page()
-                for no in todo:
-                    try:
-                        result = _build_result(no, _query_page(page, no))
-                    except Exception as exc:
-                        result = _empty(no)
-                        result["error"] = f"{exc.__class__.__name__}: {exc}"
-                    out[no] = result
-                    _CACHE[no] = {"at": time.time(), "data": dict(result)}
-                    if on_progress:
-                        try:
-                            on_progress(no, result)
-                        except Exception:
-                            pass
-            finally:
-                browser.close()
-    except Exception as exc:
+        asyncio.run(_track_many_async(todo, out, on_progress=on_progress))
+    except Exception as exc:               # noqa: BLE001
         for no in todo:
             if no not in out:
                 out[no] = _empty(no)

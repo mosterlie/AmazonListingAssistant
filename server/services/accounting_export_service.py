@@ -28,6 +28,36 @@ CANCELLED_TEXT_KEYS = ("取消", "关闭", "作废", "退还", "退款")
 HEADERS = ["下单日期", "图片", "sku", "订单金额", "订单收益",
            "采购成本", "运费", "其他扣费", "广告费", "利润", "发票", "优秀产品链接"]
 
+# 核算明细导出列 (key, 表头) — 顺序即 Excel 列顺序
+DELIVERY_DETAIL_COLUMNS = [
+    ("order_sn", "amazon订单号"),
+    ("pic", "商品图"),
+    ("label", "商品标识"),
+    ("sku", "SKU"),
+    ("order_amount", "订单金额(JPY)"),
+    ("gmt_order", "下单时间"),
+    ("order_status", "订单状态"),
+    ("tracking_no", "运单号"),
+    ("track_status", "运单状态"),
+    ("track_desc", "最新轨迹"),
+    ("track_time", "更新时间"),
+    ("tax", "税费(JPY)"),
+    ("commission", "佣金(JPY)"),
+    ("points", "积分(JPY)"),
+    ("income_jpy", "订单收益(JPY)"),
+    ("income", "订单收益(CNY)"),
+    ("purchase_price", "采购价(CNY)"),
+    ("bill_freight", "运费(CNY)"),
+    ("other_fee", "其他扣费(CNY)"),
+    ("remark", "备注"),
+    ("invoice", "发票附件"),
+]
+# 默认不勾选的导出列 (导出后隐藏该列, 数据仍保留在 Excel 中)
+DEFAULT_HIDDEN_COLS = ("sku", "order_status", "tracking_no", "track_status",
+                       "tax", "commission", "points", "income")
+# 表头展示当月汇总的列
+DELIVERY_SUMMARY_KEYS = ("income_jpy", "income", "purchase_price", "bill_freight", "other_fee")
+
 
 def _num(v: Any) -> float:
     try:
@@ -180,6 +210,7 @@ class AccountingExportService:
                 SELECT o.id AS fm_order_id, o.order_sn, o.gmt_order, o.order_status_text, o.order_amount,
                        o.mail_profit, o.purchase_price, o.bill_freight,
                        IFNULL(o.other_fee, '') AS other_fee,
+                       IFNULL(o.remark, '') AS remark,
                        IFNULL(o.mail_tax, '') AS tax,
                        IFNULL(o.mail_commission, '') AS commission,
                        IFNULL(o.mail_points, 0) AS points,
@@ -192,7 +223,7 @@ class AccountingExportService:
                 WHERE IFNULL(m.track_status_name, '') IN ('派送妥投', '标记送达')
                   AND substr(IFNULL(m.track_time, ''), 1, 7) = ?
                   AND IFNULL(o.order_status, '') NOT IN ('cancelled', 'closed', 'returned', 'refunded')
-                ORDER BY m.track_time DESC, o.gmt_order DESC
+                ORDER BY o.gmt_order DESC, m.track_time DESC, o.id DESC
                 """, (month,)).fetchall()
         finally:
             conn.close()
@@ -252,6 +283,7 @@ class AccountingExportService:
                 "purchase_price": _round2(_num(r["purchase_price"])),
                 "bill_freight": _round2(_num(r["bill_freight"])),
                 "other_fee": _round2(_num(r["other_fee"])),
+                "remark": str(r["remark"] or ""),
                 # 税费/佣金/积分: 日元原值
                 "tax": _round2(_num(r["tax"])),
                 "commission": _round2(_num(r["commission"])),
@@ -274,15 +306,39 @@ class AccountingExportService:
         return {"month": month, "count": len(out), "totals": totals, "rows": out}
 
     @staticmethod
-    def delivery_detail_xlsx(month: str = "") -> tuple:
-        """核算明细导出 Excel (当月送达订单 18 列, 含商品缩略图)"""
+    def _resolve_selected_columns(cols: Any) -> List[str]:
+        """解析导出列选择: 未传参数=按默认隐藏项; 传空=全部隐藏; 否则按传入 key 顺序保留有效列"""
+        all_keys = [k for k, _ in DELIVERY_DETAIL_COLUMNS]
+        if cols is None:
+            return [k for k in all_keys if k not in DEFAULT_HIDDEN_COLS]
+        if isinstance(cols, (list, tuple, set)):
+            raw_items = [str(x).strip() for x in cols]
+        else:
+            raw_items = [x.strip() for x in str(cols).split(",")]
+        wanted = {x for x in raw_items if x}
+        return [k for k in all_keys if k in wanted]
+
+    @staticmethod
+    def delivery_detail_xlsx(month: str = "", cols: Any = None) -> tuple:
+        """核算明细导出 Excel (当月送达订单, 含商品缩略图/备注/标题格内合计/列隐藏)"""
         month = (month or datetime.now().strftime("%Y-%m")).strip()[:7]
         data = AccountingExportService.delivery_detail(month)
         rows = data["rows"]
-        headers = ["amazon订单号", "商品图", "商品标识", "SKU", "订单金额(JPY)", "下单时间",
-                   "订单状态", "运单号", "运单状态", "最新轨迹", "更新时间",
-                   "税费(JPY)", "佣金(JPY)", "积分(JPY)", "订单收益(JPY)", "订单收益(CNY)",
-                   "采购价(CNY)", "运费(CNY)", "其他扣费(CNY)", "发票附件"]
+        totals = data.get("totals") or {}
+        keys = [k for k, _ in DELIVERY_DETAIL_COLUMNS]
+        total_map = {"income_jpy": totals.get("income_jpy", 0),
+                     "income": totals.get("income", 0),
+                     "purchase_price": totals.get("purchase_price", 0),
+                     "bill_freight": totals.get("bill_freight", 0),
+                     "other_fee": totals.get("other_fee", 0)}
+        headers = []
+        for key, title in DELIVERY_DETAIL_COLUMNS:
+            if key in DELIVERY_SUMMARY_KEYS:
+                title = f"{title}\n{_num(total_map.get(key)):,.2f}"
+            headers.append(title)
+        selected = set(AccountingExportService._resolve_selected_columns(cols))
+        hidden_cols = [keys.index(k) + 1 for k in keys if k not in selected]
+
         wb = Workbook()
         ws = wb.active
         ws.title = f"{month.replace('-', '')}送达明细"
@@ -290,23 +346,27 @@ class AccountingExportService:
         head_fill = PatternFill("solid", fgColor="DDEBF7")
         center = Alignment(horizontal="center", vertical="center", wrap_text=True)
         ws.append(headers)
-        head_center = Alignment(horizontal="center", vertical="center", wrap_text=False)
+        head_center = Alignment(horizontal="center", vertical="center", wrap_text=True)
         for c in range(1, len(headers) + 1):
             cell = ws.cell(row=1, column=c)
             cell.font = bold
             cell.fill = head_fill
             cell.alignment = head_center
-        ws.row_dimensions[1].height = 26
+        ws.row_dimensions[1].height = 42
 
         for idx, r in enumerate(rows, start=2):
             label = r.get("label_zh") or r.get("label_en") or ""
-            ws.append([
-                r["order_sn"], "", label, r["sku"], r["order_amount"], r["gmt_order"],
-                r["order_status_text"], r["tracking_no"], r["track_status_name"],
-                r["track_desc"], r["track_time"], r["tax"], r["commission"], r["points"],
-                r["income_jpy"], r["income"], r["purchase_price"], r["bill_freight"],
-                r["other_fee"], "",
-            ])
+            values = {
+                "order_sn": r["order_sn"], "pic": "", "label": label, "sku": r["sku"],
+                "order_amount": r["order_amount"], "gmt_order": r["gmt_order"],
+                "order_status": r["order_status_text"], "tracking_no": r["tracking_no"],
+                "track_status": r["track_status_name"], "track_desc": r["track_desc"],
+                "track_time": r["track_time"], "tax": r["tax"], "commission": r["commission"],
+                "points": r["points"], "income_jpy": r["income_jpy"], "income": r["income"],
+                "purchase_price": r["purchase_price"], "bill_freight": r["bill_freight"],
+                "other_fee": r["other_fee"], "remark": r.get("remark") or "", "invoice": "",
+            }
+            ws.append([values.get(k, "") for k in keys])
             ws.row_dimensions[idx].height = 36
             # 商品图列: 预留下居中样式, 图片稍后以 WPS「嵌入单元格图片」写入 (DISPIMG)
             ws.cell(row=idx, column=2).alignment = center
@@ -321,13 +381,18 @@ class AccountingExportService:
                     cell.number_format = "#,##0.00"
         for c in range(1, len(headers) + 1):
             ws.cell(row=1, column=c).alignment = head_center
-        # CNY 列标题换色 (订单收益/采购价/运费/其他扣费, 第 16-19 列)
-        cny_font = Font(bold=True, color="B45309")
-        for c in (16, 17, 18, 19):
-            ws.cell(row=1, column=c).font = cny_font
-        widths = [24, 9, 16, 26, 17, 18, 10, 18, 10, 18, 20, 11, 11, 10, 14, 14, 12, 12, 13, 14]
+        # 表头颜色: 仅带 (JPY)/(CNY) 的币种列橙色, 其余黑色
+        currency_font = Font(bold=True, color="B45309")
+        black_font = Font(bold=True, color="000000")
+        for c, title in enumerate(headers, 1):
+            is_currency = "(JPY)" in title or "(CNY)" in title
+            ws.cell(row=1, column=c).font = currency_font if is_currency else black_font
+        widths = [24, 9, 16, 26, 17, 18, 10, 18, 10, 18, 20, 11, 11, 10, 17, 14, 14, 14, 15, 24, 14]
         for i, w in enumerate(widths, 1):
             ws.column_dimensions[get_column_letter(i)].width = w
+        # 未勾选的导出列: 隐藏列 (数据仍保留在单元格中)
+        for col_idx in hidden_cols:
+            ws.column_dimensions[get_column_letter(col_idx)].hidden = True
         ws.freeze_panes = "A2"
 
         buf = io.BytesIO()
@@ -356,7 +421,7 @@ class AccountingExportService:
             except Exception as exc:
                 print(f"⚠️ 核算明细嵌入图片失败(保留无图导出): {exc}")
 
-        # 发票附件: 订单关联的发票以 OLE 附件对象嵌入 Excel (第 20 列「发票附件」)
+        # 发票附件: 订单关联的发票以 OLE 附件对象嵌入 Excel (第 21 列「发票附件」)
         try:
             raw = AccountingExportService._embed_invoice_attachments(raw, rows, widths)
         except Exception as exc:
@@ -393,7 +458,7 @@ class AccountingExportService:
             by_order.setdefault(int(r["order_id"]), []).append(r)
 
         attachments = []
-        for idx, r in enumerate(rows, start=2):          # 数据行从第 2 行开始
+        for idx, r in enumerate(rows, start=2):          # 第 1 行表头(含合计), 数据从第 2 行开始
             docs = by_order.get(int(r.get("order_id") or 0)) or []
             for d in docs:
                 path = os.path.join(UPLOADS_DIR, "fulfillment", "invoice",
@@ -407,13 +472,13 @@ class AccountingExportService:
                     continue
                 ext = os.path.splitext(str(d["file_name"] or ""))[1] or ".bin"
                 attachments.append({
-                    "row": idx, "col": 20, "filename": str(d["file_name"] or "invoice" + ext),
+                    "row": idx, "col": 21, "filename": str(d["file_name"] or "invoice" + ext),
                     "data": content, "ext": ext})
         if not attachments:
             return raw
         from server.services.xlsx_ole_package import add_ole_attachments
         return add_ole_attachments(raw, attachments, col_widths=widths,
-                                   row_height_pt=36, row1_pt=26, row2_pt=15)
+                                   row_height_pt=36, row1_pt=42, row2_pt=15)
 
     @staticmethod
     def export_xlsx(month: str = "") -> tuple:

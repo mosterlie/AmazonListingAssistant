@@ -88,6 +88,12 @@
 }
 .fm-field textarea { min-height:64px; resize:vertical; }
 .fm-field input:focus, .fm-field select:focus, .fm-field textarea:focus { outline:none; border-color:#6366f1; box-shadow:0 0 0 2px rgba(99,102,241,.15); }
+.fm-field .fm-radio-group { display:flex; gap:8px; flex-wrap:wrap; }
+.fm-field .fm-radio-group label { display:inline-flex; align-items:center; gap:6px; padding:7px 12px; border:1px solid #cbd5e1; border-radius:8px; background:#fff; font-size:0.84rem; font-weight:600; color:#334155; cursor:pointer; user-select:none; transition:all .12s; }
+.fm-field .fm-radio-group label:hover { border-color:#a5b4fc; background:#f8fafc; }
+.fm-field .fm-radio-group input[type="radio"] { margin:0; padding:0; width:auto; border:none; background:transparent; accent-color:#6366f1; cursor:pointer; }
+.fm-field .fm-radio-group input[type="radio"]:focus { box-shadow:none; }
+.fm-field .fm-radio-group label:has(input:checked) { border-color:#6366f1; background:#eef2ff; color:#3730a3; box-shadow:0 0 0 2px rgba(99,102,241,.12); }
 .fm-pager { display:flex; align-items:center; gap:8px; justify-content:flex-end; padding:10px 4px; font-size:0.78rem; color:#64748b; }
 .fm-tax-doc-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 .fm-invoice-items { width:100%; border-collapse:collapse; font-size:0.74rem; margin-top:6px; }
@@ -218,6 +224,13 @@
 .inv-table td:last-child { overflow:visible; }
 .inv-table .inv-half { max-width:none; width:auto; }
 
-/* 发票列表「关联对象」: 仅订单号纯文本, 点击复制 */
+/* 发票列表: 「关联对象」仅订单号纯文本, 点击复制 */
 .inv-table .inv-owner-key { cursor:pointer; color:#334155; }
 .inv-table .inv-owner-key:hover { text-decoration:underline; }
+
+/* 发票列表: 发票类型按类型区分样式 */
+.inv-kind { display:inline-flex; align-items:center; gap:3px; padding:2px 7px; border-radius:999px; font-size:0.72rem; font-weight:700; border:1px solid #e2e8f0; background:#f8fafc; color:#475569; white-space:nowrap; }
+.inv-kind .inv-kind-icon { font-size:0.72rem; line-height:1; }
+.inv-kind.purchase { background:#e0f2fe; color:#0369a1; border-color:#7dd3fc; }
+.inv-kind.logistics { background:#ffedd5; color:#c2410c; border-color:#fdba74; }
+.inv-kind.other { background:#fff; color:#64748b; border-style:dashed; border-color:#94a3b8; font-weight:600; }

@@ -2,7 +2,7 @@
 {% block title %}订单素材统一上传{% endblock %}
 
 {% block extra_head %}
-<link rel="stylesheet" href="/static/css/fulfillment.css?v=20261106_fm9">
+<link rel="stylesheet" href="/static/css/fulfillment.css?v=20261227_fm21">
 {% endblock %}
 
 {% block content %}
@@ -150,6 +150,6 @@
   window.FM_CAN_EDIT = {{ 'true' if (current_user and current_user.role == 'admin') or 'fulfillment:edit' in user_perms else 'false' }};
   window.FM_CAN_DELETE = {{ 'true' if (current_user and current_user.role == 'admin') or 'fulfillment:delete' in user_perms else 'false' }};
 </script>
-<script src="/static/js/fulfillment_common.js?v=20261106_fm9"></script>
+<script src="/static/js/fulfillment_common.js?v=20261227_fm21"></script>
 <script src="/static/js/fulfillment_upload.js?v=20261106_fm9"></script>
 {% endblock %}

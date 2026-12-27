@@ -118,7 +118,8 @@ class FulfillmentService:
     @staticmethod
     def sync_from_miaoshou(days: int = 7, order_sn: str = "", pull: bool = False,
                            username: str = "",
-                           progress: Optional[Callable[[str], Any]] = None) -> Dict[str, Any]:
+                           progress: Optional[Callable[[str], Any]] = None,
+                           tag_labels: bool = True) -> Dict[str, Any]:
         """从妙手同步订单/包裹到独立表
 
         pull=True 时先调用现有订单同步服务刷新妙手缓存 (复用原逻辑, 不影响原页面)。
@@ -157,6 +158,13 @@ class FulfillmentService:
                     progress(msg)
                 except Exception:               # noqa: BLE001
                     pass
+
+        # 进度日志缓冲: 事务未提交前不写第二连接(同库写锁会等待 30s), commit 后再输出
+        pending_msgs: List[str] = []
+
+        def flush_pending() -> None:
+            while pending_msgs:
+                emit(pending_msgs.pop(0))
 
         try:
             rows = conn.execute(sql, params).fetchall()
@@ -263,20 +271,29 @@ class FulfillmentService:
                 if conn.total_changes > before:
                     stats["links"] += 1
                 if row_idx == 1 or row_idx % 20 == 0 or row_idx == len(rows):
-                    emit(f"履约落库进度 {row_idx}/{len(rows)}：已处理订单 {len(order_ids_seen)}，"
-                         f"包裹 {stats['packages']}")
+                    pending_msgs.append(
+                        f"履约落库进度 {row_idx}/{len(rows)}：已处理订单 {len(order_ids_seen)}，"
+                        f"包裹 {stats['packages']}")
+                if row_idx % 200 == 0 and row_idx < len(rows):
+                    conn.commit()
+                    flush_pending()
             conn.commit()
+            flush_pending()
         finally:
             conn.close()
         stats["orders"] = len(order_ids_seen)
         # 商品标识自动翻译: 复用订单管理页的大模型识别 (仅处理尚无标识的订单)
-        try:
-            from server.services.order_service import OrderService
-            labeled = OrderService.tag_missing_product_labels()
-            stats["labeled"] = int((labeled or {}).get("tagged") or 0)
-        except Exception as exc:                       # 模型不可用不影响同步结果
+        # 同步链路已在前置 OrderService.sync_orders 中处理过时可传 tag_labels=False 避免二次 LLM 阻塞
+        if tag_labels:
+            try:
+                from server.services.order_service import OrderService
+                labeled = OrderService.tag_missing_product_labels()
+                stats["labeled"] = int((labeled or {}).get("tagged") or 0)
+            except Exception as exc:                   # 模型不可用不影响同步结果
+                stats["labeled"] = 0
+                stats["label_error"] = str(exc)[:200]
+        else:
             stats["labeled"] = 0
-            stats["label_error"] = str(exc)[:200]
         return stats
 
     @staticmethod
@@ -673,6 +690,22 @@ class FulfillmentService:
         return {"id": int(order_id), "other_fee": val}
 
     @staticmethod
+    def update_remark(order_id: int, remark: str = "") -> Dict[str, Any]:
+        """工作台列表内联编辑「备注」(过长时前端省略展示, 浮框看全文)"""
+        val = str(remark or "").strip()[:500]
+        conn = get_db_connection()
+        try:
+            cur = conn.execute(
+                "UPDATE fm_orders SET remark = ?, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = ?", (val, order_id))
+            conn.commit()
+            if not cur.rowcount:
+                raise HTTPException(status_code=404, detail="履约订单不存在")
+        finally:
+            conn.close()
+        return {"id": int(order_id), "remark": val}
+
+    @staticmethod
     def materials_summary(order_ids: List[int] = None,
                           order_sns: List[str] = None) -> Dict[str, Any]:
         """按妙手订单 id / 订单号汇总履约素材数量, 供工作台列表图标展示。
@@ -726,14 +759,17 @@ class FulfillmentService:
                 return f"{base}/{r['tname']}" if r["tname"] else ""
 
             def add_preview(oid, key, r, limit: int = 2):
-                """每单每类最多保留 limit 张快照, 供列表直接展示"""
+                """每单每类最多保留 limit 张快照, 供列表直接展示 (同一文档多路径关联只展示一次)"""
                 bucket = previews.get(oid, {}).setdefault(key, []) if oid in previews else None
                 if bucket is None or len(bucket) >= limit:
+                    return
+                did = int(r["did"])
+                if any(int(p.get("doc_id") or 0) == did for p in bucket):
                     return
                 url = doc_url(r)
                 if not url:
                     return
-                bucket.append({"doc_id": int(r["did"]), "category": key,
+                bucket.append({"doc_id": did, "category": key,
                                "file_name": r["fname"] or "", "url": url})
 
             marks = ",".join("?" * len(fm_ids))
@@ -760,42 +796,37 @@ class FulfillmentService:
             """, fm_ids):
                 bump(r["oid"], r["cat"], r["c"])
             # 发票: 采购单发票 / 货代(物流)发票, 按发票挂靠对象与发票类型区分
+            # 同一张发票可能同时挂在采购单/包裹与订单上 (补录时自动补挂订单),
+            # 按文档 id 去重, 避免同一文件被多条关联路径重复计数
             for r in conn.execute(f"""
-                SELECT poo.order_id oid, i.invoice_kind kind, COUNT(DISTINCT d.id) c
-                FROM fm_invoice_links l
-                JOIN fm_invoices i ON i.id = l.invoice_id
-                JOIN fm_documents d ON d.owner_type = 'invoice' AND d.owner_id = l.invoice_id
-                JOIN fm_purchase_order_orders poo ON poo.purchase_order_id = l.owner_id
-                WHERE l.owner_type = 'purchase_order' AND poo.order_id IN ({marks})
-                GROUP BY poo.order_id, i.invoice_kind
-            """, fm_ids):
-                # 挂在采购单上的发票统一算采购发票 (类型以挂靠对象为准)
-                bump(r["oid"], "invoice_purchase", r["c"])
-            for r in conn.execute(f"""
-                SELECT op.order_id oid, i.invoice_kind kind, COUNT(DISTINCT d.id) c
-                FROM fm_invoice_links l
-                JOIN fm_invoices i ON i.id = l.invoice_id
-                JOIN fm_documents d ON d.owner_type = 'invoice' AND d.owner_id = l.invoice_id
-                JOIN fm_order_packages op ON op.package_id = l.owner_id
-                WHERE l.owner_type = 'package' AND op.order_id IN ({marks})
-                GROUP BY op.order_id, i.invoice_kind
-            """, fm_ids):
-                # 挂在包裹上的发票统一算货代(物流)发票
-                bump(r["oid"], "invoice_forwarder", r["c"])
-            # 发票: 直接挂在订单上的 (追加关联/自动关联 owner_type='order')
-            for r in conn.execute(f"""
-                SELECT l.owner_id oid,
-                       CASE WHEN IFNULL(i.invoice_kind,'') LIKE '%物流%'
-                              OR IFNULL(i.invoice_kind,'') LIKE '%货代%'
-                            THEN 'invoice_forwarder' ELSE 'invoice_purchase' END cat,
-                       COUNT(DISTINCT d.id) c
-                FROM fm_invoice_links l
-                JOIN fm_invoices i ON i.id = l.invoice_id
-                JOIN fm_documents d ON d.owner_type = 'invoice' AND d.owner_id = l.invoice_id
-                                  AND d.category = 'invoice'
-                WHERE l.owner_type = 'order' AND l.owner_id IN ({marks})
-                GROUP BY l.owner_id, cat
-            """, fm_ids):
+                SELECT oid, cat, COUNT(DISTINCT did) c FROM (
+                    SELECT poo.order_id oid, 'invoice_purchase' cat, d.id did
+                    FROM fm_invoice_links l
+                    JOIN fm_documents d ON d.owner_type = 'invoice' AND d.owner_id = l.invoice_id
+                                      AND d.category = 'invoice'
+                    JOIN fm_purchase_order_orders poo ON poo.purchase_order_id = l.owner_id
+                    WHERE l.owner_type = 'purchase_order' AND poo.order_id IN ({marks})
+                    UNION ALL
+                    SELECT op.order_id oid, 'invoice_forwarder' cat, d.id did
+                    FROM fm_invoice_links l
+                    JOIN fm_documents d ON d.owner_type = 'invoice' AND d.owner_id = l.invoice_id
+                                      AND d.category = 'invoice'
+                    JOIN fm_order_packages op ON op.package_id = l.owner_id
+                    WHERE l.owner_type = 'package' AND op.order_id IN ({marks})
+                    UNION ALL
+                    SELECT l.owner_id oid,
+                           CASE WHEN IFNULL(i.invoice_kind,'') LIKE '%物流%'
+                                  OR IFNULL(i.invoice_kind,'') LIKE '%货代%'
+                                THEN 'invoice_forwarder' ELSE 'invoice_purchase' END cat,
+                           d.id did
+                    FROM fm_invoice_links l
+                    JOIN fm_invoices i ON i.id = l.invoice_id
+                    JOIN fm_documents d ON d.owner_type = 'invoice' AND d.owner_id = l.invoice_id
+                                      AND d.category = 'invoice'
+                    WHERE l.owner_type = 'order' AND l.owner_id IN ({marks})
+                )
+                GROUP BY oid, cat
+            """, fm_ids * 3):
                 bump(r["oid"], r["cat"], r["c"])
             # 清关报税
             for r in conn.execute(f"""
