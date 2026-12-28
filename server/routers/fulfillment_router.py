@@ -394,6 +394,32 @@ def save_order_supplement(order_id: int, payload: dict = Body(...),
     return {"code": 0, "msg": "补录信息已保存", "data": data}
 
 
+@router.get("/orders/domestic-tracks/pending",
+            summary="获取需要同步国内轨迹的订单 (有单号且未送达)")
+def list_pending_domestic_tracks(source_ids: str = Query("", max_length=4000,
+                                                         description="逗号分隔妙手订单 id (可选)"),
+                                 limit: int = Query(200, ge=1, le=500),
+                                 user: dict = READ_DEP):
+    ids: List[int] = []
+    for part in str(source_ids or "").split(","):
+        part = part.strip()
+        if part.isdigit():
+            ids.append(int(part))
+    items = FulfillmentService.list_pending_domestic_tracks(ids or None, limit=limit)
+    return {"code": 0, "msg": "success", "data": {"items": items, "total": len(items)}}
+
+
+@router.post("/orders/{order_id}/domestic-track/refresh",
+             summary="同步订单国内物流轨迹 (百度搜索 + 无头浏览器)")
+def refresh_order_domestic_track(order_id: int, user: dict = EDIT_DEP):
+    data = FulfillmentService.refresh_order_domestic_track(order_id)
+    warnings = data.get("warnings") or []
+    msg = "国内轨迹已同步"
+    if warnings:
+        msg += f"（部分单号失败：{warnings[0]}）"
+    return {"code": 0, "msg": msg, "data": data}
+
+
 @router.post("/accounting/feishu-images", summary="给飞书表格补商品图 (按订单号)")
 def accounting_feishu_images(payload: dict = Body(default={}), user: dict = EDIT_DEP):
     from server.services.feishu_sheet_service import FeishuSheetService
@@ -412,6 +438,10 @@ def accounting_delivery_detail_export(month: str = Query("", max_length=7),
                                       cols: Optional[str] = Query(
                                           None, max_length=500,
                                           description="勾选的导出列 key(逗号分隔), 未选列导出后隐藏"),
+                                      sort_by: str = Query("track_time", max_length=20,
+                                                           description="排序字段: track_time / gmt_order"),
+                                      sort_dir: str = Query("asc", max_length=8,
+                                                            description="排序方向: asc / desc"),
                                       user: dict = EDIT_DEP):
     from urllib.parse import quote
 
@@ -419,7 +449,8 @@ def accounting_delivery_detail_export(month: str = Query("", max_length=7),
 
     from server.services.accounting_export_service import AccountingExportService
     try:
-        buf, filename, _ = AccountingExportService.delivery_detail_xlsx(month, cols=cols)
+        buf, filename, _ = AccountingExportService.delivery_detail_xlsx(
+            month, cols=cols, sort_by=sort_by, sort_dir=sort_dir)
     except Exception as exc:      # noqa: BLE001
         raise HTTPException(status_code=400, detail=f"导出失败: {exc}")
     headers = {"Content-Disposition":
@@ -430,10 +461,15 @@ def accounting_delivery_detail_export(month: str = Query("", max_length=7),
 
 
 @router.get("/accounting/delivery-detail", summary="核算明细 (按月份列出当月送达的订单)")
-def accounting_delivery_detail(month: str = Query("", max_length=7), user: dict = EDIT_DEP):
+def accounting_delivery_detail(month: str = Query("", max_length=7),
+                               sort_by: str = Query("track_time", max_length=20,
+                                                    description="排序字段: track_time / gmt_order"),
+                               sort_dir: str = Query("asc", max_length=8,
+                                                     description="排序方向: asc / desc"),
+                               user: dict = EDIT_DEP):
     from server.services.accounting_export_service import AccountingExportService
     try:
-        data = AccountingExportService.delivery_detail(month)
+        data = AccountingExportService.delivery_detail(month, sort_by=sort_by, sort_dir=sort_dir)
     except Exception as exc:      # noqa: BLE001
         raise HTTPException(status_code=400, detail=f"核算明细失败: {exc}")
     return {"code": 0, "msg": "ok", "data": data}

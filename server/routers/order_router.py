@@ -634,6 +634,7 @@ class TrackRefreshSchema(BaseModel):
     ids: List[int] = Field(default_factory=list)
     with_sagawa: bool = Field(True, description="是否同时查询佐川官网轨迹")
     task_id: str = Field("", max_length=64, description="同步任务日志 id (可选)")
+    include_final: bool = Field(False, description="是否同时刷新「派送妥投」订单轨迹 (手动自定义同步用)")
 
 
 @router.post("/{order_id}/mark-delivered", summary="人工标记已送达 (物流未回传时兜底)")
@@ -761,7 +762,8 @@ def refresh_order_tracks(payload: TrackRefreshSchema, user: dict = Depends(get_c
             log(f"③-2 佐川并行启动失败（将在初岛后重试）：{str(exc)[:120]}")
 
     log(f"③ 刷新初岛轨迹：本批 {len(ids) or '兜底'} 单…")
-    data = OrderService.refresh_tracks(ids, on_progress=log)
+    data = OrderService.refresh_tracks(ids, on_progress=log,
+                                       include_final=payload.include_final)
     msg = f"已刷新 {len(data['refreshed'])} 单"
     if data.get("skipped_final"):
         msg += f"（跳过已终态 {data['skipped_final']} 单）"

@@ -7,7 +7,7 @@
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="alternate icon" href="/static/favicon.ico" sizes="16x16 24x24 32x32 48x48 64x64">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-  <link rel="stylesheet" href="/static/css/app.css?v=20261227_accenter">
+  <link rel="stylesheet" href="/static/css/app.css?v=20261227_cnstate">
   {% block extra_head %}{% endblock %}
 </head>
 <body>
@@ -56,13 +56,6 @@
 
       {% if current_user %}
       <div style="display:flex; align-items:center; gap:8px; margin-left:auto;">
-        <!-- 📱 手机版切换入口: UA 被浏览器"桌面版网站"开关伪装时可手动切回手机版 -->
-        <a href="/ui-mode/mobile" class="btn btn-outline btn-sm" style="padding:4px 8px; font-size:0.75rem; background:#fff;" title="切换到手机版界面">📱</a>
-        <!-- 🔴 全局红色告警角标: 货代今日超期 + 店小秘红/超时未发货, 有告警才显示 -->
-        <a href="/alerts" class="alert-bell" id="alertBell" style="display:none;">
-          <span class="alert-bell-icon">🔔</span>
-          <span class="alert-bell-num" id="alertBellNum">0</span>
-        </a>
         <!-- 📅 日本日历快捷弹窗 -->
         <div class="cal-pop-wrap" id="calPopWrap">
           <button type="button" class="cal-pop-btn" id="calPopBtn" title="日本日历">📅</button>

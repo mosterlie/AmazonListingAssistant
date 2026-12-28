@@ -1085,6 +1085,11 @@ def init_db():
         ("other_fee TEXT DEFAULT ''", "other_fee"),
         # 订单备注: 列表内联编辑, 核算明细/导出展示
         ("remark TEXT DEFAULT ''", "remark"),
+        # 国内物流轨迹 (百度搜索无头同步): 最新节点 / 路径 JSON / 同步时间
+        ("domestic_track_desc TEXT DEFAULT ''", "domestic_track_desc"),
+        ("domestic_track_time TEXT DEFAULT ''", "domestic_track_time"),
+        ("domestic_track_details TEXT DEFAULT '[]'", "domestic_track_details"),
+        ("domestic_track_refreshed_at TEXT DEFAULT ''", "domestic_track_refreshed_at"),
     ]:
         if _col_name not in _fm_order_cols:
             cursor.execute(f"ALTER TABLE fm_orders ADD COLUMN {_col_def};")

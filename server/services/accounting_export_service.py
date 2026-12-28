@@ -10,11 +10,14 @@
 import io
 import json
 import os
+import re
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List
 
 from openpyxl import Workbook
+from openpyxl.cell.rich_text import CellRichText, TextBlock
+from openpyxl.cell.text import InlineFont
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -30,6 +33,7 @@ HEADERS = ["下单日期", "图片", "sku", "订单金额", "订单收益",
 
 # 核算明细导出列 (key, 表头) — 顺序即 Excel 列顺序
 DELIVERY_DETAIL_COLUMNS = [
+    ("seq", "序号"),
     ("order_sn", "amazon订单号"),
     ("pic", "商品图"),
     ("label", "商品标识"),
@@ -40,7 +44,7 @@ DELIVERY_DETAIL_COLUMNS = [
     ("tracking_no", "运单号"),
     ("track_status", "运单状态"),
     ("track_desc", "最新轨迹"),
-    ("track_time", "更新时间"),
+    ("track_time", "配达时间"),
     ("tax", "税费(JPY)"),
     ("commission", "佣金(JPY)"),
     ("points", "积分(JPY)"),
@@ -49,8 +53,8 @@ DELIVERY_DETAIL_COLUMNS = [
     ("purchase_price", "采购价(CNY)"),
     ("bill_freight", "运费(CNY)"),
     ("other_fee", "其他扣费(CNY)"),
-    ("remark", "备注"),
     ("invoice", "发票附件"),
+    ("remark", "备注"),
 ]
 # 默认不勾选的导出列 (导出后隐藏该列, 数据仍保留在 Excel 中)
 DEFAULT_HIDDEN_COLS = ("sku", "order_status", "tracking_no", "track_status",
@@ -69,6 +73,25 @@ def _num(v: Any) -> float:
 def _round2(v: float) -> float:
     """四舍五入(非银行家舍入)到两位小数"""
     return float(Decimal(str(v)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+_HEADER_CURRENCY_RE = re.compile(r"(\(JPY\)|\(CNY\))")
+
+
+def _rich_header(text: str) -> CellRichText:
+    """导出表头富文本: 仅括号中的 (JPY)/(CNY) 用橙色, 其余文字(含合计金额)黑色"""
+    blocks = []
+    for part in _HEADER_CURRENCY_RE.split(str(text or "")):
+        if not part:
+            continue
+        if part == "(JPY)":
+            color = "FFFF0000"
+        elif part == "(CNY)":
+            color = "FFB45309"
+        else:
+            color = "FF000000"
+        blocks.append(TextBlock(InlineFont(rFont="Calibri", sz=11, b=True, color=color), part))
+    return CellRichText(*blocks)
 
 
 _IMG_CACHE: Dict[str, bytes] = {}
@@ -193,21 +216,29 @@ class AccountingExportService:
         return out
 
     @staticmethod
-    def delivery_detail(month: str = "") -> Dict[str, Any]:
+    def delivery_detail(month: str = "", sort_by: str = "track_time",
+                        sort_dir: str = "asc") -> Dict[str, Any]:
         """核算明细: 按月份列出「当月送达」的订单
 
         送达判定: 运单状态 = 派送妥投 (配達完了 track_time) 或 标记送达 (登记的送达日期 track_time),
         月份取 track_time 的 YYYY-MM。
-        字段: amazon 订单号/商品图/商品标识/SKU/订单金额/下单时间/订单状态/运单号/运单状态/
-              最新轨迹/更新时间/收益/采购价/运费/其他扣费/税费/佣金/积分
+        默认按配达时间由小到大排序; 支持按 track_time / gmt_order 升序或降序。
+        字段: 序号/amazon 订单号/商品图/商品标识/SKU/订单金额/下单时间/订单状态/运单号/运单状态/
+              最新轨迹/配达时间/收益/采购价/运费/其他扣费/税费/佣金/积分
         (税费/佣金/积分/订单收益JPY 按日元原值展示; 额外一列订单收益(CNY)=日元÷24)
         """
         month = (month or datetime.now().strftime("%Y-%m")).strip()[:7]
+        sort_key = str(sort_by or "track_time").strip().lower()
+        if sort_key not in ("track_time", "gmt_order"):
+            sort_key = "track_time"
+        sort_direction = "DESC" if str(sort_dir or "").strip().lower() in ("desc", "descending") else "ASC"
+        sort_col = "IFNULL(m.track_time, '')" if sort_key == "track_time" else "IFNULL(o.gmt_order, '')"
+        order_sql = f"ORDER BY {sort_col} {sort_direction}, o.id ASC"
         conn = get_db_connection()
         try:
             rows = conn.execute(
-                """
-                SELECT o.id AS fm_order_id, o.order_sn, o.gmt_order, o.order_status_text, o.order_amount,
+                f"""
+                SELECT o.id AS fm_order_id, o.source_row_id, o.order_sn, o.gmt_order, o.order_status_text, o.order_amount,
                        o.mail_profit, o.purchase_price, o.bill_freight,
                        IFNULL(o.other_fee, '') AS other_fee,
                        IFNULL(o.remark, '') AS remark,
@@ -223,7 +254,7 @@ class AccountingExportService:
                 WHERE IFNULL(m.track_status_name, '') IN ('派送妥投', '标记送达')
                   AND substr(IFNULL(m.track_time, ''), 1, 7) = ?
                   AND IFNULL(o.order_status, '') NOT IN ('cancelled', 'closed', 'returned', 'refunded')
-                ORDER BY o.gmt_order DESC, m.track_time DESC, o.id DESC
+                {order_sql}
                 """, (month,)).fetchall()
         finally:
             conn.close()
@@ -264,7 +295,9 @@ class AccountingExportService:
                 # 回退: 库内已有 product_label
                 label_zh = title[:20]
             out.append({
+                "seq": len(out) + 1,
                 "order_id": int(r["fm_order_id"] or 0),
+                "source_row_id": int(r["source_row_id"] or 0),
                 "order_sn": sn,
                 "pic": pic,
                 "label_zh": label_zh,
@@ -290,6 +323,22 @@ class AccountingExportService:
                 "points": r["points"] or 0,
             })
 
+        # 采购发票等履约素材预览: 与订单管理列表同源 (fm_docs / fm_doc_previews)
+        try:
+            from server.services.fulfillment_service import FulfillmentService
+            mats = FulfillmentService.materials_summary(
+                [x["source_row_id"] for x in out if x.get("source_row_id")],
+                [x["order_sn"] for x in out if x.get("order_sn")])
+            for x in out:
+                src = int(x.get("source_row_id") or 0)
+                info = mats.get(str(src)) or mats.get("sn:" + (x.get("order_sn") or "")) or {}
+                x["fm_docs"] = info.get("counts") or {}
+                x["fm_doc_previews"] = info.get("previews") or {}
+        except Exception:
+            for x in out:
+                x["fm_docs"] = {}
+                x["fm_doc_previews"] = {}
+
         totals = {
             "count": len(out),
             "order_amount": _round2(sum(x["order_amount"] for x in out)),
@@ -303,7 +352,8 @@ class AccountingExportService:
         }
         totals["profit"] = _round2(
             totals["income"] - totals["purchase_price"] - totals["bill_freight"] - totals["other_fee"])
-        return {"month": month, "count": len(out), "totals": totals, "rows": out}
+        return {"month": month, "count": len(out), "totals": totals, "rows": out,
+                "sort_by": sort_key, "sort_dir": sort_direction.lower()}
 
     @staticmethod
     def _resolve_selected_columns(cols: Any) -> List[str]:
@@ -319,10 +369,11 @@ class AccountingExportService:
         return [k for k in all_keys if k in wanted]
 
     @staticmethod
-    def delivery_detail_xlsx(month: str = "", cols: Any = None) -> tuple:
-        """核算明细导出 Excel (当月送达订单, 含商品缩略图/备注/标题格内合计/列隐藏)"""
+    def delivery_detail_xlsx(month: str = "", cols: Any = None,
+                             sort_by: str = "track_time", sort_dir: str = "asc") -> tuple:
+        """核算明细导出 Excel (当月送达订单, 含序号/商品缩略图/备注/标题格内合计/列隐藏)"""
         month = (month or datetime.now().strftime("%Y-%m")).strip()[:7]
-        data = AccountingExportService.delivery_detail(month)
+        data = AccountingExportService.delivery_detail(month, sort_by=sort_by, sort_dir=sort_dir)
         rows = data["rows"]
         totals = data.get("totals") or {}
         keys = [k for k, _ in DELIVERY_DETAIL_COLUMNS]
@@ -345,10 +396,10 @@ class AccountingExportService:
         bold = Font(bold=True)
         head_fill = PatternFill("solid", fgColor="DDEBF7")
         center = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        ws.append(headers)
         head_center = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        for c in range(1, len(headers) + 1):
+        for c, title in enumerate(headers, 1):
             cell = ws.cell(row=1, column=c)
+            cell.value = _rich_header(title) if ("(JPY)" in title or "(CNY)" in title) else title
             cell.font = bold
             cell.fill = head_fill
             cell.alignment = head_center
@@ -357,6 +408,7 @@ class AccountingExportService:
         for idx, r in enumerate(rows, start=2):
             label = r.get("label_zh") or r.get("label_en") or ""
             values = {
+                "seq": r.get("seq", idx - 1),
                 "order_sn": r["order_sn"], "pic": "", "label": label, "sku": r["sku"],
                 "order_amount": r["order_amount"], "gmt_order": r["gmt_order"],
                 "order_status": r["order_status_text"], "tracking_no": r["tracking_no"],
@@ -369,25 +421,19 @@ class AccountingExportService:
             ws.append([values.get(k, "") for k in keys])
             ws.row_dimensions[idx].height = 36
             # 商品图列: 预留下居中样式, 图片稍后以 WPS「嵌入单元格图片」写入 (DISPIMG)
-            ws.cell(row=idx, column=2).alignment = center
+            ws.cell(row=idx, column=3).alignment = center
 
         # 样式: 全部居中; 数值两位小数
-        money_cols = (5, 12, 13, 15, 16, 17, 18, 19)
+        money_cols = (6, 13, 14, 16, 17, 18, 19, 20)
         for row in ws.iter_rows(min_row=2, max_row=ws.max_row):
             for cell in row:
                 cell.alignment = Alignment(horizontal="center", vertical="center",
-                                           wrap_text=cell.column == 4)
+                                           wrap_text=cell.column == 5)
                 if cell.column in money_cols and isinstance(cell.value, (int, float)):
                     cell.number_format = "#,##0.00"
         for c in range(1, len(headers) + 1):
             ws.cell(row=1, column=c).alignment = head_center
-        # 表头颜色: 仅带 (JPY)/(CNY) 的币种列橙色, 其余黑色
-        currency_font = Font(bold=True, color="B45309")
-        black_font = Font(bold=True, color="000000")
-        for c, title in enumerate(headers, 1):
-            is_currency = "(JPY)" in title or "(CNY)" in title
-            ws.cell(row=1, column=c).font = currency_font if is_currency else black_font
-        widths = [24, 9, 16, 26, 17, 18, 10, 18, 10, 18, 20, 11, 11, 10, 17, 14, 14, 14, 15, 24, 14]
+        widths = [6, 24, 9, 16, 26, 17, 18, 10, 18, 10, 18, 20, 11, 11, 10, 17, 14, 14, 14, 15, 14, 24]
         for i, w in enumerate(widths, 1):
             ws.column_dimensions[get_column_letter(i)].width = w
         # 未勾选的导出列: 隐藏列 (数据仍保留在单元格中)
@@ -411,7 +457,7 @@ class AccountingExportService:
                     fetched = list(pool.map(AccountingExportService._fetch_pic_raw, urls))
                 for (idx, _u), (b, ext) in zip(pics, fetched):
                     if b:
-                        cell_images.append((f"B{idx}", b, ext))
+                        cell_images.append((f"C{idx}", b, ext))
             except Exception:
                 cell_images = []
         if cell_images:

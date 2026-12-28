@@ -508,7 +508,8 @@ class FulfillmentService:
             o["package_status_text"] = first.get("package_status_text", "")
             o["app_package_no"] = first.get("app_package_no", "")
             o["gmt_delivery"] = first.get("gmt_delivery", "")
-            o["track_refreshed_at"] = o.get("sync_time", "")
+            # 更新时间只取国际轨迹实际刷新时间, 不再用订单同步时间/国内轨迹同步时间兜底
+            o["track_refreshed_at"] = ms_refreshed
             # 合单标记
             tail = (o.get("tracking_no") or "").strip()
             others = [g["order_sn"] for g in tail_map.get(tail, [])
@@ -535,6 +536,10 @@ class FulfillmentService:
             o["purchase_date"] = o.get("purchase_date") or ""
             o["domestic_package_count"] = int(o.get("domestic_package_count") or 0)
             o["domestic_tracking_no"] = o.get("domestic_tracking_no") or ""
+            o["domestic_track_desc"] = o.get("domestic_track_desc") or ""
+            o["domestic_track_time"] = o.get("domestic_track_time") or ""
+            o["domestic_track_refreshed_at"] = o.get("domestic_track_refreshed_at") or ""
+            o["domestic_track_details"] = _safe_json(o.get("domestic_track_details"), [])
             # 原始报文: 复制整行取收货人/备注, 保证不依赖订单模块
             o["raw"] = _safe_json(o.get("raw_json"), {})
 
@@ -640,6 +645,107 @@ class FulfillmentService:
         finally:
             conn.close()
         return FulfillmentService.get_order_supplement(order_id)
+
+    @staticmethod
+    def list_pending_domestic_tracks(source_ids: Optional[List[int]] = None,
+                                     limit: int = 200) -> List[Dict[str, Any]]:
+        """列出需要同步国内轨迹的订单: 有国内单号且当前国内轨迹未送达 (已送达跳过)"""
+        from server.services.domestic_track_service import is_cn_track_delivered
+
+        placeholders = ("''", "'待补录'", "'待补充'", "'待定'", "'待填'", "'暂无'", "'无'")
+        where = [f"IFNULL(domestic_tracking_no, '') NOT IN ({', '.join(placeholders)})"]
+        params: List[Any] = []
+        ids = [int(x) for x in (source_ids or []) if int(x or 0) > 0]
+        if ids:
+            marks = ",".join("?" * len(ids))
+            where.append(f"source_row_id IN ({marks})")
+            params.extend(ids)
+        conn = get_db_connection()
+        try:
+            rows = conn.execute(
+                f"SELECT id, order_sn, source_row_id, domestic_tracking_no, domestic_track_desc, "
+                f"domestic_track_time, domestic_track_refreshed_at FROM fm_orders "
+                f"WHERE {' AND '.join(where)} ORDER BY id DESC",
+                params).fetchall()
+        finally:
+            conn.close()
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            desc = str(r["domestic_track_desc"] or "").strip()
+            if desc and is_cn_track_delivered(desc):
+                continue      # 已送达不需要再同步
+            out.append(dict(r))
+            if len(out) >= max(1, min(int(limit or 200), 500)):
+                break
+        return out
+
+    @staticmethod
+    def refresh_order_domestic_track(order_id: int) -> Dict[str, Any]:
+        """同步国内物流轨迹: 用 Playwright 无头浏览器查百度单号轨迹并落库"""
+        conn = get_db_connection()
+        try:
+            row = conn.execute(
+                "SELECT id, order_sn, domestic_tracking_no, domestic_track_desc, "
+                "domestic_track_time, domestic_track_details, domestic_track_refreshed_at "
+                "FROM fm_orders WHERE id = ?",
+                (int(order_id),)).fetchone()
+        finally:
+            conn.close()
+        if not row:
+            raise HTTPException(status_code=404, detail="履约订单不存在")
+        raw_no = str(row["domestic_tracking_no"] or "").strip()
+        if not raw_no or raw_no in ("待补录", "待补充", "待定", "待填", "暂无", "无"):
+            raise HTTPException(status_code=400, detail="该订单未填写国内单号，请先补录")
+
+        from server.services.domestic_track_service import fetch_domestic_track
+        try:
+            result = fetch_domestic_track(raw_no)
+        except Exception as exc:  # noqa: BLE001
+            # 百度风控/网络失败时: 已有历史轨迹则保留并返回, 不把已有数据清空也不直接报错
+            cached_desc = str(row["domestic_track_desc"] or "").strip()
+            cached_details = _safe_json(row["domestic_track_details"], [])
+            if cached_desc and cached_details:
+                return {
+                    "order_id": int(order_id),
+                    "tracking_no": raw_no,
+                    "carrier": "",
+                    "domestic_track_desc": cached_desc,
+                    "domestic_track_time": str(row["domestic_track_time"] or ""),
+                    "domestic_track_details": cached_details,
+                    "domestic_track_refreshed_at": str(row["domestic_track_refreshed_at"] or ""),
+                    "warnings": [f"远程同步失败，已保留上次同步结果：{exc}"],
+                    "cached": True,
+                }
+            if isinstance(exc, ValueError):
+                raise HTTPException(status_code=400, detail=str(exc))
+            raise HTTPException(status_code=502, detail=f"国内轨迹同步失败: {exc}")
+
+        details = result.get("details") or []
+        conn = get_db_connection()
+        try:
+            cur = conn.execute(
+                """UPDATE fm_orders SET domestic_track_desc = ?, domestic_track_time = ?,
+                       domestic_track_details = ?, domestic_track_refreshed_at = ?,
+                       updated_at = CURRENT_TIMESTAMP
+                   WHERE id = ?""",
+                (result.get("latest_desc") or "", result.get("latest_time") or "",
+                 json.dumps(details, ensure_ascii=False),
+                 result.get("refreshed_at") or "", int(order_id)))
+            conn.commit()
+            if not cur.rowcount:
+                raise HTTPException(status_code=404, detail="履约订单不存在")
+        finally:
+            conn.close()
+        return {
+            "order_id": int(order_id),
+            "tracking_no": raw_no,
+            "carrier": result.get("carrier") or "",
+            "domestic_track_desc": result.get("latest_desc") or "",
+            "domestic_track_time": result.get("latest_time") or "",
+            "domestic_track_details": details,
+            "domestic_track_refreshed_at": result.get("refreshed_at") or "",
+            "warnings": result.get("warnings") or [],
+        }
 
     @staticmethod
     def update_purchase_price(order_id: int, purchase_price: str = "") -> Dict[str, Any]:
@@ -1053,6 +1159,10 @@ class FulfillmentService:
                 raise HTTPException(status_code=404, detail="订单不存在")
             order = dict(row)
             order["items"] = _safe_json(order.get("items_json"), [])
+            order["domestic_track_desc"] = order.get("domestic_track_desc") or ""
+            order["domestic_track_time"] = order.get("domestic_track_time") or ""
+            order["domestic_track_refreshed_at"] = order.get("domestic_track_refreshed_at") or ""
+            order["domestic_track_details"] = _safe_json(order.get("domestic_track_details"), [])
             # 中文商品标识: 与列表保持一致, 复用订单管理页大模型识别结果
             src_id = int(order.get("source_row_id") or 0)
             order_sn_val = order.get("order_sn") or ""

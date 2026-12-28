@@ -816,52 +816,32 @@ function copyTrackingNo(no) {
   copyTextValue(no, "运单号");
 }
 
-/* ── 国内快递识别: 单号前缀/公司名 → 快递100 轨迹查询链接 ── */
+/* ── 国内快递识别: 单号前缀/公司名 → 百度搜索单号查轨迹 ── */
+const baiduTrackUrl = n => `https://www.baidu.com/s?wd=${encodeURIComponent(n)}`;
 const CN_CARRIERS = [
-  { code: "yuantong", name: "圆通速递", test: n => /^YT\d{10,}$/i.test(n),
-    url: n => "https://www.yto.net.cn/ytoExpress/waybill/waybillDetail"
-      + `?mailNo=${encodeURIComponent(n)}` },
-  { code: "jtexpress", name: "极兔速递", test: n => /^JT\d{10,}$/i.test(n),
-    url: n => `https://www.jtexpress.cn/service.html?indexIpt=${encodeURIComponent(n)}` },
-  { code: "shunfeng", name: "顺丰速运", test: n => /^SF\d{10,}$/i.test(n),
-    url: n => "https://www.sf-express.com/chn/sc/waybill/waybill-detail/"
-      + encodeURIComponent(n) },
-  // 以下为「能识别出公司即可」, 统一跳官网首页 (官网不支持 URL 带单号, 单号已复制到剪贴板)
-  { code: "debangwuliu", name: "德邦快递", test: n => /^(DPK|DOP)/i.test(n),
-    url: () => "https://www.deppon.com/" },
-  { code: "jd", name: "京东物流", test: n => /^(JD|JDV|JDX)\d+/i.test(n),
-    url: () => "https://www.jdl.com/" },
+  { code: "yuantong", name: "圆通速递", test: n => /^YT\d{10,}$/i.test(n) },
+  { code: "jtexpress", name: "极兔速递", test: n => /^JT\d{10,}$/i.test(n) },
+  { code: "shunfeng", name: "顺丰速运", test: n => /^SF\d{10,}$/i.test(n) },
+  { code: "debangwuliu", name: "德邦快递", test: n => /^(DPK|DOP)/i.test(n) },
+  { code: "jd", name: "京东物流", test: n => /^(JD|JDV|JDX)\d+/i.test(n) },
   // 中国邮政: 国际/EMS 单号 AA123456789CN; 国内邮政快递包裹 96/98 开头 13 位纯数字 (如 9823963396343)
   { code: "youzhengguonei", name: "中国邮政",
-    test: n => /^[A-Z]{2}\d{9}CN$/i.test(n) || /^(96|98)\d{11}$/.test(n),
-    url: () => "https://www.ems.com.cn/" },
-  { code: "baishiwuliu", name: "百世快递", test: n => /^(HTKY|BSHT)/i.test(n),
-    url: () => "https://www.800bestex.com/" },
-  { code: "youshuwuliu", name: "优速快递", test: n => /^UC\d+/i.test(n),
-    url: () => "https://www.uc56.com/" },
-  { code: "tiantian", name: "天天快递", test: n => /^TT\d+/i.test(n),
-    url: () => "https://www.ttkdex.com/" },
-  { code: "kuayue", name: "跨越速运", test: n => /^KYE/i.test(n),
-    url: () => "https://www.ky-express.com/" },
-  { code: "anne", name: "安能物流", test: n => /^ANE/i.test(n),
-    url: () => "https://www.ane56.com/" },
-  { code: "zhaijisong", name: "宅急送", test: n => /^ZJS/i.test(n),
-    url: () => "https://www.zjs.com.cn/" },
+    test: n => /^[A-Z]{2}\d{9}CN$/i.test(n) || /^(96|98)\d{11}$/.test(n) },
+  { code: "baishiwuliu", name: "百世快递", test: n => /^(HTKY|BSHT)/i.test(n) },
+  { code: "youshuwuliu", name: "优速快递", test: n => /^UC\d+/i.test(n) },
+  { code: "tiantian", name: "天天快递", test: n => /^TT\d+/i.test(n) },
+  { code: "kuayue", name: "跨越速运", test: n => /^KYE/i.test(n) },
+  { code: "anne", name: "安能物流", test: n => /^ANE/i.test(n) },
+  { code: "zhaijisong", name: "宅急送", test: n => /^ZJS/i.test(n) },
   // 申通: 773 开头的 15 位数字, 必须排在纯数字规则之前
-  { code: "shentong", name: "申通快递", test: n => /^77[3-9]\d{12}$/.test(n),
-    url: n => `https://www.sto.cn/pc/service-page/iframe_2_21_${encodeURIComponent(n)}` },
-  { code: "yunda", name: "韵达速递", test: n => /^(31|43|45|46|50)\d{11,}$/.test(n),
-    url: n => "https://web.yundaex.com/infoInquiry?nav_id=262&cid=0"
-      + `&homeWaybill=${encodeURIComponent(n)}` },
-  { code: "zhongtong", name: "中通快递", test: n => /^(7[3-9]|68)\d{9,12}$/.test(n),
-    url: n => `https://www.zto.com/check/detail?waybills=${encodeURIComponent(n)}` },
-  // 兜底: 纯数字但前缀无法区分(中通/申通/韵达重叠) → 17TRACK 自动识别承运商
-  { code: "", name: "自动识别", test: n => /^\d{10,16}$/.test(n),
-    url: n => `https://t.17track.net/zh-cn#nums=${encodeURIComponent(n)}` },
+  { code: "shentong", name: "申通快递", test: n => /^77[3-9]\d{12}$/.test(n) },
+  { code: "yunda", name: "韵达速递", test: n => /^(31|43|45|46|50)\d{11,}$/.test(n) },
+  { code: "zhongtong", name: "中通快递", test: n => /^(7[3-9]|68)\d{9,12}$/.test(n) },
+  // 兜底: 纯数字但前缀无法区分(中通/申通/韵达重叠) → 百度搜索单号自动识别承运商
+  { code: "", name: "自动识别", test: n => /^\d{10,16}$/.test(n) },
 ];
 
-/* 返回 {code, name, url}: 按单号前缀识别快递公司, 直接拼出该官网的查询详情页
-   (点击即跳转, 无需再粘贴单号) */
+/* 返回 {code, name, url}: 按单号前缀识别快递公司, 统一跳百度搜索单号查轨迹 */
 function resolveCnCarrier(no, company) {
   const s = String(no || "").trim();
   const cp = String(company || "").trim();
@@ -870,12 +850,9 @@ function resolveCnCarrier(no, company) {
     : null;
   const hit = byName || CN_CARRIERS.find(c => c.test(s));
   if (!hit) {
-    return {
-      code: "", name: "快递查询",
-      url: `https://www.zto.com/check/detail?waybills=${encodeURIComponent(s)}`,
-    };
+    return { code: "", name: "快递查询", url: baiduTrackUrl(s) };
   }
-  return { code: hit.code, name: hit.name, url: hit.url(s) };
+  return { code: hit.code, name: hit.name, url: baiduTrackUrl(s) };
 }
 
 /* 国内单号 + 查询按钮 (按钮上直接显示快递公司简称, 不使用悬停提示) */
@@ -991,10 +968,43 @@ function trackSummaryCell(o) {
   return `<div class="track-summary${stale ? " stale" : ""}"${oid ? ` onclick="openOrderTrack(${oid}, '${pdate}', '${escapeHtml(String(o.tracking_no || ""))}')"` : ""}
       ${tip ? `title="${escapeHtml(tip)}"` : ""}>
     ${stale ? `<span class="stale-badge" title="${escapeHtml(tip)}">停${staleDays}天</span>` : ""}
-    <div style="font-size:0.76rem; color:#334155; line-height:1.4; white-space:nowrap; overflow:hidden;
-      text-overflow:ellipsis;">${escapeHtml(desc || "—")}</div>
+    <div class="track-intl-desc" style="font-size:0.76rem; color:#334155; line-height:1.4; white-space:nowrap;
+      overflow:hidden; text-overflow:ellipsis;">${escapeHtml(desc || "—")}</div>
     ${time ? `<div style="font-size:0.68rem; color:#94a3b8; margin-top:2px;">🕐 ${escapeHtml(time)}</div>` : ""}
   </div>`;
+}
+
+/* 国内轨迹送达判定: 命中「已签收/已送达/他人代收/已由某人收取」等且不含未完成语义 */
+function isCnTrackDelivered(desc) {
+  const s = String(desc || "");
+  if (/未签收|待签收|待代收|待送达|预计送达|将送达|派送中|运输中/.test(s)) return false;
+  return /已签收|签收成功|签收人|已送达|已投递|投递成功|本人签收|代签收|代收|已由.{0,40}收取|已收取|已妥投|妥投|delivered/i.test(s);
+}
+
+/* 国内轨迹单元格: 独立列展示, 与最新轨迹(国际)分开 */
+function domesticTrackSummaryCell(o) {
+  const cnDesc = decodeEntities(String(o.domestic_track_desc || "").trim());
+  const cnTime = String(o.domestic_track_time || "").trim();
+  const cnNo = String(o.domestic_tracking_no || "").trim();
+  const rowId = Number(o.fm_order_id || o.id || 0);
+  if (cnDesc) {
+    const done = isCnTrackDelivered(cnDesc);
+    return `<div class="cn-track${done ? "" : " undelivered"}"${rowId
+        ? ` onclick="openDomesticTrackModal(${rowId})"` : ""}
+        title="国内轨迹：${escapeHtml(cnDesc)}（点击查看完整路径）">
+        <div class="cn-track-desc" style="font-size:0.76rem; color:#0f172a; line-height:1.4; white-space:nowrap;
+          overflow:hidden; text-overflow:ellipsis;">${
+            done ? `<span class="cn-delivered-badge">已送达</span>`
+                 : `<span class="cn-undelivered-badge">未送达</span>`}${escapeHtml(cnDesc)}</div>
+        ${cnTime ? `<div style="font-size:0.68rem; color:#0f172a; margin-top:2px;">🕐 ${escapeHtml(cnTime)}</div>` : ""}
+      </div>`;
+  }
+  if (cnNo) {
+    return `<div class="cn-track cn-track-idle" title="点击操作列「同步国内轨迹」按钮，用无头浏览器查询百度轨迹">
+        <div style="font-size:0.72rem; color:#0f172a; line-height:1.4;">未同步</div>
+      </div>`;
+  }
+  return `<span style="color:#cbd5e1;">—</span>`;
 }
 
 /* 轨迹概览节点: 采购 → 快件电子信息已经收到 → 作业中心(无则第二个节点) → 最新轨迹 */
@@ -1134,14 +1144,24 @@ function patchTrackRow(orderId, d) {
     if (!stillPending) unreg.remove();
   }
   const desc = tr.querySelector(".js-track-desc");
-  if (desc) desc.innerHTML = trackSummaryCell({
-    id: FM_VARIANT ? 0 : orderId,
-    src_id: FM_VARIANT ? orderId : 0,
-    purchase_date: tr.dataset.purchase || "",
-    track_desc: d.last_track_desc, track_time: d.last_track_time,
-    // 必须带上最新运单状态, 否则「标记送达/派送妥投」判定失效, 停 N 天标签会重新冒出来
-    track_status_name: d.track_status_name,
-  });
+  if (desc) {
+    const current = (orderState.rows || []).find(r =>
+      Number(r.id) === Number(orderId) || Number(r.src_id) === Number(orderId)) || null;
+    if (current) {
+      current.track_desc = d.last_track_desc || "";
+      current.track_time = d.last_track_time || "";
+      current.track_status_name = d.track_status_name || "";
+    }
+    desc.innerHTML = trackSummaryCell(Object.assign({
+      id: FM_VARIANT ? 0 : orderId,
+      src_id: FM_VARIANT ? orderId : 0,
+      purchase_date: tr.dataset.purchase || "",
+    }, current || {}, {
+      track_desc: d.last_track_desc, track_time: d.last_track_time,
+      // 必须带上最新运单状态, 否则「标记送达/派送妥投」判定失效, 停 N 天标签会重新冒出来
+      track_status_name: d.track_status_name,
+    }));
+  }
   const at = tr.querySelector(".js-track-at");
   if (at) at.innerText = (d.track_refreshed_at || "").slice(0, 16) || "—";
 }
@@ -1300,6 +1320,193 @@ function jumpOrderTrack() {
   window.open("https://t.17track.net/zh-cn#nums=" + encodeURIComponent(no), "_blank");
 }
 
+/* ───────── 国内物流轨迹: 百度无头同步 + 轨迹路径弹窗 ───────── */
+const domesticTrackState = { orderId: 0, data: null };
+const CN_TRACK_BUSY = {};
+
+function findOrderRowById(orderId) {
+  const id = Number(orderId) || 0;
+  if (!id) return null;
+  return (orderState.rows || []).find(r =>
+    Number(r.id) === id || Number(r.fm_order_id) === id) || null;
+}
+
+function domesticTrackCellNo(o) {
+  return String((o && o.domestic_tracking_no) || "").trim();
+}
+
+async function syncDomesticTrack(orderId, btn) {
+  const oid = Number(orderId) || 0;
+  if (!oid || CN_TRACK_BUSY[oid]) return;
+  const row = findOrderRowById(oid);
+  const rawNo = domesticTrackCellNo(row);
+  if (!rawNo || ["待补录", "待补充", "待定", "待填", "暂无", "无"].includes(rawNo)) {
+    showToast("该订单未填写国内单号，请先补录", "error");
+    return;
+  }
+  CN_TRACK_BUSY[oid] = true;
+  const oldOpacity = btn ? btn.style.opacity : "";
+  if (btn) { btn.disabled = true; btn.style.opacity = "0.45"; btn.style.cursor = "wait"; }
+  showToast("正在用无头浏览器同步国内轨迹，请稍候…", "success");
+  try {
+    const res = await orderApi(`/api/fulfillment/orders/${oid}/domestic-track/refresh`, {
+      method: "POST", body: "{}",
+    });
+    const d = res.data || {};
+    const details = Array.isArray(d.domestic_track_details) ? d.domestic_track_details : [];
+    if (row) {
+      row.domestic_track_desc = d.domestic_track_desc || "";
+      row.domestic_track_time = d.domestic_track_time || "";
+      row.domestic_track_details = details;
+      row.domestic_track_refreshed_at = d.domestic_track_refreshed_at || "";
+      row.domestic_track_carrier = d.carrier || "";
+      row.domestic_track_warnings = Array.isArray(d.warnings) ? d.warnings : [];
+    }
+    const tr = document.querySelector(`#orderTableBody tr[data-oid="${oid}"]`);
+    if (tr && row) {
+      const cell = tr.querySelector(".js-track-cn");
+      if (cell) cell.innerHTML = domesticTrackSummaryCell(row);
+    }
+    showToast(d.cached
+      ? `国内轨迹远程刷新受限，已展示上次同步结果${details.length ? `（${details.length} 个节点）` : ""}`
+      : `国内轨迹已同步${details.length ? `（${details.length} 个节点）` : ""}`,
+      d.cached ? "error" : "success");
+    openDomesticTrackModal(oid, row || {
+      id: oid,
+      domestic_tracking_no: d.tracking_no || rawNo,
+      domestic_track_desc: d.domestic_track_desc || "",
+      domestic_track_time: d.domestic_track_time || "",
+      domestic_track_details: details,
+      domestic_track_refreshed_at: d.domestic_track_refreshed_at || "",
+      domestic_track_carrier: d.carrier || "",
+      domestic_track_warnings: Array.isArray(d.warnings) ? d.warnings : [],
+    });
+  } catch (e) {
+    if (e.message !== "未登录") showToast("国内轨迹同步失败：" + (e.message || "未知错误"), "error");
+  } finally {
+    CN_TRACK_BUSY[oid] = false;
+    if (btn) { btn.disabled = false; btn.style.opacity = oldOpacity; btn.style.cursor = ""; }
+  }
+}
+
+function openDomesticTrackModal(orderId, data) {
+  const oid = Number(orderId) || 0;
+  const row = data || findOrderRowById(oid);
+  if (!row) { showToast("订单数据已刷新，请重试", "error"); return; }
+  let details = row.domestic_track_details;
+  if (typeof details === "string") {
+    try { details = JSON.parse(details || "[]"); } catch (e) { details = []; }
+  }
+  if (!Array.isArray(details)) details = [];
+  const no = domesticTrackCellNo(row);
+  const desc = decodeEntities(String(row.domestic_track_desc || "").trim());
+  const time = String(row.domestic_track_time || "").trim();
+  const refreshed = String(row.domestic_track_refreshed_at || "").trim();
+  let carrier = String(row.domestic_track_carrier || "").trim();
+  if (!carrier && no) {
+    try { carrier = resolveCnCarrier(no).name || ""; } catch (e) { carrier = ""; }
+  }
+  const warnings = Array.isArray(row.domestic_track_warnings) ? row.domestic_track_warnings : [];
+
+  domesticTrackState.orderId = oid;
+  domesticTrackState.data = { no, desc, time, refreshed, details, carrier };
+
+  let modal = document.getElementById("domesticTrackModal");
+  if (!modal) {
+    modal = document.createElement("div");
+    modal.id = "domesticTrackModal";
+    modal.className = "custom-modal";
+    modal.innerHTML = `
+      <div class="custom-modal-backdrop"></div>
+      <div class="custom-modal-dialog" style="max-width:660px; max-height:86vh; display:flex; flex-direction:column;">
+        <div class="custom-modal-header">
+          <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+            <span style="font-size:1.3rem;">🚚</span>
+            <div style="min-width:0;">
+              <h3 style="margin:0; font-size:1.02rem; color:#0f172a; font-weight:700;">国内物流轨迹</h3>
+              <div style="font-size:0.74rem; color:var(--text-muted); margin-top:2px; word-break:break-all;"
+                id="domesticTrackSub">—</div>
+            </div>
+          </div>
+          <button class="custom-modal-close" type="button" onclick="closeDomesticTrackModal()">✕</button>
+        </div>
+        <div class="custom-modal-body" id="domesticTrackBody" style="padding:12px 18px 14px !important;"></div>
+        <div class="custom-modal-footer">
+          <button type="button" class="btn btn-outline" onclick="copyDomesticTrack()">📋 复制轨迹</button>
+          <button type="button" class="btn btn-primary" onclick="closeDomesticTrackModal()">关闭</button>
+        </div>
+      </div>`;
+    document.body.appendChild(modal);
+    modal.addEventListener("click", e => {
+      if (e.target === modal || e.target.closest(".custom-modal-backdrop")) closeDomesticTrackModal();
+    });
+  }
+  modal.style.display = "flex";
+  const subEl = modal.querySelector("#domesticTrackSub");
+  const bodyEl = modal.querySelector("#domesticTrackBody");
+  subEl.innerHTML = [
+    no ? `国内单号 <b style="color:#0f172a; cursor:pointer;" data-no="${escapeHtml(no)}"
+      onclick="copyTextValue(this.dataset.no, '国内单号')">${escapeHtml(no)}</b>` : "",
+    carrier ? escapeHtml(carrier) : "",
+    refreshed ? `同步于 ${escapeHtml(refreshed)}` : "",
+  ].filter(Boolean).join(" · ") || "—";
+
+  if (!details.length) {
+    bodyEl.innerHTML = `<div style="text-align:center; padding:34px; color:#94a3b8;">
+      ${desc ? `<div style="font-size:0.86rem; color:#334155; line-height:1.5; margin-bottom:6px;">${escapeHtml(desc)}</div>` : ""}
+      该订单暂无完整国内轨迹路径，请点击操作列「同步国内轨迹」按钮获取</div>`;
+    return;
+  }
+  const warnHtml = warnings.length
+    ? `<div style="margin-bottom:10px; padding:8px 10px; background:#fffbeb; border:1px solid #fde68a;
+        border-radius:8px; font-size:0.74rem; color:#92400e;">⚠️ 部分单号未查到：${warnings.map(w => escapeHtml(w)).join("；")}</div>`
+    : "";
+  const cnDone = isCnTrackDelivered(desc);
+  bodyEl.innerHTML = `
+    ${warnHtml}
+    <div class="cn-track-summary">
+      <div class="cn-track-summary-label">最新状态
+        <span class="${cnDone ? "cn-delivered-badge" : "cn-undelivered-badge"}">${cnDone ? "已送达" : "未送达"}</span></div>
+      <div class="cn-track-summary-desc">${escapeHtml(desc || "—")}</div>
+      ${time ? `<div class="cn-track-summary-time">🕐 ${escapeHtml(time)}</div>` : ""}
+    </div>
+    <div style="font-size:0.82rem; font-weight:800; color:#334155; margin:12px 0 8px;">
+      🛣️ 轨迹路径（${details.length} 个节点）</div>
+    <div class="wb-timeline">${details.map((t, i) => `
+      <div class="wb-timeline-item">
+        <div class="wb-timeline-time">🕐 ${escapeHtml(t.time || "")}
+          ${i === 0 ? `<span style="display:inline-block; margin-left:6px; padding:0 6px; border-radius:9999px;
+            background:#dbeafe; color:#1d4ed8; font-size:0.66rem; font-weight:700;">最新</span>` : ""}</div>
+        <div class="wb-timeline-desc">${escapeHtml(t.desc || "—")}</div>
+      </div>`).join("")}</div>`;
+}
+
+function closeDomesticTrackModal() {
+  const modal = document.getElementById("domesticTrackModal");
+  if (modal) modal.style.display = "none";
+  domesticTrackState.orderId = 0;
+  domesticTrackState.data = null;
+}
+
+function copyDomesticTrack() {
+  const d = domesticTrackState.data;
+  if (!d || !(d.details || []).length) { showToast("暂无可复制的国内轨迹", "error"); return; }
+  const lines = [`国内单号: ${d.no || "—"}`];
+  if (d.carrier) lines.push(`快递公司: ${d.carrier}`);
+  if (d.desc) lines.push(`最新状态: ${d.desc}`);
+  if (d.time) lines.push(`更新时间: ${d.time}`);
+  lines.push("");
+  (d.details || []).forEach(t => lines.push(`[${t.time || ""}] ${t.desc || ""}`.trim()));
+  const text = lines.join("\n");
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text)
+      .then(() => showToast("国内轨迹已复制"))
+      .catch(() => fallbackCopyTrack(text));
+  } else {
+    fallbackCopyTrack(text);
+  }
+}
+
 /* ───────────── 列表 ───────────── */
 /* 履约模式: 批量拉取本页订单的履约素材份数 (附件列图标展示, 不支持列表直传) */
 async function attachFmMaterials(rows) {
@@ -1335,7 +1542,7 @@ async function loadOrders() {
     page: orderState.page,
     page_size: orderState.page_size,
   });
-  tbody.innerHTML = `<tr><td colspan="25" style="text-align:center; padding:40px; color:var(--text-muted);">⏳ 加载中...</td></tr>`;
+  tbody.innerHTML = `<tr><td colspan="26" style="text-align:center; padding:40px; color:var(--text-muted);">⏳ 加载中...</td></tr>`;
   try {
     // 履约工作台: 列表数据来自履约模块 (fm_orders + 包裹/采购/发票/清关报税), 字段与订单管理同构
     const body = await orderApi((FM_VARIANT ? "/api/fulfillment/orders?" : "/api/orders?") + params.toString());
@@ -1350,9 +1557,10 @@ async function loadOrders() {
     orderState.rows = rows;
     renderOrderRows(tbody, rows);
     renderOrderPager();
+    if (window.syncOrderStickyHeader) window.syncOrderStickyHeader();
   } catch (e) {
     if (e.message !== "未登录") {
-      tbody.innerHTML = `<tr><td colspan="25" style="text-align:center; padding:36px; color:#dc2626;">
+      tbody.innerHTML = `<tr><td colspan="26" style="text-align:center; padding:36px; color:#dc2626;">
         ⚠️ 列表加载失败：${escapeHtml(e.message)}
         <div style="margin-top:10px;">
           <button type="button" class="btn btn-outline" style="padding:4px 14px; font-size:0.78rem;"
@@ -1929,6 +2137,9 @@ const ROW_ICONS = {
          <path d="M10.8 3.6h-6a1.6 1.6 0 0 0-1.6 1.6v6"/>`,
   track: `<path d="M12.2 6.8c0 3.2-4.2 6.4-4.2 6.4S3.8 10 3.8 6.8a4.2 4.2 0 1 1 8.4 0z"/>
           <circle cx="8" cy="6.8" r="1.5"/>`,
+  /* 国内轨迹: 货车 */
+  cn: `<path d="M2.2 4.5h7v6.2h-7z"/><path d="M9.2 6.5h2.5l2 2.1v2.1H9.2z"/>
+       <circle cx="4.6" cy="11.9" r="1.3"/><circle cx="11.1" cy="11.9" r="1.3"/>`,
   /* 发货: 打包箱 + 向上出库箭头 */
   ship: `<path d="M3 7.8h10v6H3z"/>
          <path d="M3 10h2.4"/>
@@ -1990,7 +2201,7 @@ function copySplitBtn(orderId) {
 
 function renderOrderRows(tbody, rows) {
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="25" style="text-align:center; padding:40px; color:var(--text-muted);">
+    tbody.innerHTML = `<tr><td colspan="26" style="text-align:center; padding:40px; color:var(--text-muted);">
       🧾 暂无订单数据，点击右上角「🔄 批量更新」拉取</td></tr>`;
     syncOrderSelectionUI();
     return;
@@ -2035,6 +2246,7 @@ function renderOrderRows(tbody, rows) {
           orderId: Number(o.id), orderSn: o.order_sn, trackTime: o.track_time || "",
         })}</span>${unregInline(o)}
       </td>
+      <td class="js-track-cn cn-track-cell">${domesticTrackSummaryCell(o)}</td>
       <td class="js-track-desc track-desc-cell">${trackSummaryCell(o)}</td>
       <td class="js-track-at track-time-cell" style="font-size:0.72rem; color:#64748b; text-align:center;">
         ${escapeHtml((o.track_refreshed_at || "").slice(0, 16) || "—")}
@@ -2055,6 +2267,9 @@ function renderOrderRows(tbody, rows) {
           </div>
           <div style="display:flex; gap:4px;">
             ${copySplitBtn(o.id)}
+            ${window.FM_CAN_EDIT === false ? "" : rowIconBtn("cn",
+              "同步国内轨迹（百度无头查询并展示轨迹路径）",
+              `syncDomesticTrack(${Number(o.id) || 0}, this)`)}
             ${canShipOrder(o) ? rowIconBtn("ship", "发货（调用店小秘完成发货）", `shipFulfillmentOrder(${Number(o.id) || 0})`) : ""}
           </div>
         </div>
@@ -3301,6 +3516,51 @@ function showSyncDoneBanner(ok, message) {
   if (logs) logs.scrollTop = logs.scrollHeight;
 }
 
+/* 国内轨迹批量同步: 只查有国内单号且当前未送达的订单, 已送达跳过 */
+async function syncPendingDomesticTracks(sourceIds, progEl, taskId = "") {
+  const ids = (sourceIds || []).map(x => Number(x) || 0).filter(x => x > 0).slice(0, 400);
+  if (!ids.length) return "";
+  const res0 = await orderApi(
+    "/api/fulfillment/orders/domestic-tracks/pending?limit=200&source_ids=" +
+    encodeURIComponent(ids.join(",")));
+  const pending = ((res0.data || {}).items || []);
+  if (!pending.length) {
+    if (taskId) await appendSyncTaskLog(taskId, "③-3 国内轨迹：无需同步（均已送达或未填国内单号）");
+    return "国内轨迹：无需同步";
+  }
+  if (taskId) {
+    await appendSyncTaskLog(taskId,
+      `③-3 国内轨迹：待同步 ${pending.length} 单（仅未送达，已送达自动跳过）`);
+  }
+  let ok = 0, cached = 0, fail = 0;
+  for (let i = 0; i < pending.length; i++) {
+    const o = pending[i] || {};
+    const no = String(o.domestic_tracking_no || o.order_sn || "").trim();
+    if (progEl) progEl.innerHTML = `③-3 正在同步国内轨迹 ${i + 1} / ${pending.length}：${escapeHtml(no)} …`;
+    if (taskId) await appendSyncTaskLog(taskId, `国内轨迹 [${i + 1}/${pending.length}] ${no} 查询中…`);
+    try {
+      const res = await orderApi(`/api/fulfillment/orders/${Number(o.id)}/domestic-track/refresh`, {
+        method: "POST", body: "{}",
+      });
+      const d = res.data || {};
+      if (d.cached) cached += 1; else ok += 1;
+      if (taskId) {
+        const latest = String(d.domestic_track_desc || "").replace(/\s+/g, " ").slice(0, 44);
+        await appendSyncTaskLog(taskId,
+          `国内轨迹 [${i + 1}/${pending.length}] ${no}: ${d.cached ? "远程受限，保留上次结果" : ("成功 · " + latest)}`);
+      }
+    } catch (e) {
+      fail += 1;
+      if (e.message === "未登录") throw e;
+      if (taskId) await appendSyncTaskLog(taskId, `国内轨迹 [${i + 1}/${pending.length}] ${no}: 失败 ${e.message || ""}`);
+    }
+  }
+  let msg = `国内轨迹同步完成：成功 ${ok} 单`;
+  if (cached) msg += `，保留上次结果 ${cached} 单`;
+  if (fail) msg += `，失败 ${fail} 单`;
+  return msg;
+}
+
 /* 执行同步各步骤 (妙手 → 履约落库 → 轨迹 → 登记 → 邮件), 进度写入任务日志 */
 async function executeOrderSyncSteps(opts) {
   const { statuses, days, withTrack, withDomestic, withMail, taskId, prog, btn } = opts;
@@ -3315,7 +3575,10 @@ async function executeOrderSyncSteps(opts) {
       latest_only: true }),
   });
   const d = body.data || {};
-  const ids = Array.isArray(d.ids) ? d.ids : [];
+  // 手动同步: 轨迹刷新包含本次同步的全部订单 (含已「派送妥投」订单), 与单票查询口径一致
+  const ids = Array.isArray(d.all_ids) && d.all_ids.length
+    ? d.all_ids
+    : (Array.isArray(d.ids) ? d.ids : []);
   const summary = `✅ 订单同步完成：新增 ${d.inserted || 0} / 更新 ${d.updated || 0}`;
   let fmMsg = "", trackMsg = "", regMsg = "", mailMsg = "";
 
@@ -3366,15 +3629,28 @@ async function executeOrderSyncSteps(opts) {
 
   if (withTrack) {
     if (btn) btn.innerText = "⏳ 更新轨迹...";
-    setSyncLogStatus("③ 正在更新运单轨迹…");
+    setSyncLogStatus("③ 正在并行同步国际轨迹与国内轨迹…");
     setProg(summary + (fmMsg ? `<div style="margin-top:4px;">${escapeHtml(fmMsg)}</div>` : "")
-      + `<div style="margin-top:4px;">⏳ 正在更新运单轨迹…</div>`);
-    try {
-      trackMsg = await refreshTracksInBatches(ids, prog, taskId);
-    } catch (e) {
-      if (e.message === "未登录") throw e;
-      trackMsg = "轨迹更新失败: " + e.message;
-    }
+      + `<div style="margin-top:4px;">⏳ 正在并行同步国际轨迹与国内轨迹…</div>`);
+    // 国际轨迹与国内轨迹互不依赖: 两个独立任务并行执行
+    const intlPromise = (async () => {
+      try {
+        return await refreshTracksInBatches(ids, prog, taskId, true);
+      } catch (e) {
+        if (e.message === "未登录") throw e;
+        return "轨迹更新失败: " + e.message;
+      }
+    })();
+    const domesticPromise = (async () => {
+      try {
+        return await syncPendingDomesticTracks(ids, prog, taskId);
+      } catch (e) {
+        if (e.message === "未登录") throw e;
+        return "国内轨迹同步失败: " + e.message;
+      }
+    })();
+    const [intlMsg, domMsg] = await Promise.all([intlPromise, domesticPromise]);
+    trackMsg = [intlMsg, domMsg].filter(Boolean).join("；");
   }
 
   if (withDomestic && FM_VARIANT) {
@@ -3762,14 +4038,15 @@ function openDailySyncDetail(i) {
 }
 
 /* 批量更新轨迹: 按批次调用 /api/orders/tracks/refresh, 进度写回弹窗/任务日志 */
-async function refreshTracksInBatches(ids, progEl, taskId = "") {
+async function refreshTracksInBatches(ids, progEl, taskId = "", includeFinal = false) {
   const list = (ids || []).slice(0, TRACK_MAX_PER_RUN);
   if (!list.length) {
     // 妙手同步返回 0 条时也不能跳过: 由后端兜底取近 30 天未签收订单
     try {
       const res = await orderApi("/api/orders/tracks/refresh", {
         method: "POST",
-        body: JSON.stringify({ ids: [], task_id: taskId || "" }),
+        body: JSON.stringify({ ids: [], task_id: taskId || "",
+          include_final: !!includeFinal }),
       });
       const d = res.data || {};
       return `轨迹更新完成（兜底）：成功 ${(d.refreshed || []).length} 单`;
@@ -3786,7 +4063,8 @@ async function refreshTracksInBatches(ids, progEl, taskId = "") {
     try {
       const res = await orderApi("/api/orders/tracks/refresh", {
         method: "POST",
-        body: JSON.stringify({ ids: chunk, with_sagawa: true, task_id: taskId || "" }),
+        body: JSON.stringify({ ids: chunk, with_sagawa: true, task_id: taskId || "",
+          include_final: !!includeFinal }),
       });
       const d = res.data || {};
       ok += (d.refreshed || []).length;
@@ -3854,7 +4132,7 @@ async function startOrderSync() {
 }
 
 /* ───────── 列宽可拖动 ───────── */
-const COL_WIDTH_KEY = "orderTableColWidths_v2";
+const COL_WIDTH_KEY = "orderTableColWidths_v4";
 
 /* 列默认宽度 (px, 顺序与表头一致; 0 = 按表头/CSS 自动)
    首次访问用这里初始化, 用户拖动后以 localStorage 为准 */
@@ -3869,6 +4147,7 @@ const DEFAULT_COL_WIDTHS = [
   104,  // 订单状态
   138,  // 运单号
   92,   // 运单状态
+  240,  // 国内轨迹
   260,  // 最新轨迹
   132,  // 更新时间
   86,   // 采购价

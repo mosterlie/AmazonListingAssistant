@@ -219,8 +219,12 @@ class OrderService:
 
 
     @staticmethod
-    def _filter_open_order_ids(order_ids: List[int]) -> tuple:
-        """过滤掉已终态(派送妥投/标记送达)的订单 id; 返回 (未终态 ids, 跳过数量)"""
+    def _filter_open_order_ids(order_ids: List[int], include_final: bool = False) -> tuple:
+        """过滤终态订单 id; 返回 (可刷新 ids, 跳过数量)
+
+        include_final=False: 跳过「派送妥投 / 标记送达」(自动采集默认, 避免重复查询)
+        include_final=True:  仅跳过「标记送达」, 「派送妥投」仍参与刷新 (手动自定义同步用)
+        """
         uniq = [int(x) for x in dict.fromkeys(order_ids or [])]
         if not uniq:
             return [], 0
@@ -240,7 +244,9 @@ class OrderService:
         open_ids: List[int] = []
         skipped = 0
         for oid in uniq:
-            if status_map.get(oid, "") in FINAL_TRACK_STATUSES:
+            st = status_map.get(oid, "")
+            blocked = (st == MARK_DELIVERED_STATUS) if include_final else (st in FINAL_TRACK_STATUSES)
+            if blocked:
                 skipped += 1
             else:
                 open_ids.append(oid)
@@ -662,8 +668,12 @@ class OrderService:
         }
 
     @staticmethod
-    def refresh_track(order_id: int) -> Dict[str, Any]:
-        """刷新单个订单的运单轨迹 (失败抛 ValueError, 供路由转 400)"""
+    def refresh_track(order_id: int, include_final: bool = False) -> Dict[str, Any]:
+        """刷新单个订单的运单轨迹 (失败抛 ValueError, 供路由转 400)
+
+        include_final=True 时「派送妥投」也刷新最新轨迹 (手动自定义同步用);
+        「标记送达」始终跳过。
+        """
         conn = get_db_connection()
         try:
             row = conn.execute(
@@ -676,8 +686,10 @@ class OrderService:
         if not row:
             raise ValueError("订单不存在")
         st_name = str(row["track_status_name"] or "")
-        if st_name in FINAL_TRACK_STATUSES:
-            # 已终态(派送妥投/标记送达): 不再查询/同步最新轨迹, 状态与轨迹保持不变
+        skip_final = (st_name == MARK_DELIVERED_STATUS
+                      or (st_name == "派送妥投" and not include_final))
+        if skip_final or (st_name in FINAL_TRACK_STATUSES and not include_final):
+            # 已终态(派送妥投/标记送达): 自动刷新时跳过, 状态与轨迹保持不变
             return {"id": int(order_id), "tracking_no": row["tracking_no"] or "",
                     "chudao_no": "", "track_status_name": row["track_status_name"],
                     "track_desc": row["track_desc"] or "",
@@ -787,10 +799,12 @@ class OrderService:
             conn.close()
 
     @staticmethod
-    def refresh_tracks(order_ids: List[int], on_progress=None) -> Dict[str, Any]:
+    def refresh_tracks(order_ids: List[int], on_progress=None,
+                       include_final: bool = False) -> Dict[str, Any]:
         """批量刷新运单轨迹 (逐单查询, 单个失败不影响其余)
 
         order_ids 为空时自动兜底: 近 30 天未签收订单
+        include_final=True: 「派送妥投」也刷新 (手动自定义同步)；默认跳过全部终态
         on_progress: 可选回调, 逐单回传进度 (供同步任务详细日志滚动展示)
         """
         def emit(msg: str) -> None:
@@ -801,20 +815,20 @@ class OrderService:
                     pass
 
         skipped_final = 0
-        if not order_ids:
+        if not order_ids and not include_final:
             order_ids = OrderService._fallback_track_ids()
             emit(f"未指定订单，兜底刷新近 30 天未签收订单 {len(order_ids)} 单")
-        open_ids, skipped_final = OrderService._filter_open_order_ids(order_ids)
+        open_ids, skipped_final = OrderService._filter_open_order_ids(
+            order_ids, include_final=include_final)
         if skipped_final:
-            emit(f"跳过已终态(派送妥投/标记送达)订单 {skipped_final} 单，"
-                 f"仅刷新剩余 {len(open_ids)} 单")
+            emit(f"跳过已终态订单 {skipped_final} 单，仅刷新剩余 {len(open_ids)} 单")
         order_ids = open_ids
         refreshed: List[Dict[str, Any]] = []
         failed: List[Dict[str, str]] = []
         total = len(order_ids or [])
         for idx, oid in enumerate(order_ids or [], 1):
             try:
-                item = OrderService.refresh_track(int(oid))
+                item = OrderService.refresh_track(int(oid), include_final=include_final)
                 refreshed.append(item)
                 st = str(item.get("track_status_name") or "无状态")
                 desc = str(item.get("track_desc") or "").replace("\n", " ")[:44]
@@ -1399,8 +1413,8 @@ class OrderService:
 
         return {"fetched": fetched, "inserted": inserted, "updated": updated,
                 "pages": pages, "by_status": by_status, "failed": failed,
-                "product": label_stats, "ids": ids, "total_ids": len(all_ids),
-                "skipped_final": skipped_final}
+                "product": label_stats, "ids": ids, "all_ids": all_ids,
+                "total_ids": len(all_ids), "skipped_final": skipped_final}
 
     # ─────────────────────────── 查询 ───────────────────────────
 

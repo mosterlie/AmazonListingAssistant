@@ -11,14 +11,33 @@
     vertical-align:middle;
   }
   #orderTable th.track-desc-col,
+  #orderTable th.cn-track-col,
   #orderTable th.track-time-col { width:1%; white-space:nowrap; padding:10px 6px; text-align:center; }
   #orderTable td.track-desc-cell { white-space:nowrap; padding:8px 6px; }
+  #orderTable td.cn-track-cell { white-space:nowrap; padding:8px 6px; }
   #orderTable td.track-time-cell { white-space:nowrap; padding:8px 6px; }
   #orderTable th.doc-col {
     width:74px; min-width:74px; padding:10px 2px; text-align:center;
     white-space:normal; line-height:1.25;
   }
   #orderTable td.doc-cell { padding:8px 2px; text-align:center; }
+  /* 订单列表表头吸顶副本: 页面滚动时固定在标题/查询区下方, JS 同步列宽与横向滚动 */
+  #orderStickyHead { position:fixed; z-index:85; display:none; overflow:hidden;
+    background:#f8fafc; pointer-events:none; }
+  #orderStickyHead .order-sticky-viewport { width:100%; height:100%; overflow-x:auto;
+    overflow-y:hidden; scrollbar-width:none; }
+  #orderStickyHead .order-sticky-viewport::-webkit-scrollbar { display:none; }
+  #orderStickyHead table { border-collapse:collapse; table-layout:fixed; margin:0; }
+  #orderStickyHead th { font-size:0.8rem; font-weight:700; color:#475569;
+    text-align:center; white-space:nowrap; padding:10px 6px; vertical-align:middle;
+    background:#f8fafc; }
+  #orderStickyHead th.track-desc-col,
+  #orderStickyHead th.cn-track-col,
+  #orderStickyHead th.track-time-col { width:1%; white-space:nowrap; padding:10px 6px; text-align:center; }
+  #orderStickyHead th.doc-col { width:74px; min-width:74px; padding:10px 2px;
+    text-align:center; white-space:normal; line-height:1.25; }
+  #orderStickyHead th:last-child { position:sticky; right:0; background:#f8fafc; z-index:3;
+    box-shadow:inset 1px 0 0 #e2e8f0; }
   @keyframes suppGlow {
     0%, 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0); border-color: #fca5a5; }
     50%      { box-shadow: 0 0 6px 2px rgba(239,68,68,.55); border-color: #ef4444; }
@@ -41,11 +60,13 @@
   #orderTable .row-act-edit  { background:#fff7ed; color:#b45309; }
   #orderTable .row-act-copy  { background:#f5f3ff; color:#7c3aed; }
   #orderTable .row-act-track { background:#f0fdf4; color:#15803d; }
+  #orderTable .row-act-cn    { background:#fdf2f8; color:#be185d; }
   #orderTable .row-act-ship  { background:#e0f7fa; color:#0e7490; }
   #orderTable .row-act-view:hover  { background:#dbeafe; color:#1e40af; }
   #orderTable .row-act-edit:hover  { background:#ffedd5; color:#92400e; }
   #orderTable .row-act-copy:hover  { background:#ede9fe; color:#6d28d9; }
   #orderTable .row-act-track:hover { background:#dcfce7; color:#166534; }
+  #orderTable .row-act-cn:hover    { background:#fce7f3; color:#9d174d; }
   #orderTable .row-act-ship:hover  { background:#cffafe; color:#155e75; }
   #orderTable .supp-pending:hover  { background:#fee2e2 !important; color:#b91c1c !important; }
   #orderTable .copy-split { position:relative; display:inline-flex; }
@@ -242,8 +263,8 @@
   .fm-sup-preview-dialog img { display:block; max-width:100%; max-height:74vh;
     margin:0 auto; border-radius:8px; background:#0f172a; }
 </style>
-<div class="form-card">
-  <div class="card-header" style="padding:12px 18px; display:flex; align-items:center; gap:8px 12px; flex-wrap:wrap;">
+<div class="form-card order-list-card">
+  <div class="card-header" style="padding:12px 18px; display:flex; align-items:center; gap:0 12px; flex-wrap:wrap;">
     <div class="card-title" style="margin:0; flex-shrink:0;">
       <div class="card-title-icon" style="background:#0ea5e9;">📦</div>
       <span>履约工作台</span>
@@ -321,7 +342,7 @@
 
   <div class="card-body" style="padding:0;">
     <div class="table-wrapper order-table-wrap" style="overflow-x:auto;">
-      <table class="matrix-table" id="orderTable" style="min-width:1790px; width:100%;">
+      <table class="matrix-table" id="orderTable" style="min-width:2030px; width:100%;">
         <thead>
           <tr style="background:#f8fafc;">
             <th style="width:34px; text-align:center; padding:10px 4px;">
@@ -336,6 +357,7 @@
             <th style="width:1%; white-space:nowrap; text-align:center;">订单状态</th>
             <th style="width:108px; white-space:nowrap; text-align:center;">运单号</th>
             <th style="width:1%; white-space:nowrap; text-align:center;">运单状态</th>
+            <th class="cn-track-col">国内轨迹</th>
             <th class="track-desc-col">最新轨迹</th>
             <th class="track-time-col">更新时间</th>
             <th style="width:86px; text-align:center; white-space:nowrap;">收益</th>
@@ -354,7 +376,7 @@
           </tr>
         </thead>
         <tbody id="orderTableBody">
-          <tr><td colspan="25" style="text-align:center; padding:40px; color:var(--text-muted);">⏳ 正在加载订单数据...</td></tr>
+          <tr><td colspan="26" style="text-align:center; padding:40px; color:var(--text-muted);">⏳ 正在加载订单数据...</td></tr>
         </tbody>
       </table>
     </div>
@@ -385,7 +407,7 @@
         <span style="font-size:1.2rem;">📋</span>
         <div style="min-width:0;">
           <h3 style="margin:0; font-size:1rem; color:#0f172a; font-weight:700;">核算明细</h3>
-          <div id="accountingDetailSub" style="font-size:0.74rem; color:var(--text-muted); margin-top:2px;">当月送达订单（派送妥投 / 标记送达）· 默认按下单时间倒序</div>
+          <div id="accountingDetailSub" style="font-size:0.74rem; color:var(--text-muted); margin-top:2px;">当月送达订单（派送妥投 / 标记送达）· 默认按配达时间升序</div>
         </div>
       </div>
       <button class="custom-modal-close" onclick="closeAccountingDetail()">✕</button>
@@ -815,6 +837,6 @@
   window.FM_CAN_EDIT = hasPerm('fulfillment:edit');
   window.FM_CAN_DELETE = hasPerm('fulfillment:delete');
 </script>
-<script src="/static/js/orders.js?v=20261227_totals"></script>
-<script src="/static/js/fulfillment_workspace.js?v=20261227_totals"></script>
+<script src="/static/js/orders.js?v=20261227_cnparallel"></script>
+<script src="/static/js/fulfillment_workspace.js?v=20261227_invorder"></script>
 {% endblock %}

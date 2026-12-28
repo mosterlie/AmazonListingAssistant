@@ -215,6 +215,20 @@ body {
   background: #ffffff;
 }
 
+/* 订单管理: 标题与查询工具栏吸顶固定 (下拉滚动/翻页时始终可见) */
+.form-card.order-list-card { overflow: visible; }
+.order-list-card > .card-header {
+  position: sticky;
+  top: 64px;
+  z-index: 90;
+  background: #ffffff;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+@media (max-width: 768px) {
+  .order-list-card > .card-header { top: 0; }
+}
+
 .card-title {
   font-size: 1.05rem;
   font-weight: 600;
@@ -1765,7 +1779,7 @@ input[type="text"],
 
 /* 最新轨迹: 满 5 天无更新时挂一个「停N天」小徽标 (绝对定位, 不撑开单元格) */
 .track-summary { cursor:pointer; max-width:260px; position:relative; }
-.track-summary.stale > div:first-of-type { color:#b91c1c !important; padding-right:38px; }
+.track-summary.stale .track-intl-desc { color:#b91c1c !important; padding-right:38px; }
 .track-summary .stale-badge {
   position:absolute; top:-2px; right:0; z-index:1;
   padding:0 5px; height:14px; line-height:14px; border-radius:7px;
@@ -1773,6 +1787,26 @@ input[type="text"],
   box-shadow:0 1px 3px rgba(239,68,68,.35); white-space:nowrap;
   pointer-events:none;
 }
+/* 国内轨迹独立列: 已送达不特殊着色, 未送达显示橙色「未送达」标记, 其余文字统一黑色 */
+.cn-track { max-width:260px; }
+.cn-track[onclick] { cursor:pointer; }
+.cn-track[onclick]:hover .cn-track-desc { text-decoration:underline; }
+.cn-track-idle { cursor:default; }
+.cn-delivered-badge { display:inline-block; padding:0 5px; margin-right:4px; border-radius:999px;
+  background:#f8fafc; color:#0f172a; border:1px solid #cbd5e1; font-size:0.62rem;
+  font-weight:700; line-height:1.5; white-space:nowrap; }
+.cn-undelivered-badge { display:inline-block; padding:0 5px; margin-right:4px; border-radius:999px;
+  background:#fff7ed; color:#ea580c; border:1px solid #fdba74; font-size:0.62rem;
+  font-weight:700; line-height:1.5; white-space:nowrap; }
+.cn-track-tag { display:inline-block; padding:0 4px; margin-right:4px; border-radius:4px;
+  background:#ccfbf1; color:#0f766e; font-size:0.62rem; font-weight:700; line-height:1.5;
+  vertical-align:1px; }
+.cn-track-tag.idle { background:#f1f5f9; color:#94a3b8; }
+/* 国内轨迹弹窗: 最新状态卡 (中性色, 不按送达状态着色) */
+.cn-track-summary { border:1px solid #e2e8f0; background:#f8fafc; border-radius:9px; padding:9px 11px; }
+.cn-track-summary-label { font-size:0.68rem; color:#475569; font-weight:700; margin-bottom:3px; }
+.cn-track-summary-desc { font-size:0.84rem; font-weight:700; color:#0f172a; line-height:1.5; word-break:break-word; }
+.cn-track-summary-time { font-size:0.72rem; color:#64748b; margin-top:4px; }
 
 /* 商品标识: 中文文字 + US 英文标识按钮 */
 .prod-label { cursor:pointer; font-size:0.78rem; color:#334155; white-space:nowrap; }
@@ -1806,6 +1840,18 @@ input[type="text"],
 #acDetailTable td:last-child { text-align:left; }
 #acDetailTable td .ac-ellipsis { display:block; width:100%; overflow:hidden;
   text-overflow:ellipsis; white-space:nowrap; }
+/* 核算明细「采购发票」预览 (与订单列表一致) */
+#acDetailTable .order-doc-cell { display:inline-flex; flex-wrap:nowrap; align-items:center;
+  justify-content:center; gap:2px; max-width:100%; white-space:nowrap; }
+#acDetailTable .fm-doc-thumb { width:20px; height:20px; border-radius:4px; object-fit:cover;
+  display:block; border:1px solid #e2e8f0; background:#fff; cursor:zoom-in; flex-shrink:0; }
+#acDetailTable .fm-doc-thumb:hover { border-color:#93c5fd; box-shadow:0 0 0 2px rgba(147,197,253,.35); }
+#acDetailTable .fm-doc-icon { display:inline-flex; align-items:center; gap:1px; padding:0 3px;
+  height:20px; border:none; background:#f1f5f9; border-radius:5px; cursor:pointer;
+  font-size:0.72rem; line-height:1; color:#475569; flex-shrink:0; }
+#acDetailTable .fm-doc-icon b { font-size:0.6rem; font-weight:700; color:#1d4ed8; }
+#acDetailTable .fm-doc-icon:hover { background:#dbeafe; }
+#acDetailTable .fm-doc-none { color:#cbd5e1; font-size:0.8rem; }
 
 /* 采购价: 列表内联输入框 (无边框, 悬停显示边框, 聚焦高亮; 窄框居中) */
 #orderTable .pp-input { width:56px; max-width:100%; padding:1px 2px; text-align:center;
