@@ -35,7 +35,8 @@ mkdir -p "$LOG_DIR" "$PID_DIR"
 
 pick_python() {
   local p
-  for p in "/Library/Frameworks/Python.framework/Versions/3.11/bin/python3" \
+  for p in "$ERP_DIR/.venv/bin/python" \
+           "/Library/Frameworks/Python.framework/Versions/3.11/bin/python3" \
            "$(command -v python3.11 2>/dev/null)" \
            "$(command -v python3 2>/dev/null)"; do
     [ -n "$p" ] && [ -x "$p" ] && { echo "$p"; return 0; }

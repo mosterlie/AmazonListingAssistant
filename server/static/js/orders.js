@@ -3563,7 +3563,8 @@ async function syncPendingDomesticTracks(sourceIds, progEl, taskId = "") {
 
 /* 执行同步各步骤 (妙手 → 履约落库 → 轨迹 → 登记 → 邮件), 进度写入任务日志 */
 async function executeOrderSyncSteps(opts) {
-  const { statuses, days, withTrack, withDomestic, withMail, taskId, prog, btn } = opts;
+  const { statuses, days, withTrack, withDomestic, withMail, withDxmSync,
+          taskId, prog, btn } = opts;
   const setProg = (html) => { if (prog) prog.innerHTML = html; };
   const dayLabel = days > 0 ? `近 ${days} 天` : "不限时间";
   setSyncLogStatus(`① 正在从妙手同步 ${statuses.length} 个状态的订单（${dayLabel}）…`);
@@ -3580,7 +3581,7 @@ async function executeOrderSyncSteps(opts) {
     ? d.all_ids
     : (Array.isArray(d.ids) ? d.ids : []);
   const summary = `✅ 订单同步完成：新增 ${d.inserted || 0} / 更新 ${d.updated || 0}`;
-  let fmMsg = "", trackMsg = "", regMsg = "", mailMsg = "";
+  let fmMsg = "", trackMsg = "", regMsg = "", mailMsg = "", dxmMsg = "";
 
   if (FM_VARIANT) {
     if (btn) btn.innerText = "⏳ 写入履约数据...";
@@ -3607,6 +3608,27 @@ async function executeOrderSyncSteps(opts) {
       fmMsg = "履约数据写入失败: " + e.message;
       setProg(summary + `<div style="margin-top:4px; color:#dc2626;">❌ ${escapeHtml(fmMsg)}</div>`);
     }
+  }
+
+  // 店小秘同步订单 (仅直接点击同步按钮触发, 后端同步等待店小秘任务完成)
+  if (withDxmSync) {
+    if (btn) btn.innerText = "⏳ 同步店小秘订单...";
+    setSyncLogStatus("②-5 正在调用店小秘「同步订单」并等待完成…");
+    setProg(summary + (fmMsg ? `<div style="margin-top:4px;">${escapeHtml(fmMsg)}</div>` : "")
+      + `<div style="margin-top:4px;">⏳ 正在调用店小秘「同步订单」并等待完成…</div>`);
+    try {
+      const xbody = await orderApi("/api/orders/dxm-sync", {
+        method: "POST",
+        body: JSON.stringify({ task_id: taskId || "" }),
+      });
+      dxmMsg = "店小秘同步订单完成：" + ((xbody && xbody.msg) || "完成");
+    } catch (e) {
+      if (e.message === "未登录") throw e;
+      dxmMsg = "店小秘同步订单失败: " + e.message;
+      if (taskId) await appendSyncTaskLog(taskId, `②-5 ${dxmMsg}`);
+    }
+    setProg(summary + (fmMsg ? `<div style="margin-top:4px;">${escapeHtml(fmMsg)}</div>` : "")
+      + `<div style="margin-top:4px;">${dxmMsg.startsWith("店小秘同步订单失败") ? "❌" : "✅"} ${escapeHtml(dxmMsg)}</div>`);
   }
 
   // 邮件同步与轨迹/登记互不依赖：后台并行执行，缩短整体耗时
@@ -3678,13 +3700,13 @@ async function executeOrderSyncSteps(opts) {
     }
   }
   setSyncLogStatus("✅ 同步步骤完成，正在刷新列表…");
-  return { summary, d, bodyMsg: body.msg || "", fmMsg, trackMsg, regMsg, mailMsg };
+  return { summary, d, bodyMsg: body.msg || "", fmMsg, trackMsg, regMsg, mailMsg, dxmMsg };
 }
 
 /* 统一流程: 创建日志任务 → 强制全新登录第一套账号 → 同步各步骤 → 退出登录 → 收尾日志 */
 async function runSyncWorkflow(opts) {
   const { trigger, label, statuses, days, withTrack, withDomestic, withMail,
-          btn, prog, errorPrefix, onSuccess, onError } = opts;
+          withDxmSync, btn, prog, errorPrefix, onSuccess, onError } = opts;
   let loginStarted = false;
   let taskId = "";
   let ok = false;
@@ -3711,9 +3733,10 @@ async function runSyncWorkflow(opts) {
       await appendSyncTaskLog(taskId, `✅ 未登录/登录态失效，已启动 9222 登录并同步登录态：${login.message || "成功"}`);
     }
     const r = await executeOrderSyncSteps({
-      statuses, days, withTrack, withDomestic, withMail, taskId, prog, btn, trigger,
+      statuses, days, withTrack, withDomestic, withMail, withDxmSync,
+      taskId, prog, btn, trigger,
     });
-    finishMsg = String(r.mailMsg || r.regMsg || r.trackMsg || r.fmMsg || r.bodyMsg || r.summary || "同步完成")
+    finishMsg = String(r.mailMsg || r.regMsg || r.trackMsg || r.dxmMsg || r.fmMsg || r.bodyMsg || r.summary || "同步完成")
       .replace(/^[✅❌📬]\s*/g, "");
     ok = true;
     if (onSuccess) await onSuccess(r, taskId);
@@ -3752,12 +3775,14 @@ async function simplePullOrders() {
       withTrack: false,
       withDomestic: false,
       withMail: false,
+      withDxmSync: true,
       btn,
       errorPrefix: "拉取失败: ",
       onSuccess: async (r) => {
         const msg = `已拉取待发货：新增 ${r.d.inserted || 0} / 更新 ${r.d.updated || 0}`
-          + (r.fmMsg ? `；${r.fmMsg}` : "");
-        showToast(msg, "success");
+          + (r.fmMsg ? `；${r.fmMsg}` : "")
+          + (r.dxmMsg ? `；${r.dxmMsg}` : "");
+        showToast(msg, (r.d.failed && r.d.failed.length) ? "error" : "success");
         await loadOrders();
       },
     });

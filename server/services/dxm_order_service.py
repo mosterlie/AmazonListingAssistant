@@ -13,6 +13,7 @@
 互斥: product_items 中存在 status='publishing' 的商品 (上件任务运行中) 时跳过本轮采集。
 """
 import json
+import re
 import smtplib
 import threading
 import time
@@ -76,6 +77,9 @@ _OCR = None  # ddddocr 惰性单例 (仅模拟登录时加载)
 # ───────── 直连店小秘接口 (不经页面): 仅从 9222 浏览器借 cookie ─────────
 DXM_LIST_URL = "https://www.dianxiaomi.com/api/package/list.json"
 DXM_DETAIL_URL = "https://www.dianxiaomi.com/api/package/detail.json"
+DXM_SYNC_ORDER_URL = "https://www.dianxiaomi.com/api/order/syncOrder.json"
+DXM_CHECK_PROCESS_URL = "https://www.dianxiaomi.com/api/checkProcess.json"
+DXM_SYNC_ORDER_TIMEOUT = 180.0   # 店小秘「同步订单」同步等待上限(秒)
 TRACK_BACKFILL_SKIP_HOURS = 12   # 同期回填未命中的订单 N 小时内不重复查询
 _COOKIE_TTL = 1800          # cookie 缓存 30 分钟
 _FALLBACK_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
@@ -445,7 +449,6 @@ class DxmOrderService:
         }
 
     @staticmethod
-    @staticmethod
     def _http_item(order_no: str, cookie: str, ua: str) -> Optional[Dict[str, Any]]:
         """直连 list.json 按订单号取原始行 (含 orderTimeoutTime 等发货时限字段)"""
         import requests
@@ -619,25 +622,47 @@ class DxmOrderService:
             res["account"] = acc.get("label") or acc.get("key") or ""
             return res
 
-        last: Dict[str, Any] = {"found": False, "order_sn": no, "message": "店小秘未找到该订单"}
+        # 区分两类结果, 避免「其它账号 cookie 失效」覆盖真实原因:
+        #   saw_ok=True  → 至少一个账号接口正常返回, 只是没查到此单 (多为订单尚未同步到店小秘)
+        #   auth_err     → 账号登录态失效 (code=2001 验证失败了)
+        saw_ok = False
+        auth_err = ""
+        query_err = ""
         for acc in accounts:
             try:
                 res = try_account(acc)
             except Exception as exc:      # noqa: BLE001
-                last = {"found": False, "order_sn": no, "message": f"查询失败: {str(exc)[:160]}"}
+                msg = str(exc)
+                if "2001" in msg or "验证失败" in msg:
+                    auth_err = msg[:160]
+                else:
+                    query_err = msg[:160]
                 continue
+            saw_ok = True
             if res:
                 return res
         # 全账号未命中: cookie 可能过期, 强制重读一次默认账号再试
         try:
             ck, ua = _load_cookie(force=True)
-            if ck:
+            if ck and not any(ck == a.get("cookie") for a in accounts):
                 res = try_account({"key": "default", "label": "默认", "cookie": ck, "ua": ua})
                 if res:
                     return res
+                saw_ok = True
         except Exception as exc:          # noqa: BLE001
-            last = {"found": False, "order_sn": no, "message": f"查询失败: {str(exc)[:160]}"}
-        return last
+            msg = str(exc)
+            if "2001" in msg or "验证失败" in msg:
+                auth_err = msg[:160]
+            else:
+                query_err = msg[:160]
+        if saw_ok:
+            return {"found": False, "order_sn": no,
+                    "message": "店小秘未找到该订单（订单可能尚未同步到店小秘）"}
+        if auth_err:
+            return {"found": False, "order_sn": no,
+                    "message": f"店小秘账号登录态已失效（{auth_err}），请重新登录店小秘后再试"}
+        return {"found": False, "order_sn": no,
+                "message": f"查询失败: {query_err or '店小秘接口异常'}"}
 
     @staticmethod
     def refresh_receiver_cities(order_nos: Optional[List[str]] = None, limit: int = 100,
@@ -1216,6 +1241,81 @@ class DxmOrderService:
         finally:
             conn.close()
         return n > 0
+
+    # ───────────────── 调店小秘「同步订单」(同步阻塞) ─────────────────
+    @staticmethod
+    def sync_orders_from_dxm(shop_id: str = "-1", timeout: float = DXM_SYNC_ORDER_TIMEOUT,
+                             poll_interval: float = 3.0,
+                             on_progress=None) -> Dict[str, Any]:
+        """调用店小秘「同步订单」接口并轮询至任务结束（阻塞）。
+
+        对应店小秘待处理页工具栏「同步订单」按钮:
+          POST /api/order/syncOrder.json  body: shopId=-1 (全部店铺) → data.uuid
+          POST /api/checkProcess.json     body: uuid=... → data.processMsg.code
+             0=进行中, 1=已完成, -1=任务过期/不存在
+        返回 {ok, status, uuid, process_code, process_msg, num, success_sum,
+              fail_sum, elapsed_ms}；不会抛业务失败异常，由调用方决定提示。
+        """
+        from server.services.dxm_submit_service import _DxmClient
+
+        started = time.time()
+
+        def progress(msg: str) -> None:
+            if on_progress:
+                try:
+                    on_progress(msg)
+                except Exception:  # noqa: BLE001
+                    pass
+
+        def _code(v: Any) -> Optional[int]:
+            try:
+                return int(v)
+            except (TypeError, ValueError):
+                return None
+
+        client = _DxmClient()
+        resp = client.call(DXM_SYNC_ORDER_URL, f"shopId={quote(str(shop_id or '-1'), safe='')}")
+        data = resp.get("data") or {}
+        uuid = str(data.get("uuid") or "").strip()
+        if not uuid:
+            raise RuntimeError("店小秘同步订单接口未返回任务 uuid")
+        progress("已触发店小秘「同步订单」，等待同步完成…")
+
+        last_msg = ""
+        while True:
+            elapsed = time.time() - started
+            if elapsed > timeout:
+                return {"ok": False, "status": "timeout", "uuid": uuid,
+                        "process_code": None,
+                        "process_msg": last_msg or f"等待店小秘同步订单超时（{int(timeout)}s）",
+                        "num": 0, "success_sum": 0, "fail_sum": 0,
+                        "elapsed_ms": int(elapsed * 1000)}
+            time.sleep(max(0.1, poll_interval))
+            pr = client.call(DXM_CHECK_PROCESS_URL, "uuid=" + quote(uuid, safe=""))
+            pm = (pr.get("data") or {}).get("processMsg") or {}
+            code = _code(pm.get("code"))
+            raw_msg = str(pm.get("msg") or "")
+            msg = re.sub(r"<[^>]+>", " ", raw_msg)
+            msg = re.sub(r"\s+", " ", msg).strip()
+            if msg and msg != last_msg:
+                last_msg = msg
+                progress(msg)
+            if code == 1:
+                return {"ok": True, "status": "success", "uuid": uuid,
+                        "process_code": 1,
+                        "process_msg": msg or "店小秘同步订单完成",
+                        "num": int(pm.get("num") or 0),
+                        "success_sum": int(pm.get("successSum") or 0),
+                        "fail_sum": int(pm.get("failSum") or 0),
+                        "elapsed_ms": int((time.time() - started) * 1000)}
+            if code == -1:
+                return {"ok": False, "status": "expired", "uuid": uuid,
+                        "process_code": -1,
+                        "process_msg": msg or "店小秘同步任务已过期或不存在",
+                        "num": int(pm.get("num") or 0),
+                        "success_sum": int(pm.get("successSum") or 0),
+                        "fail_sum": int(pm.get("failSum") or 0),
+                        "elapsed_ms": int((time.time() - started) * 1000)}
 
     @staticmethod
     def run_batch(trigger: str = "manual") -> Dict[str, Any]:

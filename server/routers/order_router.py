@@ -1022,6 +1022,32 @@ def sync_orders(payload: OrderSyncSchema,
     return {"code": 0, "msg": msg, "data": data}
 
 
+@router.post("/dxm-sync", summary="从店小秘同步订单 (调店小秘「同步订单」并同步等待完成，需「订单同步」权限)")
+def dxm_sync_orders(payload: dict = Body(default={}),
+                    user: dict = Depends(require_perm("order:sync")),
+                    _sync_act=Depends(sync_activity_dep)):
+    from server.services import sync_log_service as sl
+    from server.services.dxm_order_service import DxmOrderService
+
+    task_id = str((payload or {}).get("task_id") or "").strip()
+
+    def _prog(msg: str) -> None:
+        print(f"[DxmSyncOrder] {msg}", flush=True)
+        if task_id:
+            sl.add_log(task_id, f"②-5 店小秘同步订单：{msg}")
+
+    try:
+        data = DxmOrderService.sync_orders_from_dxm(on_progress=_prog)
+    except Exception as exc:      # noqa: BLE001
+        if task_id:
+            sl.add_log(task_id, f"②-5 店小秘同步订单失败：{str(exc)[:200]}")
+        raise HTTPException(status_code=502, detail=f"店小秘同步订单失败: {str(exc)[:200]}")
+    msg = str(data.get("process_msg") or ("店小秘同步订单完成" if data.get("ok") else "店小秘同步订单未完成"))
+    if task_id:
+        sl.add_log(task_id, f"②-5 店小秘同步订单{'完成' if data.get('ok') else '未完成'}：{msg[:200]}")
+    return {"code": 0 if data.get("ok") else 1, "msg": msg, "data": data}
+
+
 @router.post("/daily-sync", summary="手动执行每日同步 (与自定义同步同流程, 需「订单同步」权限)")
 def run_daily_sync(days: int = Query(0, ge=0, le=365, description="覆盖近 N 天, 0=用默认配置"),
                    user: dict = Depends(require_perm("order:sync"))):
