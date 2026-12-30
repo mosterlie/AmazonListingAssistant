@@ -24,7 +24,7 @@ MENU_REGISTRY: List[Dict[str, Any]] = [
     {"key": "knowledge_invoice",      "name": "发票解析", "icon": "🧾", "url": "/knowledge/invoice-parse", "pages": ["/knowledge/invoice-parse"], "sort": 5, "parent": "knowledge"},
     {"key": "orders",                 "name": "订单管理", "icon": "🧾", "url": "/orders",              "pages": ["/orders"],                    "sort": 6},
     # 履约中心 (独立模块): 工作台 + 四类资料管理
-    {"key": "fulfillment",            "name": "履约工作台", "icon": "📦", "url": "/fulfillment",       "pages": ["/fulfillment", "/fulfillment/upload"], "sort": 7},
+    {"key": "fulfillment",            "name": "履约工作台", "icon": "📦", "url": "/fulfillment",       "pages": ["/fulfillment", "/fulfillment/upload", "/orders"], "sort": 7},
     {"key": "fulfillment_purchase",   "name": "采购单",   "icon": "🧾", "url": "/fulfillment/purchase-orders", "pages": ["/fulfillment/purchase-orders"], "sort": 7, "parent": "fulfillment"},
     {"key": "fulfillment_packages",   "name": "包裹",     "icon": "📦", "url": "/fulfillment/packages", "pages": ["/fulfillment/packages"],     "sort": 7, "parent": "fulfillment"},
     {"key": "fulfillment_invoices",   "name": "发票",     "icon": "📄", "url": "/fulfillment/invoices", "pages": ["/fulfillment/invoices"],     "sort": 7, "parent": "fulfillment"},

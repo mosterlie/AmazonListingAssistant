@@ -1,168 +1,481 @@
 {% extends "base_mobile.html" %}
 
-{% block title %}订单管理{% endblock %}
+{% block title %}订单手机端{% endblock %}
+
+{% block extra_head %}
+<style>
+  html, body { background: #f2f2f7; -webkit-font-smoothing: antialiased; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif; }
+  .main-wrapper { padding: 0 !important; max-width: 100% !important; }
+
+  /* iPhone 17 标准版逻辑宽度 402pt 的内容区 */
+  .mo-page { max-width: 402px; margin: 0 auto; min-height: calc(100dvh - 48px); padding: 8px 0 28px; box-sizing: border-box; }
+  .mo-wrap { padding-left: 14px; padding-right: 14px; box-sizing: border-box; }
+
+  .mo-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding-top: 8px; }
+  .mo-title { margin: 0; font-size: 30px; line-height: 1.12; font-weight: 800; letter-spacing: -0.02em; color: #0f172a; }
+  .mo-sub { margin-top: 5px; font-size: 13px; line-height: 1.4; color: #8e8e93; }
+  .mo-head-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding-bottom: 2px; }
+  .mo-icon-btn {
+    width: 44px; height: 44px; border-radius: 14px; border: 1px solid rgba(15, 23, 42, 0.06);
+    background: #fff; color: #0f172a; font-size: 18px; line-height: 1; display: inline-flex;
+    align-items: center; justify-content: center; cursor: pointer; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .mo-icon-btn.primary { background: #007aff; border-color: #007aff; color: #fff; box-shadow: 0 4px 12px rgba(0, 122, 255, 0.28); }
+  .mo-icon-btn:active { transform: scale(0.96); opacity: 0.86; }
+  .mo-icon-btn:disabled { opacity: 0.45; }
+
+  /* 精简搜索栏 */
+  .mo-searchbar {
+    position: sticky; top: 48px; z-index: 120; display: flex; align-items: center; gap: 8px;
+    padding: 10px 14px 10px; background: rgba(242, 242, 247, 0.94);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  }
+  .mo-search-box {
+    flex: 1; min-width: 0; height: 44px; display: flex; align-items: center; gap: 7px;
+    padding: 0 12px; border-radius: 13px; background: #fff; border: 1px solid rgba(15, 23, 42, 0.06);
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04); box-sizing: border-box;
+  }
+  .mo-search-box span { font-size: 15px; opacity: 0.55; flex-shrink: 0; }
+  .mo-search-box input {
+    flex: 1; min-width: 0; border: none; outline: none; background: transparent;
+    font-size: 16px; color: #0f172a; font-family: inherit;
+  }
+  .mo-search-box input::placeholder { color: #a3a3a8; }
+  .mo-filter-btn {
+    position: relative; height: 44px; padding: 0 14px; border-radius: 13px; border: none;
+    background: #fff; color: #007aff; font-size: 14px; font-weight: 700; cursor: pointer;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04); -webkit-tap-highlight-color: transparent;
+  }
+  .mo-filter-btn:active { opacity: 0.8; }
+  .mo-filter-dot {
+    display: none; position: absolute; top: 7px; right: 7px; width: 7px; height: 7px;
+    border-radius: 50%; background: #ff3b30; border: 1.5px solid #fff;
+  }
+  .mo-filter-btn.active .mo-filter-dot { display: block; }
+
+  /* 订单卡片: 仅展示 图片 / 亚马逊订单号 / SKU */
+  .mo-list { display: flex; flex-direction: column; gap: 12px; padding-top: 4px; }
+  .mo-card {
+    background: #fff; border-radius: 18px; padding: 12px;
+    box-shadow: 0 2px 12px rgba(15, 23, 42, 0.06); border: 1px solid rgba(15, 23, 42, 0.04);
+  }
+  .mo-card-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .mo-thumb {
+    width: 72px; height: 72px; border-radius: 13px; overflow: hidden; flex-shrink: 0;
+    background: #f2f2f7; border: 1px solid rgba(15, 23, 42, 0.06);
+    display: flex; align-items: center; justify-content: center; color: #c7c7cc; font-size: 24px;
+    cursor: zoom-in;
+  }
+  .mo-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .mo-thumb.empty { cursor: default; }
+  .mo-card-info { flex: 1; min-width: 0; }
+  .mo-order-sn {
+    font-size: 16px; font-weight: 700; line-height: 1.35; color: #0f172a;
+    word-break: break-all; letter-spacing: -0.01em;
+  }
+  .mo-sku {
+    display: flex; align-items: center; gap: 6px; margin-top: 8px; min-width: 0;
+    font-size: 13px; color: #8e8e93;
+  }
+  .mo-sku-label {
+    flex-shrink: 0; padding: 2px 6px; border-radius: 6px; background: #f2f2f7;
+    font-size: 11px; font-weight: 700; color: #636366; letter-spacing: 0.02em;
+  }
+  .mo-sku-val {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: #3a3a3c; font-weight: 600; font-size: 13px;
+  }
+  /* 卡片扩展信息: 订单状态+倒计时 / 运单状态+在线登记 / 最新轨迹+提醒 */
+  .mo-meta {
+    margin-top: 10px; padding-top: 10px; border-top: 1px dashed #e5e5ea;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .mo-meta-row { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.45; min-width: 0; }
+  .mo-meta-label { flex: 0 0 58px; color: #8e8e93; font-size: 12px; line-height: 21px; white-space: nowrap; }
+  .mo-meta-val { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; color: #1c1c1e; }
+  .mo-pill {
+    display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px;
+    font-size: 12px; font-weight: 700; line-height: 1.55; white-space: nowrap;
+    border: 1px solid transparent;
+  }
+  .mo-tag {
+    display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 6px;
+    font-size: 11px; font-weight: 700; line-height: 1.55; white-space: nowrap;
+  }
+  .mo-tag.countdown { color: #c2410c; background: #fff7ed; border: 1px solid #fed7aa; }
+  .mo-tag.countdown.over { color: #dc2626; background: #fef2f2; border-color: #fecaca; }
+  .mo-tag.reg-ok { color: #15803d; background: #f0fdf4; border: 1px solid #bbf7d0; }
+  .mo-tag.reg-warn { color: #b45309; background: #fffbeb; border: 1px solid #fde68a; }
+  .mo-tag.reg-err { color: #dc2626; background: #fef2f2; border: 1px solid #fecaca; }
+  .mo-tag.due, .mo-tag.overdue { color: #fff; background: #dc2626; border: none; border-radius: 999px; }
+  .mo-tag.stale { color: #fff; background: #f97316; border: none; border-radius: 999px; }
+  .mo-track-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .mo-track-top { display: flex; align-items: flex-start; gap: 5px; min-width: 0; }
+  .mo-track-desc {
+    flex: 1; min-width: 0; color: #3a3a3c; font-size: 13px; line-height: 1.45;
+    overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    word-break: break-word;
+  }
+  .mo-track-desc.stale { color: #b91c1c; }
+  .mo-track-badges { display: flex; align-items: center; gap: 4px; flex-shrink: 0; flex-wrap: nowrap; }
+  .mo-track-time { color: #8e8e93; font-size: 12px; line-height: 1.4; }
+  .mo-card-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+  .mo-btn {
+    flex: 1; height: 48px; border-radius: 13px; border: none; cursor: pointer;
+    font-size: 16px; font-weight: 700; font-family: inherit; -webkit-tap-highlight-color: transparent;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  }
+  .mo-btn:active { transform: scale(0.985); opacity: 0.86; }
+  .mo-btn.detail { background: #f2f2f7; color: #1c1c1e; }
+  .mo-btn.edit { background: #007aff; color: #fff; box-shadow: 0 4px 12px rgba(0, 122, 255, 0.24); }
+  .mo-btn.cn { background: #eaf3ff; color: #007aff; }
+  .mo-btn.ship { background: #34c759; color: #fff; box-shadow: 0 4px 12px rgba(52, 199, 89, 0.24); }
+  .mo-btn.plain { background: #f2f2f7; color: #1c1c1e; }
+  .mo-btn.cancel { background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; }
+  .mo-btn.primary { background: #007aff; color: #fff; box-shadow: 0 4px 12px rgba(0, 122, 255, 0.24); }
+  .mo-btn:disabled { opacity: 0.5; transform: none; }
+
+  .mo-loadmore { display: none; flex-direction: column; align-items: center; gap: 8px; padding: 16px 14px 0; }
+  .mo-loadmore button { width: 100%; height: 46px; border-radius: 13px; border: 1px solid rgba(15, 23, 42, 0.08); background: #fff; color: #007aff; font-size: 15px; font-weight: 700; }
+  .mo-loadmore small { font-size: 12px; color: #8e8e93; }
+  .mo-empty { padding: 48px 20px; text-align: center; color: #8e8e93; font-size: 14px; line-height: 1.6; }
+  .mo-empty .ico { font-size: 34px; margin-bottom: 10px; }
+
+  /* 底部弹层 / 抽屉 */
+  .mo-mask {
+    position: fixed; inset: 0; z-index: 500; background: rgba(15, 23, 42, 0.42);
+    opacity: 0; pointer-events: none; transition: opacity 0.2s;
+  }
+  .mo-mask.open { opacity: 1; pointer-events: auto; }
+  .mo-sheet {
+    position: fixed; left: 50%; right: auto; bottom: 0; width: 100%; max-width: 430px;
+    transform: translate(-50%, 103%); transition: transform 0.26s cubic-bezier(0.22, 0.8, 0.24, 1);
+    z-index: 501; background: #f2f2f7; border-radius: 22px 22px 0 0;
+    max-height: 90dvh; display: flex; flex-direction: column; overflow: hidden;
+    box-shadow: 0 -12px 40px rgba(15, 23, 42, 0.18);
+    padding-bottom: env(safe-area-inset-bottom, 0px); box-sizing: border-box;
+  }
+  .mo-sheet.open { transform: translate(-50%, 0); }
+  .mo-sheet-grab { width: 38px; height: 4px; border-radius: 999px; background: #c7c7cc; margin: 8px auto 4px; flex-shrink: 0; }
+  .mo-sheet-head {
+    display: flex; align-items: center; gap: 10px; padding: 8px 16px 12px; flex-shrink: 0;
+    background: #f2f2f7;
+  }
+  .mo-sheet-head .t { flex: 1; min-width: 0; }
+  .mo-sheet-head h3 { margin: 0; font-size: 17px; line-height: 1.3; font-weight: 800; color: #0f172a; }
+  .mo-sheet-head .sub { margin-top: 2px; font-size: 12px; color: #8e8e93; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mo-close-btn {
+    width: 36px; height: 36px; border-radius: 50%; border: none; background: #e5e5ea;
+    color: #3a3a3c; font-size: 16px; font-weight: 700; cursor: pointer; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .mo-sheet-body { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 0 14px 16px; }
+  .mo-sheet-foot {
+    display: flex; gap: 10px; padding: 10px 14px 12px; flex-shrink: 0;
+    background: rgba(242, 242, 247, 0.96); border-top: 1px solid rgba(15, 23, 42, 0.05);
+  }
+  .mo-sheet-foot .mo-btn { height: 50px; }
+
+  /* 筛选表单 */
+  .mo-form-block { background: #fff; border-radius: 16px; padding: 4px 14px; margin-bottom: 12px; border: 1px solid rgba(15, 23, 42, 0.04); }
+  .mo-field { padding: 10px 0; border-bottom: 1px solid #f2f2f7; }
+  .mo-field:last-child { border-bottom: none; }
+  .mo-field-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 13px; font-weight: 600; color: #3a3a3c; }
+  .mo-input, .mo-select {
+    width: 100%; height: 48px; padding: 0 12px; box-sizing: border-box; border-radius: 12px;
+    border: 1px solid rgba(15, 23, 42, 0.08); background: #f9f9fb; color: #0f172a;
+    font-size: 16px; font-family: inherit; outline: none; -webkit-appearance: none; appearance: none;
+  }
+  .mo-input:focus, .mo-select:focus { border-color: #007aff; background: #fff; box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.12); }
+  .mo-select {
+    background-image: url("data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%238e8e93' stroke-width='1.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 13px center; background-size: 10px; padding-right: 34px;
+  }
+  .mo-date-row { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: center; }
+  .mo-date-row span { color: #8e8e93; font-size: 13px; }
+
+  /* 编辑页: 主要填写 采购价 / 国内单号 / 商品重量 */
+  .mo-edit-body { padding-top: 2px; }
+  .mo-edit-field { padding: 12px 0; border-bottom: 1px solid #f2f2f7; }
+  .mo-edit-field:last-of-type { border-bottom: none; }
+  .mo-edit-label { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 15px; font-weight: 700; color: #1c1c1e; }
+  .mo-edit-label .opt { font-size: 12px; font-weight: 400; color: #8e8e93; }
+  .mo-edit-input-wrap { position: relative; }
+  .mo-edit-row { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: 8px; align-items: start; }
+  .mo-edit-col { min-width: 0; }
+  .mo-edit-col .mo-edit-label { font-size: 13px; white-space: nowrap; }
+  .mo-edit-col .mo-edit-input { height: 48px; padding: 0 10px; font-size: 16px; }
+  .mo-edit-col .mo-edit-input.has-suffix { padding-right: 30px; }
+  .mo-edit-col .mo-edit-suffix { right: 9px; font-size: 12px; }
+  .mo-edit-col.customs .mo-edit-input { font-size: 15px; padding-right: 28px; }
+  .mo-edit-col.customs .mo-edit-suffix { right: 6px; font-size: 10px; }
+  .mo-edit-input {
+    width: 100%; height: 52px; padding: 0 14px; box-sizing: border-box; border-radius: 13px;
+    border: 1px solid rgba(15, 23, 42, 0.08); background: #f9f9fb; color: #0f172a;
+    font-size: 17px; font-family: inherit; outline: none; -webkit-appearance: none; appearance: none;
+  }
+  .mo-edit-input.has-suffix { padding-right: 46px; }
+  .mo-edit-input:focus { border-color: #007aff; background: #fff; box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.12); }
+  .mo-edit-input[readonly] { background: #f2f2f7; color: #636366; }
+  .mo-edit-suffix { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); font-size: 14px; color: #8e8e93; pointer-events: none; }
+  .mo-edit-tip { margin: 4px 2px 0; font-size: 12px; line-height: 1.5; color: #8e8e93; }
+  .mo-edit-foot { flex-wrap: wrap; }
+  .mo-edit-foot .mo-btn.dxm { flex: 1 0 100%; height: 52px; background: #5856d6; color: #fff; box-shadow: 0 4px 12px rgba(88, 86, 214, 0.28); }
+
+  /* 店小秘发布进度 */
+  .mo-dxm-bar-wrap { height: 6px; border-radius: 999px; background: #e5e5ea; overflow: hidden; margin: 2px 0 12px; }
+  .mo-dxm-bar { height: 100%; width: 0%; background: #5856d6; border-radius: 999px; transition: width 0.25s; }
+  .mo-dxm-step {
+    display: flex; gap: 10px; padding: 10px 12px; margin-bottom: 8px; border-radius: 13px;
+    border: 1px solid #e5e5ea; background: #fff;
+  }
+  .mo-dxm-step .ico { flex: 0 0 18px; text-align: center; font-size: 14px; line-height: 1.4; }
+  .mo-dxm-step .body { min-width: 0; flex: 1; }
+  .mo-dxm-step .title { font-size: 14px; font-weight: 700; color: #1c1c1e; line-height: 1.35; }
+  .mo-dxm-step .msg { margin-top: 2px; font-size: 12px; line-height: 1.45; color: #8e8e93; word-break: break-word; }
+  .mo-dxm-step.running { border-color: #bae6fd; background: #f0f9ff; }
+  .mo-dxm-step.running .msg { color: #0369a1; }
+  .mo-dxm-step.success { border-color: #bbf7d0; background: #f0fdf4; }
+  .mo-dxm-step.success .msg { color: #15803d; }
+  .mo-dxm-step.error { border-color: #fecaca; background: #fef2f2; }
+  .mo-dxm-step.error .msg { color: #b91c1c; }
+  .mo-dxm-result { margin-top: 4px; padding: 10px 12px; border-radius: 12px; font-size: 13px; font-weight: 700; line-height: 1.5; display: none; word-break: break-word; }
+  .mo-dxm-result.ok { display: block; background: #f0fdf4; color: #15803d; }
+  .mo-dxm-result.err { display: block; background: #fef2f2; color: #b91c1c; }
+
+  /* 详情 */
+  .mo-detail-section { background: #fff; border-radius: 16px; margin-bottom: 12px; overflow: hidden; border: 1px solid rgba(15, 23, 42, 0.04); }
+  .mo-detail-section-title { padding: 12px 14px 6px; font-size: 13px; font-weight: 800; color: #8e8e93; letter-spacing: 0.02em; }
+  .mo-kv { display: flex; gap: 12px; padding: 9px 14px; border-bottom: 1px solid #f2f2f7; font-size: 14px; }
+  .mo-kv:last-child { border-bottom: none; }
+  .mo-kv .k { flex: 0 0 96px; color: #8e8e93; white-space: nowrap; }
+  .mo-kv .v { flex: 1; min-width: 0; color: #1c1c1e; text-align: right; word-break: break-all; line-height: 1.5; }
+  .mo-kv .v a { color: #007aff; text-decoration: none; }
+  .mo-item { display: flex; gap: 10px; padding: 12px 14px; border-bottom: 1px solid #f2f2f7; }
+  .mo-item:last-child { border-bottom: none; }
+  .mo-item img { width: 56px; height: 56px; border-radius: 10px; object-fit: cover; background: #f2f2f7; flex-shrink: 0; border: 1px solid rgba(15, 23, 42, 0.05); }
+  .mo-item .info { flex: 1; min-width: 0; }
+  .mo-item .nm { font-size: 14px; line-height: 1.45; color: #1c1c1e; }
+  .mo-item .sku { margin-top: 4px; font-size: 12px; color: #8e8e93; word-break: break-all; }
+  .mo-item .money { flex-shrink: 0; text-align: right; font-size: 13px; color: #3a3a3c; }
+  .mo-item .money b { display: block; color: #0f172a; font-size: 14px; }
+  .mo-detail-loading { padding: 36px 16px; text-align: center; color: #8e8e93; font-size: 14px; }
+
+  /* 同步进度 */
+  .mo-sync-prog {
+    display: none; margin: 8px 0 4px; padding: 11px 12px; border-radius: 12px;
+    background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8;
+    font-size: 13px; line-height: 1.6; word-break: break-word;
+  }
+  .mo-sync-tip { margin-top: 8px; padding: 0 2px; font-size: 12px; line-height: 1.6; color: #8e8e93; }
+
+  /* 图片预览 */
+  .mo-img-modal {
+    position: fixed; inset: 0; z-index: 600; display: none; align-items: center; justify-content: center;
+    flex-direction: column; gap: 14px; background: rgba(15, 23, 42, 0.86); padding: 20px;
+  }
+  .mo-img-modal img { max-width: 94vw; max-height: 76dvh; object-fit: contain; border-radius: 12px; background: #fff; }
+  .mo-img-modal button { border: none; border-radius: 999px; padding: 10px 22px; background: #fff; color: #0f172a; font-size: 14px; font-weight: 700; }
+</style>
+{% endblock %}
 
 {% block content %}
-<!-- 标题条: 统计并入副标题 -->
-<div class="m-pagehead">
-  <div>
-    <h1 class="m-ptitle">🧾 订单</h1>
-    <div class="m-psub" id="mOrdSub">正在加载…</div>
+<div class="mo-page">
+  <div class="mo-head mo-wrap">
+    <div>
+      <h1 class="mo-title">订单</h1>
+      <div class="mo-sub" id="moSub">正在加载…</div>
+    </div>
+    <div class="mo-head-actions">
+      <button type="button" class="mo-icon-btn" id="moRefresh" aria-label="刷新">↻</button>
+      {% if 'order:sync' in user_perms or 'fulfillment:edit' in user_perms %}
+      <button type="button" class="mo-icon-btn primary" id="moSyncBtn" aria-label="同步订单">↧</button>
+      {% endif %}
+    </div>
   </div>
-  <div class="m-pactions">
-    <button type="button" class="m-icon-btn" id="mOrdRefreshBtn" title="刷新">🔄</button>
-    {% if 'order:sync' in user_perms %}
-    <button type="button" class="m-icon-btn m-primary" id="mOrdSyncBtn" title="妙手同步">📥</button>
-    {% endif %}
+
+  <div class="mo-searchbar">
+    <label class="mo-search-box">
+      <span>🔍</span>
+      <input type="search" id="moKw" placeholder="搜索订单号" enterkeyhint="search" autocomplete="off">
+    </label>
+    <button type="button" class="mo-filter-btn" id="moFilterBtn">筛选<i class="mo-filter-dot"></i></button>
   </div>
-</div>
 
-<!-- 吸顶搜索栏 -->
-<div class="m-searchbar">
-  <label class="m-search-input">
-    <span>🔍</span>
-    <input type="search" id="mOrdKw" placeholder="订单号 / 包裹号 / 运单号 / 店铺"
-      enterkeyhint="search" autocomplete="off">
-  </label>
-  <button type="button" class="m-filter-btn" id="mOrdFilterBtn">筛选<span class="m-filter-dot"></span></button>
-</div>
+  <div class="mo-list mo-wrap" id="moList">
+    <div class="mo-empty"><div class="ico">⏳</div>正在加载订单…</div>
+  </div>
 
-<!-- 订单卡片列表 -->
-<div class="m-card-list" id="mOrdList" style="margin-top:10px;">
-  <div class="m-card" style="text-align:center; padding:32px; color:#94a3b8;">⏳ 正在加载订单数据...</div>
-</div>
-
-<!-- 加载更多 -->
-<div class="m-loadmore" id="mOrdLoadMore" style="display:none;">
-  <button type="button" class="btn btn-outline" id="mOrdMoreBtn">加载更多</button>
-  <small id="mOrdMoreTxt"></small>
+  <div class="mo-loadmore" id="moLoadMore">
+    <button type="button" id="moMoreBtn">加载更多</button>
+    <small id="moMoreTxt"></small>
+  </div>
 </div>
 
 <!-- 筛选抽屉 -->
-<div class="m-sheet-mask" id="mOrdFilterMask"></div>
-<div class="m-sheet m-filter-sheet" id="mOrdFilterSheet">
-  <div class="m-sheet-grab"></div>
-  <div class="m-sheet-title">筛选订单</div>
-  <div class="m-field">
-    <label class="m-field-label">🚩 订单状态</label>
-    <select class="form-select" id="mOrdFStatus"><option value="">全部状态</option></select>
+<div class="mo-mask" id="moFilterMask"></div>
+<div class="mo-sheet" id="moFilterSheet">
+  <div class="mo-sheet-grab"></div>
+  <div class="mo-sheet-head">
+    <div class="t"><h3>筛选订单</h3><div class="sub">按订单状态、SKU、下单时间筛选</div></div>
+    <button type="button" class="mo-close-btn" onclick="closeFilter()">✕</button>
   </div>
-  <div class="m-field">
-    <label class="m-field-label">🏬 店铺</label>
-    <select class="form-select" id="mOrdFShop"><option value="">全部店铺</option></select>
-  </div>
-  <div class="m-field">
-    <label class="m-field-label">🌐 平台</label>
-    <select class="form-select" id="mOrdFPlatform"><option value="">全部平台</option></select>
-  </div>
-  <div class="m-field">
-    <label class="m-field-label">📅 下单时间</label>
-    <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-      <input type="date" class="form-input" id="mOrdFDateFrom">
-      <input type="date" class="form-input" id="mOrdFDateTo">
-    </div>
-  </div>
-  <div class="m-sheet-actions">
-    <button type="button" class="btn btn-outline" id="mOrdFilterReset">重置</button>
-    <button type="button" class="btn btn-primary" id="mOrdFilterApply">应用筛选</button>
-  </div>
-</div>
-
-<!-- ⋯ 订单快捷操作抽屉 -->
-<div class="m-sheet-mask" id="mOrdActMask"></div>
-<div class="m-sheet" id="mOrdActSheet">
-  <div class="m-sheet-grab"></div>
-  <div class="m-sheet-title">订单操作</div>
-  <div id="mOrdActInfo"></div>
-  <div class="m-act-list" style="margin-top:12px;" id="mOrdActs"></div>
-</div>
-
-<!-- 妙手同步抽屉 -->
-<div class="m-sheet-mask" id="mOrdSyncMask"></div>
-<div class="m-sheet m-filter-sheet" id="mOrdSyncSheet">
-  <div class="m-sheet-grab"></div>
-  <div class="m-sheet-title">从妙手同步订单</div>
-  <div class="m-field">
-    <label class="m-field-label">🚩 订单状态（可多选）</label>
-    <div id="mOrdSyncStatuses" style="display:flex; flex-wrap:wrap; gap:8px;"></div>
-  </div>
-  <div class="m-field">
-    <label class="m-field-label">📅 时间范围（按妙手创建时间）</label>
-    <select class="form-select" id="mOrdSyncDays">
-      <option value="7">最近 7 天</option>
-      <option value="30" selected>最近 30 天</option>
-      <option value="90">最近 90 天</option>
-      <option value="0">不限时间（全量，较慢）</option>
-    </select>
-  </div>
-  <div id="mOrdSyncProgress" style="display:none; margin-bottom:10px; padding:10px 12px; border-radius:10px;
-    background:#eff6ff; border:1px solid #bfdbfe; font-size:0.78rem; color:#1d4ed8; line-height:1.6;"></div>
-  <div style="font-size:0.72rem; color:#94a3b8; line-height:1.6; margin-bottom:10px;">
-    💡 妙手限频约 1 次/秒、单页 200 条，全量同步可能耗时数分钟，请勿关闭页面。
-  </div>
-  <div class="m-sheet-actions">
-    <button type="button" class="btn btn-outline" id="mOrdSyncCancel">取消</button>
-    <button type="button" class="btn btn-primary" id="mOrdSyncStart">开始同步</button>
-  </div>
-</div>
-
-<!-- 单据附件弹窗 (采购单/采购发票/发货单/签收单/物流发票/清关证明) -->
-<div id="mOrdDocModal" class="custom-modal" style="display:none; z-index:10020;">
-  <div class="custom-modal-backdrop" onclick="closeDocModal()"></div>
-  <div class="custom-modal-dialog" style="max-width:94vw; max-height:82vh; display:flex; flex-direction:column; padding:0;">
-    <div class="custom-modal-header">
-      <div style="display:flex; align-items:center; gap:8px; min-width:0;">
-        <span style="font-size:1.2rem;">📎</span>
-        <div style="min-width:0;">
-          <h3 style="margin:0; font-size:0.98rem; color:#0f172a; font-weight:700;" id="mOrdDocTitle">单据附件</h3>
-          <div style="font-size:0.72rem; color:#94a3b8; margin-top:2px;">支持图片 / PDF / Office 文档 / 压缩包，可上传多份</div>
+  <div class="mo-sheet-body">
+    <div class="mo-form-block">
+      <div class="mo-field">
+        <div class="mo-field-label">订单状态</div>
+        <select class="mo-select" id="moFStatus"><option value="">全部状态</option></select>
+      </div>
+      <div class="mo-field">
+        <div class="mo-field-label">SKU</div>
+        <input type="text" class="mo-input" id="moFSku" placeholder="输入 SKU" autocomplete="off">
+      </div>
+      <div class="mo-field">
+        <div class="mo-field-label">下单时间</div>
+        <div class="mo-date-row">
+          <input type="date" class="mo-input" id="moFDateFrom" aria-label="开始日期">
+          <span>至</span>
+          <input type="date" class="mo-input" id="moFDateTo" aria-label="结束日期">
         </div>
       </div>
-      <button class="custom-modal-close" onclick="closeDocModal()">✕</button>
-    </div>
-    <div class="custom-modal-body" id="mOrdDocBody" style="padding:14px 16px; overflow:auto;"></div>
-    <div class="custom-modal-footer">
-      <button type="button" class="btn btn-outline" onclick="pickDoc(docState.docType)">＋ 上传文件</button>
-      <button type="button" class="btn btn-primary" onclick="closeDocModal()">关闭</button>
     </div>
   </div>
+  <div class="mo-sheet-foot">
+    <button type="button" class="mo-btn plain" id="moFilterReset">重置</button>
+    <button type="button" class="mo-btn primary" id="moFilterApply">应用</button>
+  </div>
 </div>
-<input type="file" id="mOrdDocInput" multiple style="display:none;"
-  accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.zip,.rar,.7z">
 
-<!-- 订单详情弹层 -->
-<div id="mOrdDetailModal" class="custom-modal" style="display:none;">
-  <div class="custom-modal-backdrop" onclick="closeOrderDetail()"></div>
-  <div class="custom-modal-dialog" style="max-width:94vw; max-height:84vh; display:flex; flex-direction:column; padding:0;">
-    <div class="custom-modal-header">
-      <div style="display:flex; align-items:center; gap:8px; min-width:0;">
-        <span style="font-size:1.2rem;">🧾</span>
-        <div style="min-width:0;">
-          <h3 style="margin:0; font-size:0.98rem; color:#0f172a; font-weight:700; word-break:break-all;"
-            id="mOrdDetailTitle">订单详情</h3>
-          <div style="font-size:0.72rem; color:#94a3b8; margin-top:2px; word-break:break-all;" id="mOrdDetailSub">—</div>
+<!-- 编辑补录抽屉 (手机布局) -->
+<div class="mo-mask" id="moEditMask"></div>
+<div class="mo-sheet" id="moEditSheet">
+  <div class="mo-sheet-grab"></div>
+  <div class="mo-sheet-head">
+    <div class="t"><h3>编辑订单</h3><div class="sub" id="moEditSub">—</div></div>
+    <button type="button" class="mo-close-btn" onclick="closeEdit()">✕</button>
+  </div>
+  <div class="mo-sheet-body mo-edit-body">
+    <div class="mo-form-block" style="padding:2px 14px;">
+      <div class="mo-edit-field">
+        <div class="mo-edit-label">采购价 <span class="opt">选填</span></div>
+        <div class="mo-edit-input-wrap">
+          <input type="number" inputmode="decimal" min="0" step="0.01" class="mo-edit-input has-suffix"
+            id="moEditPrice" placeholder="请输入采购价" autocomplete="off">
+          <span class="mo-edit-suffix">¥</span>
         </div>
       </div>
-      <button class="custom-modal-close" onclick="closeOrderDetail()">✕</button>
+      <div class="mo-edit-field">
+        <div class="mo-edit-label">国内单号 <span class="opt">选填</span></div>
+        <input type="text" class="mo-edit-input" id="moEditTracking" placeholder="不填则记为待补录" autocomplete="off">
+        <div class="mo-edit-tip">留空保存后将记为「待补录」，后续可从发货文档自动回补。</div>
+      </div>
+      <div class="mo-edit-field">
+        <div class="mo-edit-row">
+          <div class="mo-edit-col">
+            <div class="mo-edit-label">商品重量 <span class="opt">选填 g</span></div>
+            <div class="mo-edit-input-wrap">
+              <input type="number" inputmode="decimal" min="0" step="0.001" class="mo-edit-input has-suffix"
+                id="moEditWeight" placeholder="请输入商品重量" autocomplete="off">
+              <span class="mo-edit-suffix">g</span>
+            </div>
+          </div>
+          <div class="mo-edit-col customs">
+            <div class="mo-edit-label">报关金额</div>
+            <div class="mo-edit-input-wrap">
+              <input type="text" class="mo-edit-input has-suffix" id="moEditCustoms" readonly tabindex="-1" placeholder="—">
+              <span class="mo-edit-suffix">USD</span>
+            </div>
+          </div>
+        </div>
+        <div class="mo-edit-tip" id="moEditWeightTip">报关金额随商品重量自动联动（3 USD/kg），不可编辑。</div>
+      </div>
+      <div class="mo-edit-field">
+        <div class="mo-edit-label">采购链接 <span class="opt">选填</span></div>
+        <input type="text" class="mo-edit-input" id="moEditLink" placeholder="https://item.taobao.com/item.htm?id=..." autocomplete="off">
+      </div>
+      <div class="mo-edit-field">
+        <div class="mo-edit-label">城市 <span class="opt">不可编辑</span></div>
+        <input type="text" class="mo-edit-input" id="moEditCity" readonly tabindex="-1" placeholder="—">
+      </div>
     </div>
-    <div class="custom-modal-body" id="mOrdDetailBody" style="padding:14px 16px; overflow:auto;"></div>
-    <div class="custom-modal-footer">
-      <button type="button" class="btn btn-primary" onclick="closeOrderDetail()">关闭</button>
-    </div>
+  </div>
+  <div class="mo-sheet-foot mo-edit-foot">
+    <button type="button" class="mo-btn cancel" onclick="closeEdit()">取消</button>
+    <button type="button" class="mo-btn primary" id="moEditSave">保存</button>
+    <button type="button" class="mo-btn dxm" id="moEditSaveDxm">保存并发布店小秘</button>
   </div>
 </div>
 
-<!-- 商品图放大预览 -->
-<div id="mOrdImgModal" class="custom-modal" style="display:none; z-index:10050;">
-  <div class="custom-modal-backdrop" onclick="closeOrderImg()"></div>
-  <div class="custom-modal-dialog" style="max-width:94vw; max-height:88vh; overflow:auto; background:transparent; box-shadow:none; padding:0 0 52px 0;">
-    <img id="mOrdImgLarge" alt="" style="max-width:100%; max-height:74vh; min-width:220px; min-height:180px;
-      object-fit:contain; display:block; margin:0 auto; border-radius:10px; background:#fff;">
-    <div style="text-align:center; margin-top:12px;">
-      <button type="button" class="btn btn-sm" onclick="closeOrderImg()"
-        style="background:#0f172a; color:#fff; border:none; padding:6px 18px;">关闭</button>
-    </div>
+<!-- 店小秘发布进度抽屉 -->
+<div class="mo-mask" id="moDxmMask"></div>
+<div class="mo-sheet" id="moDxmSheet" style="max-height:92dvh;">
+  <div class="mo-sheet-grab"></div>
+  <div class="mo-sheet-head">
+    <div class="t"><h3>保存并发布店小秘</h3><div class="sub" id="moDxmSub">—</div></div>
+    <button type="button" class="mo-close-btn" id="moDxmClose" onclick="closeDxm()">✕</button>
   </div>
+  <div class="mo-sheet-body">
+    <div class="mo-dxm-bar-wrap"><div class="mo-dxm-bar" id="moDxmBar"></div></div>
+    <div id="moDxmSteps"></div>
+    <div class="mo-dxm-result" id="moDxmResult"></div>
+  </div>
+  <div class="mo-sheet-foot">
+    <button type="button" class="mo-btn primary" id="moDxmDone" onclick="closeDxm()">关闭</button>
+  </div>
+</div>
+
+<!-- 订单详情抽屉 -->
+<div class="mo-mask" id="moDetailMask"></div>
+<div class="mo-sheet" id="moDetailSheet" style="max-height:92dvh;">
+  <div class="mo-sheet-grab"></div>
+  <div class="mo-sheet-head">
+    <div class="t"><h3>订单详情</h3><div class="sub" id="moDetailSub">—</div></div>
+    <button type="button" class="mo-close-btn" onclick="closeDetail()">✕</button>
+  </div>
+  <div class="mo-sheet-body" id="moDetailBody">
+    <div class="mo-detail-loading">⏳ 正在加载…</div>
+  </div>
+  <div class="mo-sheet-foot" id="moDetailFoot">
+    <button type="button" class="mo-btn cancel" onclick="closeDetail()">关闭</button>
+    <button type="button" class="mo-btn primary" id="moDetailEditBtn">编辑</button>
+  </div>
+</div>
+
+<!-- 同步抽屉 -->
+<div class="mo-mask" id="moSyncMask"></div>
+<div class="mo-sheet" id="moSyncSheet">
+  <div class="mo-sheet-grab"></div>
+  <div class="mo-sheet-head">
+    <div class="t"><h3>同步订单</h3><div class="sub">从妙手同步订单到订单管理</div></div>
+    <button type="button" class="mo-close-btn" id="moSyncClose" onclick="closeSync()">✕</button>
+  </div>
+  <div class="mo-sheet-body">
+    <div class="mo-form-block">
+      <div class="mo-field">
+        <div class="mo-field-label">时间范围</div>
+        <select class="mo-select" id="moSyncDays">
+          <option value="1">最近 1 天</option>
+          <option value="7" selected>最近 7 天</option>
+          <option value="30">最近 30 天</option>
+          <option value="90">最近 90 天</option>
+        </select>
+      </div>
+    </div>
+    <div class="mo-sync-prog" id="moSyncProg"></div>
+    <div class="mo-sync-tip">💡 同步需登录妙手并按限频逐页拉取，耗时可能较长，请勿关闭页面。</div>
+  </div>
+  <div class="mo-sheet-foot">
+    <button type="button" class="mo-btn plain" onclick="closeSync()">取消</button>
+    <button type="button" class="mo-btn primary" id="moSyncStart">开始同步</button>
+  </div>
+</div>
+
+<!-- 图片预览 -->
+<div class="mo-img-modal" id="moImgModal" onclick="closeImg()">
+  <img id="moImgBig" src="" alt="">
+  <button type="button" onclick="closeImg()">关闭</button>
 </div>
 {% endblock %}
 
@@ -171,41 +484,19 @@
   const IS_ADMIN = {{ 'true' if current_user and current_user.role == 'admin' else 'false' }};
   const USER_PERMS = {{ user_perms | tojson }};
   function hasPerm(key) { return IS_ADMIN || USER_PERMS.includes(key); }
-
-  const ORDER_STATUS_STYLE = {
-    unpaid: { cls: "b-amber", text: "未付款" },
-    wait_confirmed: { cls: "b-amber", text: "待审核" },
-    wait_seller_send: { cls: "b-amber", text: "待发货" },
-    wait_receiver_confirm: { cls: "b-green", text: "已发货" },   // 已发货=绿色
-    finished: { cls: "b-green", text: "已完成" },
-    cancelled: { cls: "b-gray", text: "已关闭" },
-    returned: { cls: "b-red", text: "已退款" },
-    refunding: { cls: "b-red", text: "售后中" },
-  };
-  const SYNC_FALLBACK_STATUSES = [
-    { value: "unpaid", label: "未付款" }, { value: "wait_confirmed", label: "待审核" },
-    { value: "wait_seller_send", label: "待发货" }, { value: "wait_receiver_confirm", label: "已发货" },
-    { value: "finished", label: "已完成" }, { value: "cancelled", label: "未发货退款关闭" },
-    { value: "returned", label: "已发货退款" }, { value: "refunding", label: "售后中" },
-  ];
+  const CAN_EDIT = hasPerm('fulfillment:edit');
+  const CAN_SYNC = hasPerm('fulfillment:edit') || hasPerm('order:sync');
 
   const st = {
-    rows: [], page: 1, page_size: 20, total: 0, pages: 0, loading: false,
-    keyword: "", status: "", shop_id: "", platform: "", date_from: "", date_to: "",
-    statusOptions: [], actIdx: -1,
+    rows: [], page: 1, page_size: 30, total: 0, pages: 0, loading: false,
+    keyword: '', status: '', sku: '', date_from: '', date_to: '',
+    statusOptions: [],
   };
-
-  /* 单据附件类型 (与后端 order_doc_service.DOC_TYPES 保持一致) */
-  const DOC_TYPES = [
-    { key: "purchase_order", label: "采购单", icon: "🧾" },
-    { key: "purchase_invoice", label: "采购发票", icon: "🧮" },
-    { key: "delivery_note", label: "发货单", icon: "📦" },
-    { key: "delivery_track", label: "配送轨迹", icon: "🛣️" },
-    { key: "receipt", label: "签收单", icon: "✍️" },
-    { key: "logistics_invoice", label: "物流发票", icon: "🚚" },
-    { key: "customs_cert", label: "清关证明", icon: "🛃" },
-  ];
-  const docState = { orderId: 0, docType: "" };
+  const editState = { id: 0, orderSn: '', purchaseDate: '', pkgCount: 1, origWeight: '', origCustoms: '', city: '' };
+  let detailId = 0;
+  let syncRunning = false;
+  const CN_BUSY = {};
+  const SHIP_BUSY = {};
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, m => ({
@@ -227,93 +518,104 @@
     return `${cur}${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
   }
 
-  function statusBadge(status, text) {
-    const conf = ORDER_STATUS_STYLE[status] || { cls: "b-gray", text: "" };
-    return `<span class="m-badge ${conf.cls}">${esc(text || conf.text || status || "未知")}</span>`;
+  function fmtDate(v) {
+    const s = String(v || "").trim();
+    return s ? s.slice(0, 16) : "—";
   }
 
-  /* 商品标识: 卡片显示 ≤5 字简版, 复制/详情展示完整版; 空值显示待识别 (下次同步自动重试) */
-  function productChip(short, full) {
-    const s = (short || "").trim() || (full || "").trim();
-    const f = (full || "").trim() || s;
-    if (!s) return `<span class="m-schip">🏷️ 待识别</span>`;
-    if (s === "未知") return `<span class="m-schip">🏷️ 未知</span>`;
-    return `<span class="m-schip amber tap" data-v="${esc(f)}" title="${esc(f)}"
-      onclick="copyToClipboard(this.dataset.v, '商品标识 ')">🏷️ ${esc(s)}</span>`;
+  function todayStr() {
+    const d = new Date();
+    const pad = n => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   }
 
-  function copyChip(text, label) {
-    if (!text) return `<span style="color:#cbd5e1;">—</span>`;
-    return `<span class="m-copy-chip" title="点击复制" data-v="${esc(text)}"
-      onclick="copyToClipboard(this.dataset.v, '${label || ""}')">${esc(text)}</span>`;
+  /* 报关金额(USD) = 商品重量(g) / 1000 * 3, 保留两位小数 */
+  function calcOrderCustomsUsd(weightG) {
+    const s = String(weightG == null ? "" : weightG).trim();
+    const w = Number(s);
+    if (!s || !isFinite(w) || w < 0) return "";
+    return (w * 3 / 1000).toFixed(2);
   }
 
-  /* ───────── 筛选项 / 统计 ───────── */
-  async function loadFilters() {
+  function updateEditCustoms() {
+    const wEl = document.getElementById("moEditWeight");
+    const cEl = document.getElementById("moEditCustoms");
+    if (cEl) cEl.value = calcOrderCustomsUsd(wEl ? wEl.value : "");
+  }
+
+  /* 城市为空时从地址中提取: 静岡市駿河区… → 静岡市; 大分市牧… → 大分市 */
+  function deriveCityFromOrderAddress(address, province) {
+    let s = String(address == null ? "" : address).replace(/\s+/g, "");
+    if (!s) return "";
+    const p = String(province == null ? "" : province).replace(/\s+/g, "");
+    if (p && s.indexOf(p) === 0 && s.length > p.length) {
+      s = s.slice(p.length);
+    } else if (!p) {
+      const mpre = s.match(/^(.{1,5}?[都道府県省])(.+)$/);
+      if (mpre && /^.{1,12}?[市区町村]/.test(mpre[2])) s = mpre[2];
+    }
+    let m = s.match(/^(.{1,12}?市)/);
+    if (m) return m[1];
+    m = s.match(/^(.{1,12}?[区町村])/);
+    return m ? m[1] : "";
+  }
+
+  function isFiltered() {
+    return !!(st.keyword || st.status || st.sku || st.date_from || st.date_to);
+  }
+
+  /* ---------- 筛选项 / 统计 ---------- */
+  async function loadMeta() {
     try {
-      const body = await api("/api/orders/filters");
+      const body = await api("/api/fulfillment/meta");
       const d = body.data || {};
-      st.statusOptions = d.status_options && d.status_options.length ? d.status_options : SYNC_FALLBACK_STATUSES;
-
-      document.getElementById("mOrdFStatus").innerHTML = `<option value="">全部状态</option>` +
-        st.statusOptions.map(s => `<option value="${esc(s.value)}">${esc(s.label)}</option>`).join("");
-      document.getElementById("mOrdFShop").innerHTML = `<option value="">全部店铺</option>` +
-        (d.shops || []).map(s =>
-          `<option value="${esc(s.shop_id)}">${esc(s.shop_name || s.shop_id)}</option>`).join("");
-      document.getElementById("mOrdFPlatform").innerHTML = `<option value="">全部平台</option>` +
-        (d.platforms || []).map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
-
-      renderSub(d);
+      st.statusOptions = (d.order_statuses || []).slice();
+      [["cancelled", "已关闭"], ["returned", "已退还"]].forEach(([code, text]) => {
+        if (!st.statusOptions.some(s => s.code === code)) st.statusOptions.push({ code, text, count: 0 });
+      });
+      const sel = document.getElementById("moFStatus");
+      sel.innerHTML = `<option value="">全部状态</option>` + st.statusOptions.map(s =>
+        `<option value="${esc(s.code)}">${esc(s.text || s.code)}${s.count ? `（${s.count}）` : ""}</option>`).join("");
+      sel.value = st.status;
     } catch (e) {
-      if (e.message !== "未登录") showToast("加载筛选项失败: " + e.message, "error");
+      if (e.message !== "未登录") showToast("筛选项加载失败: " + e.message, "error");
     }
   }
 
-  /* 统计并入副标题: 共 N 单 · 待发货 X · 已发货 Y · 上次同步 */
-  function renderSub(d) {
-    const sub = document.getElementById("mOrdSub");
-    const total = (d && d.total) || 0;
-    if (!total) { sub.innerHTML = "暂无订单，点右上 📥 同步"; return; }
-    const stats = (d && d.stats) || {};
-    const pending = (stats.wait_confirmed || 0) + (stats.wait_seller_send || 0);
-    const shipped = stats.wait_receiver_confirm || 0;
-    const parts = [`共 ${total} 单`];
-    if (pending) parts.push(`<span style="color:#c2410c; font-weight:700;">待处理 ${pending}</span>`);
-    if (shipped) parts.push(`已发货 ${shipped}`);
-    if (d && d.last_sync) parts.push(`上次同步 ${esc(String(d.last_sync).slice(5, 16))}`);
-    sub.innerHTML = parts.join('<span class="m-psub-sep">·</span>');
+  function renderSub() {
+    const sub = document.getElementById("moSub");
+    if (!st.total) { sub.innerText = "共 0 单"; return; }
+    sub.innerText = `共 ${st.total} 单` + (isFiltered() ? " · 已筛选" : "");
   }
 
-  /* ───────── 列表 ───────── */
-  function buildQuery() {
-    return new URLSearchParams({
-      keyword: st.keyword, status: st.status, shop_id: st.shop_id, platform: st.platform,
-      date_from: st.date_from, date_to: st.date_to,
-      page: st.page, page_size: st.page_size,
-    }).toString();
-  }
-
+  /* ---------- 列表 ---------- */
   async function loadOrders(reset = true) {
     if (st.loading) return;
     st.loading = true;
-    const listEl = document.getElementById("mOrdList");
+    const listEl = document.getElementById("moList");
     if (reset) {
       st.page = 1;
       st.rows = [];
-      listEl.innerHTML = `<div class="m-card" style="text-align:center; padding:32px; color:#94a3b8;">⏳ 加载中...</div>`;
+      listEl.innerHTML = `<div class="mo-empty"><div class="ico">⏳</div>正在加载订单…</div>`;
     }
+    const params = new URLSearchParams({
+      keyword: st.keyword, status: st.status, sku: st.sku,
+      date_from: st.date_from, date_to: st.date_to,
+      page: st.page, page_size: st.page_size,
+    });
     try {
-      const body = await api("/api/orders?" + buildQuery());
+      const body = await api("/api/fulfillment/orders?" + params.toString());
       const d = body.data || {};
       st.total = d.total || 0;
       st.pages = d.pages || 0;
-      st.rows = reset ? (d.rows || []) : st.rows.concat(d.rows || []);
+      const rows = d.items || d.rows || [];
+      st.rows = reset ? rows : st.rows.concat(rows);
       renderCards();
+      renderSub();
       renderLoadMore();
     } catch (e) {
       if (e.message !== "未登录") {
-        listEl.innerHTML = `<div class="m-empty"><div class="m-empty-ico">❌</div>
-          <div class="m-empty-txt">加载失败：${esc(e.message)}</div></div>`;
+        listEl.innerHTML = `<div class="mo-empty"><div class="ico">❌</div>加载失败：${esc(e.message)}</div>`;
       }
     } finally {
       st.loading = false;
@@ -321,464 +623,977 @@
   }
 
   function renderLoadMore() {
-    const box = document.getElementById("mOrdLoadMore");
-    if (st.rows.length >= st.total || !st.total) { box.style.display = "none"; return; }
+    const box = document.getElementById("moLoadMore");
+    if (!st.total || st.rows.length >= st.total || st.page >= st.pages) {
+      box.style.display = "none";
+      return;
+    }
     box.style.display = "flex";
-    document.getElementById("mOrdMoreTxt").innerText = `已显示 ${st.rows.length} / ${st.total} 单`;
+    document.getElementById("moMoreTxt").innerText = `已显示 ${st.rows.length} / ${st.total} 单`;
   }
 
-  function isFiltered() {
-    return !!(st.keyword || st.status || st.shop_id || st.platform || st.date_from || st.date_to);
+  /* ---------- 列表状态 / 轨迹 / 提醒渲染 ---------- */
+  const MO_DELIVERED_RE = /签收|妥投|配达|配達|受取|お届け完了|delivered|已送达|投递成功|标记送达/i;
+  const MO_STATUS_STYLE = {
+    unpaid: { bg: "#fef3c7", color: "#b45309", text: "未付款" },
+    wait_confirmed: { bg: "#fef9c3", color: "#a16207", text: "待审核" },
+    wait_seller_send: { bg: "#ffedd5", color: "#c2410c", text: "待发货" },
+    wait_receiver_confirm: { bg: "#dcfce7", color: "#15803d", text: "已发货" },
+    finished: { bg: "#f0fdf4", color: "#15803d", text: "已完成" },
+    cancelled: { bg: "#f1f5f9", color: "#64748b", text: "已关闭" },
+    returned: { bg: "#fef2f2", color: "#dc2626", text: "已退款" },
+    refunding: { bg: "#fdf2f8", color: "#be185d", text: "售后中" },
+  };
+
+  function decodeEntities(s) {
+    return String(s == null ? "" : s)
+      .replace(/&#(\d+);/g, (m, d) => String.fromCharCode(Number(d)))
+      .replace(/&#x([0-9a-f]+);/gi, (m, h) => String.fromCharCode(parseInt(h, 16)))
+      .replace(/&(amp|lt|gt|quot|apos|nbsp);/gi, (m, n) => ({
+        amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ",
+      }[n.toLowerCase()]));
+  }
+
+  function parseTime(v) {
+    const s = String(v || "").trim();
+    if (!s) return NaN;
+    return new Date(s.replace(/-/g, "/")).getTime();
+  }
+
+  function trackStaleDays(time) {
+    const t = parseTime(time);
+    if (isNaN(t)) return null;
+    return Math.floor((Date.now() - t) / 86400000);
+  }
+
+  function deliveryDeadlineState(raw) {
+    const t = parseTime(raw);
+    if (isNaN(t)) return null;
+    const diff = t - Date.now();
+    if (diff <= 0) return { overdue: true, days: 0, text: "已超期" };
+    const days = Math.ceil(diff / 86400000);
+    if (days > 2) return null;
+    return { overdue: false, days, text: `差${days}天` };
+  }
+
+  function orderStatusHtml(o) {
+    const status = String(o.order_status || o.package_status || "").trim();
+    const text = String(o.order_status_text || o.package_status_text || "").trim();
+    const conf = MO_STATUS_STYLE[status] || { bg: "#f1f5f9", color: "#475569", text: "" };
+    const label = text || conf.text || status || "—";
+    return `<span class="mo-pill" style="background:${conf.bg};color:${conf.color};">${esc(label)}</span>`;
+  }
+
+  function countdownInfo(dl) {
+    const end = parseTime(dl);
+    if (isNaN(end)) return null;
+    const diff = end - Date.now();
+    const leftMin = Math.max(0, Math.floor(Math.abs(diff) / 60000));
+    const dLeft = Math.floor(leftMin / 1440);
+    const hLeft = Math.floor((leftMin % 1440) / 60);
+    const mLeft = leftMin % 60;
+    const txt = dLeft > 0 ? `${dLeft}d${hLeft}h${mLeft}m`
+      : hLeft > 0 ? `${hLeft}h${mLeft}m` : `${mLeft}m`;
+    return { over: diff <= 0, txt };
+  }
+
+  function countdownHtml(o) {
+    const dl = String(o.ship_deadline_at || "").trim();
+    if (!dl) return "";
+    const info = countdownInfo(dl);
+    if (!info) return "";
+    return `<span class="mo-tag countdown${info.over ? " over" : ""} js-mo-cd" data-dl="${esc(dl)}"
+      title="发货截止 ${esc(dl)}${info.over ? "（已超时）" : ""}">${info.over ? "超时" : "剩余"} ${info.txt}</span>`;
+  }
+
+  function trackStatusHtml(o) {
+    const s = String(o.track_status_name || "").trim();
+    if (!s) return `<span class="mo-pill" style="background:#f1f5f9;color:#94a3b8;">—</span>`;
+    let bg = "#f1f5f9", color = "#475569";
+    const done = MO_DELIVERED_RE.test(s);
+    if (/标记送达/.test(s)) { bg = "#dcfce7"; color = "#1d4ed8"; }
+    else if (done) { bg = "#dcfce7"; color = "#15803d"; }
+    else if (/退回|退件|退运|异常|失败|丢失|扣留|销毁|return|failed|exception|expired/i.test(s)) { bg = "#fef2f2"; color = "#dc2626"; }
+    else if (/派送|派件|运输|转运|已发出|出库|清关|离港|到港|到达|transit|out for delivery|departed|arrived/i.test(s)) { bg = "#eff6ff"; color = "#1d4ed8"; }
+    else if (/揽收|收寄|已收件|pick ?up|collected/i.test(s)) { bg = "#eef2ff"; color = "#4338ca"; }
+    return `<span class="mo-pill" style="background:${bg};color:${color};">${esc(s)}</span>`;
+  }
+
+  function onlineRegHtml(o) {
+    const reg = Number(o.online_registered);
+    const ignored = Number(o.online_unreg_ignored);
+    if (ignored) return "";
+    if (reg === 1) return `<span class="mo-tag reg-ok">在线已登记</span>`;
+    if (reg === 2) return `<span class="mo-tag reg-warn">在线缺信息</span>`;
+    if (reg === 0) return `<span class="mo-tag reg-err">未在线登记</span>`;
+    return "";
+  }
+
+  function latestTrackHtml(o) {
+    const desc = decodeEntities(String(o.track_desc || "").trim());
+    const time = String(o.track_time || "").trim();
+    const statusDone = MO_DELIVERED_RE.test(String(o.track_status_name || ""));
+    const dlRaw = String(o.latest_delivery_at || "").trim();
+    let dlTag = "";
+    if (dlRaw && !statusDone && !MO_DELIVERED_RE.test(desc)) {
+      const st = deliveryDeadlineState(dlRaw);
+      dlTag = `<span class="mo-tag js-mo-dl-tag${st ? (st.overdue ? " overdue" : " due") : ""}"
+        data-dl="${esc(dlRaw)}"${st ? "" : ` style="display:none;"`}>${st ? st.text : ""}</span>`;
+    }
+    const staleDays = time ? trackStaleDays(time) : null;
+    const stale = !statusDone && !MO_DELIVERED_RE.test(desc)
+      && staleDays !== null && staleDays >= 3;
+    const staleTag = stale
+      ? `<span class="mo-tag stale" title="已 ${staleDays} 天无轨迹更新">停${staleDays}天</span>` : "";
+    const badges = (dlTag || staleTag)
+      ? `<span class="mo-track-badges">${dlTag}${staleTag}</span>` : "";
+    return `<div class="mo-track-wrap">
+      <div class="mo-track-top">
+        <span class="mo-track-desc${stale ? " stale" : ""}">${esc(desc || "—")}</span>
+        ${badges}
+      </div>
+      ${time ? `<span class="mo-track-time">🕐 ${esc(time)}</span>` : ""}
+    </div>`;
+  }
+
+  function refreshCardTimers() {
+    document.querySelectorAll(".js-mo-cd[data-dl]").forEach(el => {
+      const info = countdownInfo(el.dataset.dl);
+      if (!info) { el.style.display = "none"; return; }
+      el.classList.toggle("over", info.over);
+      el.innerText = (info.over ? "超时" : "剩余") + " " + info.txt;
+    });
+    document.querySelectorAll(".js-mo-dl-tag[data-dl]").forEach(el => {
+      const st = deliveryDeadlineState(el.dataset.dl);
+      el.className = "mo-tag js-mo-dl-tag" + (st ? (st.overdue ? " overdue" : " due") : "");
+      el.style.display = st ? "" : "none";
+      el.innerText = st ? st.text : "";
+    });
   }
 
   function renderCards() {
-    const listEl = document.getElementById("mOrdList");
+    const listEl = document.getElementById("moList");
     if (!st.rows.length) {
-      listEl.innerHTML = `<div class="m-empty">
-        <div class="m-empty-ico">${isFiltered() ? "🔍" : "🧾"}</div>
-        <div class="m-empty-txt">${isFiltered()
-          ? "未找到符合条件的订单，试试调整关键词或重置筛选"
-          : "暂无订单数据，点右上角 📥 从妙手同步"}</div></div>`;
+      listEl.innerHTML = `<div class="mo-empty"><div class="ico">${isFiltered() ? "🔍" : "🧾"}</div>${
+        isFiltered() ? "没有符合条件的订单" : "暂无订单数据，点击右上角同步"}</div>`;
       return;
     }
-    listEl.innerHTML = st.rows.map((o, i) => {
-      const thumb = o.cover_img || "";
-      const big = o.cover_img_big || thumb;
-      const time = (o.gmt_order || "").slice(0, 16);
-      return `
-      <div class="m-card">
-        <div style="display:flex; gap:10px; align-items:flex-start;">
-          <div style="flex-shrink:0; width:64px; height:64px; border-radius:10px; overflow:hidden;
-              border:1px solid #e2e8f0; background:#f8fafc; display:flex; align-items:center;
-              justify-content:center; color:#cbd5e1; font-size:1.2rem;${big ? " cursor:zoom-in;" : ""}"
-            ${big ? `data-big="${esc(big)}" data-thumb="${esc(thumb)}"` : ""}
-            onclick="openOrderImg(this.dataset.big, this.dataset.thumb)">
-            ${thumb
-              ? `<img src="${esc(thumb)}" alt="" loading="lazy" style="width:100%; height:100%; object-fit:cover; display:block;"
-                   onerror="this.parentElement.innerHTML='🖼️'">`
-              : "🖼️"}
+    listEl.innerHTML = st.rows.map(o => {
+      const img = o.cover_img || o.cover_img_big || "";
+      const big = o.cover_img_big || img;
+      const sku = String(o.sku || "").trim();
+      return `<div class="mo-card">
+        <div class="mo-card-main">
+          <div class="mo-thumb${img ? "" : " empty"}"${img ? ` onclick="openImg(this.dataset.src)" data-src="${esc(big)}"` : ""}>
+            ${img ? `<img src="${esc(img)}" alt="" loading="lazy" onerror="this.parentElement.classList.add('empty');this.parentElement.innerHTML='🖼️'">` : "🖼️"}
           </div>
-          <div style="flex:1; min-width:0;">
-            <div class="m-card-title">
-              ${copyChip(o.order_sn, "订单号")}
-              ${statusBadge(o.package_status, o.package_status_text)}
-            </div>
-            <div class="m-card-sub">
-              ${productChip(o.product_label_short, o.product_label)}
-              ${o.shop_name ? `<span class="m-schip">🏬 ${esc(o.shop_name)}</span>` : ""}
-              <span class="m-schip blue">💰 ${fmtMoney(o.order_amount, o.currency)}</span>
-              ${time ? `<span class="m-schip">🕐 ${esc(time)}</span>` : ""}
-              ${o.sku ? `<span class="m-schip tap" data-v="${esc(o.sku)}"
-                 onclick="copyToClipboard(this.dataset.v, 'SKU ')">SKU ${esc(o.sku)}</span>` : ""}
-              ${o.tracking_no ? `<span class="m-schip tap" data-v="${esc(o.tracking_no)}"
-                 onclick="copyToClipboard(this.dataset.v, '运单号 ')">📦 ${esc(o.tracking_no)}</span>` : ""}
+          <div class="mo-card-info">
+            <div class="mo-order-sn">${esc(o.order_sn || "—")}</div>
+            <div class="mo-sku">
+              <span class="mo-sku-label">SKU</span>
+              <span class="mo-sku-val" title="${esc(sku)}">${esc(sku || "—")}</span>
             </div>
           </div>
         </div>
-        <div class="m-card-foot">
-          <button class="m-btn-main" type="button" onclick="openOrderDetail(${o.id})">📋 详情</button>
-          <button class="m-more-btn" type="button" onclick="openOrderActions(${i})">⋯</button>
+        <div class="mo-meta">
+          <div class="mo-meta-row">
+            <span class="mo-meta-label">订单状态</span>
+            <span class="mo-meta-val">${orderStatusHtml(o)}${countdownHtml(o)}</span>
+          </div>
+          <div class="mo-meta-row">
+            <span class="mo-meta-label">运单状态</span>
+            <span class="mo-meta-val">${trackStatusHtml(o)}${onlineRegHtml(o)}</span>
+          </div>
+          <div class="mo-meta-row">
+            <span class="mo-meta-label">最新轨迹</span>
+            ${latestTrackHtml(o)}
+          </div>
+        </div>
+        <div class="mo-card-actions">
+          <button type="button" class="mo-btn detail" onclick="openDetail(${Number(o.id) || 0})">详情</button>
+          ${CAN_EDIT ? `<button type="button" class="mo-btn edit" onclick="openEdit(${Number(o.id) || 0})">编辑</button>` : ""}
+          ${CAN_EDIT ? `<button type="button" class="mo-btn cn" onclick="syncTrackBoth(${Number(o.id) || 0}, this)">轨迹同步</button>` : ""}
+          ${CAN_EDIT && canShipOrder(o) ? `<button type="button" class="mo-btn ship" onclick="shipOrder(${Number(o.id) || 0}, this)">发货</button>` : ""}
         </div>
       </div>`;
     }).join("");
   }
 
-  /* ───────── ⋯ 快捷操作抽屉 ───────── */
-  function infoRow(k, v) { return `<div class="m-info-row"><span class="k">${k}</span><span class="v">${v}</span></div>`; }
+  /* ---------- 轨迹同步 / 发货 ---------- */
+  function canShipOrder(o) {
+    if (!o) return false;
+    const s = String(o.package_status || o.order_status || "");
+    return s === "wait_seller_send" && !!String(o.tracking_no || "").trim();
+  }
 
-  function openOrderActions(i) {
-    const o = st.rows[i];
-    if (!o) return;
-    st.actIdx = i;
-    document.getElementById("mOrdActInfo").innerHTML = `<div class="m-info-list">
-      ${infoRow("订单号", copyChip(o.order_sn, "订单号"))}
-      ${infoRow("妙手包裹", copyChip(o.app_package_no, "包裹号"))}
-      ${infoRow("运单号", copyChip(o.tracking_no, "运单号"))}
-      ${infoRow("店铺", esc(o.shop_name || "—"))}
-      ${infoRow("状态", statusBadge(o.package_status, o.package_status_text))}
-    </div>`;
-    const acts = [];
-    acts.push(`<button class="m-act-item" type="button" onclick="closeOrderActions(); openOrderDetail(${o.id});">
-      <span class="m-act-ico">📋</span>查看订单详情<span class="m-act-arrow">›</span></button>`);
-    if (o.tracking_no) {
-      acts.push(`<button class="m-act-item" type="button" data-v="${esc(o.tracking_no)}"
-        onclick="copyToClipboard(this.dataset.v, '运单号 '); window.open('https://t.17track.net/zh-cn#nums=' + encodeURIComponent(this.dataset.v), '_blank');">
-        <span class="m-act-ico">↗</span>复制并在 17TRACK 查询<span class="m-act-arrow">›</span></button>`);
+  function isInvalidDomesticNo(no) {
+    return !no || ["待补录", "待补充", "待定", "待填", "暂无", "无"].includes(no);
+  }
+
+  async function syncTrackBoth(orderId, btn) {
+    if (!CAN_EDIT) { showToast("无轨迹同步权限", "error"); return; }
+    const oid = Number(orderId) || 0;
+    if (!oid || CN_BUSY[oid]) return;
+    const row = st.rows.find(r => Number(r.id) === oid) || {};
+    const rawNo = String(row.domestic_tracking_no || "").trim();
+    const hasDomestic = !isInvalidDomesticNo(rawNo);
+    const srcId = Number(row.src_id || row.source_row_id || 0);
+    if (!srcId && !hasDomestic) {
+      showToast("该订单暂无运单号或国内单号，无法同步轨迹", "error");
+      return;
     }
-    if (o.cover_img_big || o.cover_img) {
-      const big = o.cover_img_big || o.cover_img;
-      acts.push(`<button class="m-act-item" type="button" data-big="${esc(big)}" data-thumb="${esc(o.cover_img || "")}"
-        onclick="closeOrderActions(); openOrderImg(this.dataset.big, this.dataset.thumb);">
-        <span class="m-act-ico">🖼️</span>查看商品图<span class="m-act-arrow">›</span></button>`);
+    CN_BUSY[oid] = true;
+    const oldText = btn ? btn.innerText : "";
+    if (btn) { btn.disabled = true; btn.innerText = "同步中…"; }
+    showToast("正在并行同步订单轨迹与国内轨迹，请稍候…", "info");
+    try {
+      // 订单轨迹与国内轨迹互不依赖: 并行请求
+      const intlPromise = srcId
+        ? api(`/api/orders/${srcId}/track/refresh`, { method: "POST", body: "{}" })
+        : Promise.resolve(null);
+      const domesticPromise = hasDomestic
+        ? api(`/api/fulfillment/orders/${oid}/domestic-track/refresh`, { method: "POST", body: "{}" })
+        : Promise.resolve(null);
+      const [intlRes, domRes] = await Promise.allSettled([intlPromise, domesticPromise]);
+      const parts = [];
+      let failed = 0;
+
+      if (!srcId) {
+        parts.push("订单轨迹跳过（无来源订单号）");
+      } else if (intlRes.status === "fulfilled") {
+        const d = (intlRes.value && intlRes.value.data) || {};
+        if (d.tracking_no) row.tracking_no = d.tracking_no;
+        if (d.track_status_name !== undefined) row.track_status_name = d.track_status_name || "";
+        if (d.track_desc !== undefined) row.track_desc = d.track_desc || "";
+        if (d.track_time !== undefined) row.track_time = d.track_time || "";
+        if (d.track_refreshed_at !== undefined) row.track_refreshed_at = d.track_refreshed_at || "";
+        parts.push(d.skipped ? `订单轨迹：${d.skipped}（跳过）` : "订单轨迹已更新");
+      } else {
+        failed += 1;
+        const msg = (intlRes.reason && intlRes.reason.message) || "未知错误";
+        parts.push("订单轨迹失败：" + msg);
+      }
+
+      if (!hasDomestic) {
+        parts.push("国内轨迹跳过（未填写国内单号）");
+      } else if (domRes.status === "fulfilled") {
+        const d = (domRes.value && domRes.value.data) || {};
+        const details = Array.isArray(d.domestic_track_details) ? d.domestic_track_details : [];
+        row.domestic_track_desc = d.domestic_track_desc || "";
+        row.domestic_track_time = d.domestic_track_time || "";
+        row.domestic_track_details = details;
+        row.domestic_track_refreshed_at = d.domestic_track_refreshed_at || "";
+        parts.push(d.cached
+          ? `国内轨迹远程受限已保留上次结果${details.length ? `（${details.length} 个节点）` : ""}`
+          : `国内轨迹已同步${details.length ? `（${details.length} 个节点）` : ""}`);
+      } else {
+        failed += 1;
+        const msg = (domRes.reason && domRes.reason.message) || "未知错误";
+        parts.push("国内轨迹失败：" + msg);
+      }
+
+      showToast("轨迹同步：" + parts.join("；"), failed ? "error" : "success");
+      await loadOrders(true);
+      if (detailId === oid) openDetail(oid, true);
+    } catch (e) {
+      if (e.message !== "未登录") showToast("轨迹同步失败：" + e.message, "error");
+    } finally {
+      CN_BUSY[oid] = false;
+      if (btn) { btn.disabled = false; btn.innerText = oldText; }
     }
-    document.getElementById("mOrdActs").innerHTML = acts.join("");
-    document.getElementById("mOrdActMask").classList.add("open");
-    document.getElementById("mOrdActSheet").classList.add("open");
   }
 
-  function closeOrderActions() {
-    document.getElementById("mOrdActMask").classList.remove("open");
-    document.getElementById("mOrdActSheet").classList.remove("open");
+  async function shipOrder(orderId, btn) {
+    if (!CAN_EDIT) { showToast("无发货权限", "error"); return; }
+    const oid = Number(orderId) || 0;
+    if (!oid || SHIP_BUSY[oid]) return;
+    const row = st.rows.find(r => Number(r.id) === oid);
+    if (!canShipOrder(row)) {
+      showToast("当前订单不可发货（需待发货且已有运单号）", "error");
+      return;
+    }
+    SHIP_BUSY[oid] = true;
+    const oldText = btn ? btn.innerText : "";
+    if (btn) { btn.disabled = true; btn.innerText = "发货中…"; }
+    showToast("正在调用店小秘发货，请稍候…", "info");
+    try {
+      const res = await api(`/api/fulfillment/orders/${oid}/ship`, {
+        method: "POST", body: JSON.stringify({}),
+      });
+      showToast((res && res.msg) || "发货成功，订单已更新为已发货", "success");
+      await loadOrders(true);
+      if (detailId === oid) openDetail(oid, true);
+    } catch (e) {
+      if (e.message !== "未登录") showToast("发货失败：" + e.message, "error");
+    } finally {
+      SHIP_BUSY[oid] = false;
+      if (btn) { btn.disabled = false; btn.innerText = oldText; }
+    }
   }
 
-  /* ───────── 筛选抽屉 ───────── */
-  function openFilterSheet() {
-    document.getElementById("mOrdFilterMask").classList.add("open");
-    document.getElementById("mOrdFilterSheet").classList.add("open");
+  /* ---------- 筛选 ---------- */
+  function openFilter() {
+    document.getElementById("moFilterMask").classList.add("open");
+    document.getElementById("moFilterSheet").classList.add("open");
   }
-  function closeFilterSheet() {
-    document.getElementById("mOrdFilterMask").classList.remove("open");
-    document.getElementById("mOrdFilterSheet").classList.remove("open");
+  function closeFilter() {
+    document.getElementById("moFilterMask").classList.remove("open");
+    document.getElementById("moFilterSheet").classList.remove("open");
   }
   function syncFilterDot() {
-    document.getElementById("mOrdFilterBtn").classList.toggle("active", isFiltered());
+    document.getElementById("moFilterBtn").classList.toggle("active", isFiltered());
   }
   function applyFilters() {
-    st.keyword = document.getElementById("mOrdKw").value.trim();
-    st.status = document.getElementById("mOrdFStatus").value;
-    st.shop_id = document.getElementById("mOrdFShop").value;
-    st.platform = document.getElementById("mOrdFPlatform").value;
-    st.date_from = document.getElementById("mOrdFDateFrom").value;
-    st.date_to = document.getElementById("mOrdFDateTo").value;
+    st.keyword = document.getElementById("moKw").value.trim();
+    st.status = document.getElementById("moFStatus").value;
+    st.sku = document.getElementById("moFSku").value.trim();
+    st.date_from = document.getElementById("moFDateFrom").value;
+    st.date_to = document.getElementById("moFDateTo").value;
     syncFilterDot();
-    closeFilterSheet();
+    closeFilter();
     loadOrders(true);
   }
   function resetFilters() {
-    ["mOrdFStatus", "mOrdFShop", "mOrdFPlatform", "mOrdFDateFrom", "mOrdFDateTo"].forEach(id => {
-      document.getElementById(id).value = "";
+    ["moFStatus", "moFSku", "moFDateFrom", "moFDateTo"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = "";
     });
-    st.keyword = "";
-    st.status = st.shop_id = st.platform = st.date_from = st.date_to = "";
+    document.getElementById("moKw").value = "";
+    st.keyword = st.status = st.sku = st.date_from = st.date_to = "";
     syncFilterDot();
-    closeFilterSheet();
+    closeFilter();
     loadOrders(true);
   }
 
-  /* ───────── 详情 ───────── */
-  async function openOrderDetail(id) {
-    docState.orderId = id;
-    const modal = document.getElementById("mOrdDetailModal");
-    const bodyEl = document.getElementById("mOrdDetailBody");
-    document.getElementById("mOrdDetailTitle").innerText = "订单详情";
-    document.getElementById("mOrdDetailSub").innerText = "加载中...";
-    bodyEl.innerHTML = `<div class="m-empty"><div class="m-empty-ico">⏳</div>
-      <div class="m-empty-txt">正在加载订单详情…</div></div>`;
-    modal.style.display = "flex";
+  /* ---------- 编辑 (手机布局: 采购价 / 国内单号 / 商品重量) ---------- */
+  function openEditSheet() {
+    document.getElementById("moEditMask").classList.add("open");
+    document.getElementById("moEditSheet").classList.add("open");
+  }
+  function closeEdit() {
+    document.getElementById("moEditMask").classList.remove("open");
+    document.getElementById("moEditSheet").classList.remove("open");
+    editState.id = 0;
+  }
+
+  async function openEdit(id) {
+    if (!CAN_EDIT) { showToast("无编辑权限", "error"); return; }
+    if (!id) return;
+    editState.id = id;
+    editState.orderSn = "";
+    editState.purchaseDate = todayStr();
+    editState.pkgCount = 1;
+    editState.origWeight = "";
+    editState.origCustoms = "";
+    editState.city = "";
+    document.getElementById("moEditSub").innerText = "加载中…";
+    document.getElementById("moEditPrice").value = "";
+    document.getElementById("moEditCustoms").value = "";
+    document.getElementById("moEditTracking").value = "";
+    document.getElementById("moEditWeight").value = "";
+    document.getElementById("moEditCity").value = "";
+    document.getElementById("moEditLink").value = "";
+    const saveBtn = document.getElementById("moEditSave");
+    const dxmBtn = document.getElementById("moEditSaveDxm");
+    saveBtn.disabled = true;
+    dxmBtn.disabled = true;
+    openEditSheet();
     try {
-      const body = await api(`/api/orders/${id}`);
+      const body = await api(`/api/fulfillment/orders/${id}/supplement`);
       const o = body.data || {};
-      const items = o.items || [];
-      const raw = o.raw || {};
-      const orderInfo = raw.orderInfo || {};
-      const consignee = raw.consigneeInfo || {};
-      const logistics = raw.logisticsAgentProductInfo || {};
-
-      document.getElementById("mOrdDetailTitle").innerText = o.order_sn || "订单详情";
-      document.getElementById("mOrdDetailSub").innerHTML =
-        `${esc(o.platform_name || o.platform || "")}${o.shop_name ? " · " + esc(o.shop_name) : ""}`;
-
-      const row = (k, v) => `<div class="m-detail-row"><span class="m-dr-label">${k}</span>
-        <span class="m-dr-val">${v || "—"}</span></div>`;
-
-      const detailRows = `<div class="m-detail-rows">
-        ${row("订单状态", statusBadge(o.package_status, o.package_status_text))}
-        ${row("商品标识", esc(o.product_label))}
-        ${row("简版标识", productChip(o.product_label_short, o.product_label))}
-        ${row("平台状态", esc(o.platform_status))}
-        ${row("妙手包裹号", copyChip(o.app_package_no, "包裹号"))}
-        ${row("站点", esc(o.site))}
-        ${row("下单时间", esc(o.gmt_order))}
-        ${row("支付时间", esc(o.gmt_pay))}
-        ${row("发货时间", esc(o.gmt_delivery))}
-        ${row("最迟发货", esc(o.gmt_last_delivery))}
-        ${row("最迟送达", o.latest_delivery_at ? `<span style="color:#ea580c; font-weight:700;">${esc(o.latest_delivery_at)}</span>` : "")}
-        ${row("订单金额", fmtMoney(o.order_amount, o.currency))}
-        ${row("支付金额", fmtMoney(o.pay_amount, o.currency))}
-        ${row("商品金额", fmtMoney(o.product_amount, o.currency))}
-        ${row("平台佣金", fmtMoney(o.commission_fee, o.currency))}
-        ${row("收货地区", esc([consignee.countryName || consignee.country, consignee.state].filter(Boolean).join(" / ")))}
-        ${row("运单号", copyChip(o.tracking_no, "运单号"))}
-        ${row("物流公司", esc(logistics.logisticsCompany || logistics.productName || ""))}
-        ${row("买家留言", esc(orderInfo.buyerMessage))}
-        ${row("备注", esc(orderInfo.appNote || orderInfo.sellerNote))}
-      </div>`;
-
-      const itemCards = items.map(it => `
-        <div style="display:flex; gap:10px; padding:10px; border:1px solid #e2e8f0; border-radius:10px;
-            margin-bottom:8px; background:#fff;">
-          <div style="width:52px; height:52px; border-radius:8px; overflow:hidden; flex-shrink:0;
-              background:#f1f5f9; display:flex; align-items:center; justify-content:center; color:#cbd5e1;"
-            data-big="${esc(it.originalPicUrl || it.picUrl || "")}" data-thumb="${esc(it.picUrl || "")}"
-            onclick="openOrderImg(this.dataset.big, this.dataset.thumb)">
-            ${it.picUrl ? `<img src="${esc(it.picUrl)}" alt="" style="width:100%; height:100%; object-fit:cover;"
-              onerror="this.parentElement.innerHTML='🖼️'">` : "🖼️"}
-          </div>
-          <div style="flex:1; min-width:0;">
-            <div style="font-size:0.8rem; color:#0f172a; line-height:1.45;">${esc(it.title || "—")}</div>
-            <div style="font-size:0.72rem; color:#94a3b8; margin-top:4px; word-break:break-all;">
-              SKU: ${esc(it.platformOuterSkuId || it.platformItemId || "—")}
-              ${it.skuSubName ? " · " + esc(it.skuSubName) : ""}
-            </div>
-          </div>
-          <div style="text-align:right; flex-shrink:0;">
-            <div style="font-size:0.78rem; font-weight:700; color:#0f172a;">${fmtMoney(it.originalPrice, o.currency)}</div>
-            <div style="font-size:0.72rem; color:#64748b;">× ${it.quantity || 0}</div>
-          </div>
-        </div>`).join("");
-
-      // 单据附件: 每类显示份数, 未上传可直接点「＋」上传
-      const docCount = {};
-      (o.docs || []).forEach(d => { docCount[d.doc_type] = (docCount[d.doc_type] || 0) + 1; });
-      const docSection = `<div style="font-size:0.82rem; font-weight:700; color:#334155; margin:14px 0 8px;">
-          📎 单据附件</div>
-        <div class="m-detail-rows">
-          ${DOC_TYPES.map(d => `<div class="m-detail-row">
-            <span class="m-dr-label">${d.icon} ${d.label}</span>
-            <span class="m-dr-val" style="display:flex; align-items:center; gap:8px; justify-content:flex-end;">
-              ${docCount[d.key]
-                ? `<button type="button" class="m-doc-count" onclick="openDocList('${d.key}')">📎 ${docCount[d.key]} 个文件</button>`
-                : `<span style="color:#cbd5e1; font-size:0.75rem;">未上传</span>`}
-              <button type="button" class="m-doc-add" title="上传${d.label}" onclick="pickDoc('${d.key}')">＋</button>
-            </span>
-          </div>`).join("")}
-        </div>`;
-
-      bodyEl.innerHTML = detailRows + docSection + `
-        <div style="font-size:0.82rem; font-weight:700; color:#334155; margin:14px 0 8px;">
-          📦 商品明细（${items.length}）</div>
-        ${itemCards || `<div class="m-empty-txt" style="color:#94a3b8;">无商品明细</div>`}`;
+      if (editState.id !== id) return;
+      editState.orderSn = o.order_sn || "";
+      editState.purchaseDate = o.purchase_date || todayStr();
+      editState.pkgCount = Number(o.domestic_package_count) > 0 ? Number(o.domestic_package_count) : 1;
+      const rawNo = String(o.domestic_tracking_no || "").trim();
+      const weight = String(o.product_weight_g || "").trim();
+      const customs = String(o.customs_amount_usd || "").trim();
+      editState.origWeight = weight;
+      editState.origCustoms = customs;
+      editState.city = String(o.receiver_city || "").trim();
+      document.getElementById("moEditSub").innerText = editState.orderSn || "—";
+      document.getElementById("moEditPrice").value = String(o.purchase_price || "").trim();
+      document.getElementById("moEditTracking").value = rawNo === "待补录" ? "" : rawNo;
+      document.getElementById("moEditWeight").value = weight;
+      document.getElementById("moEditCustoms").value = customs || calcOrderCustomsUsd(weight);
+      document.getElementById("moEditCity").value = editState.city;
+      document.getElementById("moEditLink").value = String(o.purchase_link || "").trim();
+      document.getElementById("moEditWeightTip").innerText = "报关金额按商品重量自动联动（3 USD/kg）。";
+      if (!editState.city) {
+        const oid = id;
+        fetch(`/api/fulfillment/orders/${oid}/receiver`, { cache: "no-store" })
+          .then(r => r.json()).then(b => {
+            if (editState.id !== oid || !b || b.code !== 0 || !b.data) return;
+            const d = b.data || {};
+            const city = String(d.city || deriveCityFromOrderAddress(
+              d.address1 || d.address_full || d.short_address, d.province) || "").trim();
+            if (city) {
+              editState.city = city;
+              document.getElementById("moEditCity").value = city;
+            }
+          }).catch(() => {});
+      }
     } catch (e) {
       if (e.message !== "未登录") {
-        document.getElementById("mOrdDetailSub").innerText = "加载失败";
-        bodyEl.innerHTML = `<div class="m-empty"><div class="m-empty-ico">❌</div>
-          <div class="m-empty-txt">${esc(e.message)}</div></div>`;
+        showToast("加载失败: " + e.message, "error");
+        closeEdit();
+        return;
       }
+    } finally {
+      saveBtn.disabled = false;
+      dxmBtn.disabled = false;
     }
   }
 
-  function closeOrderDetail() {
-    document.getElementById("mOrdDetailModal").style.display = "none";
-  }
-
-  /* ───────── 商品图预览 ───────── */
-  function openOrderImg(src, fallback) {
-    if (!src) return;
-    const modal = document.getElementById("mOrdImgModal");
-    const img = document.getElementById("mOrdImgLarge");
-    img.dataset.fallback = fallback || "";
-    img.style.visibility = "visible";
-    img.onerror = function () {
-      const fb = this.dataset.fallback;
-      if (fb && this.src !== fb) { this.dataset.fallback = ""; this.src = fb; return; }
-      this.style.visibility = "hidden";
-      showToast("图片加载失败，可稍后重试", "error");
+  /* 收集编辑表单 (采购价 / 国内单号 / 商品重量 / 报关金额 / 采购链接) */
+  function buildEditPayload() {
+    const price = String(document.getElementById("moEditPrice").value || "").trim();
+    const tracking = String(document.getElementById("moEditTracking").value || "").trim();
+    const weight = String(document.getElementById("moEditWeight").value || "").trim();
+    const customs = String(document.getElementById("moEditCustoms").value || "").trim();
+    const link = String(document.getElementById("moEditLink").value || "").trim();
+    if (price && !/^\d{1,7}(\.\d{1,2})?$/.test(price)) {
+      showToast("采购价需为数字（最多两位小数）", "error");
+      return null;
+    }
+    if (weight && !/^\d{1,7}(\.\d{1,3})?$/.test(weight)) {
+      showToast("商品重量需为数字（g，最多三位小数）", "error");
+      return null;
+    }
+    if (customs && !/^\d{1,7}(\.\d{1,2})?$/.test(customs)) {
+      showToast("报关金额需为数字（USD，最多两位小数）", "error");
+      return null;
+    }
+    if (link.length > 2000) {
+      showToast("采购链接过长（最多 2000 字符）", "error");
+      return null;
+    }
+    return {
+      purchase_date: editState.purchaseDate || todayStr(),
+      domestic_package_count: Number(editState.pkgCount) > 0 ? Number(editState.pkgCount) : 1,
+      domestic_tracking_no: tracking || "待补录",
+      purchase_price: price,
+      product_weight_g: weight,
+      customs_amount_usd: customs,
+      purchase_link: link,
     };
-    img.src = src;
-    modal.style.display = "flex";
   }
 
-  function closeOrderImg() {
-    const modal = document.getElementById("mOrdImgModal");
-    if (modal) modal.style.display = "none";
-    const img = document.getElementById("mOrdImgLarge");
-    if (img) {
-      img.onerror = null;            // 先解绑, 避免清空 src 时触发「图片加载失败」提示
-      img.removeAttribute("src");
-      img.dataset.fallback = "";
+  async function saveEdit() {
+    if (!editState.id) return;
+    const oid = editState.id;
+    const payload = buildEditPayload();
+    if (!payload) return;
+    const btn = document.getElementById("moEditSave");
+    btn.disabled = true;
+    btn.innerText = "保存中…";
+    try {
+      const body = await api(`/api/fulfillment/orders/${oid}/supplement`, {
+        method: "POST", body: JSON.stringify(payload),
+      });
+      showToast(body.msg || "已保存");
+      closeEdit();
+      await loadOrders(true);
+      if (detailId) openDetail(detailId, true);
+    } catch (e) {
+      if (e.message !== "未登录") showToast("保存失败: " + e.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.innerText = "保存";
     }
   }
 
-  /* ───────── 妙手同步 ───────── */
-  function openSyncSheet() {
-    if (!hasPerm("order:sync")) { showToast("无订单同步权限", "error"); return; }
-    const opts = st.statusOptions.length ? st.statusOptions : SYNC_FALLBACK_STATUSES;
-    document.getElementById("mOrdSyncStatuses").innerHTML = opts.map(s =>
-      `<button type="button" class="m-chip m-on" data-v="${esc(s.value)}"
-        onclick="this.classList.toggle('m-on')">${esc(s.label)}</button>`).join("");
-    const prog = document.getElementById("mOrdSyncProgress");
+  /* ---------- 保存并发布店小秘: 7 步店小秘流程 → 成功后再保存订单 ---------- */
+  const DXM_STEPS = [
+    { idx: 1, title: "审核订单" },
+    { idx: 2, title: "填写收货地址（城市）" },
+    { idx: 3, title: "填写报关信息（中文名称 / 英文名称 / 申报金额 / 申报重量）" },
+    { idx: 4, title: "填写物流信息（自动获取 / CH1日本佐川小包）" },
+    { idx: 5, title: "申请运单号（物流信息填写后等待 5 秒）" },
+    { idx: 6, title: "移入待打单（申请运单号后等待 3 秒）" },
+    { idx: 7, title: "订单检核（城市 / 报关 / 物流 / 运单号 / 状态）" },
+    { idx: 8, title: "保存订单" },
+  ];
+  const DXM_ICON = { pending: "○", running: "⏳", success: "✅", error: "❌" };
+  let dxmRunning = false;
+  const dxmState = { oid: 0, orderSn: "", states: {}, nextStep: 1 };
+
+  function dxmRender() {
+    const box = document.getElementById("moDxmSteps");
+    const bar = document.getElementById("moDxmBar");
+    if (!box || !bar) return;
+    box.innerHTML = DXM_STEPS.map(s => {
+      const st = dxmState.states[s.idx] || { status: "pending", message: "" };
+      const cls = ["pending", "running", "success", "error"].includes(st.status) ? st.status : "pending";
+      const msg = st.message || (cls === "pending" ? "等待执行" : "");
+      return `<div class="mo-dxm-step ${cls}">
+        <div class="ico">${DXM_ICON[cls] || "○"}</div>
+        <div class="body">
+          <div class="title">${s.idx}. ${s.title}</div>
+          <div class="msg">${esc(msg)}</div>
+        </div>
+      </div>`;
+    }).join("");
+    const doneCount = DXM_STEPS.filter(s => (dxmState.states[s.idx] || {}).status === "success").length;
+    bar.style.width = Math.round(doneCount / DXM_STEPS.length * 100) + "%";
+  }
+
+  function openDxmSheet() {
+    document.getElementById("moDxmMask").classList.add("open");
+    document.getElementById("moDxmSheet").classList.add("open");
+  }
+
+  function closeDxm() {
+    if (dxmRunning) return;
+    document.getElementById("moDxmMask").classList.remove("open");
+    document.getElementById("moDxmSheet").classList.remove("open");
+  }
+
+  async function fetchDxmLog(oid) {
+    try {
+      const r = await fetch(`/api/fulfillment/orders/${Number(oid)}/dxm-submit-log`, {
+        cache: "no-store", credentials: "include",
+      });
+      if (r.status === 401) { window.location.href = "/login"; throw new Error("未登录"); }
+      if (!r.ok) return null;
+      const b = await r.json().catch(() => null);
+      return (b && b.code === 0) ? (b.data || null) : null;
+    } catch (e) {
+      if (e.message === "未登录") throw e;
+      return null;
+    }
+  }
+
+  async function recordDxmStep(oid, status, message) {
+    try {
+      await fetch(`/api/fulfillment/orders/${Number(oid)}/dxm-submit-step`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include",
+        body: JSON.stringify({ step: 8, status, message }),
+      });
+    } catch (e) { /* 忽略记录失败 */ }
+  }
+
+  async function publishDxm() {
+    if (!CAN_EDIT) { showToast("无发布店小秘权限", "error"); return; }
+    if (!editState.id) return;
+    const payload = buildEditPayload();
+    if (!payload) return;
+    const weight = String(payload.product_weight_g || "").trim();
+    const customs = String(payload.customs_amount_usd || "").trim();
+    const city = String(editState.city || document.getElementById("moEditCity").value || "").trim();
+    if (!weight || !customs) {
+      const missing = [];
+      if (!weight) missing.push("商品重量(g)");
+      if (!customs) missing.push("报关金额(USD)");
+      showToast(`请先填写${missing.join("和")}后再发布店小秘`, "error");
+      return;
+    }
+    if (!city) { showToast("城市为空，无法发布店小秘", "error"); return; }
+    const ctx = {
+      oid: editState.id, orderSn: editState.orderSn, payload, city,
+      product_weight_g: weight, customs_amount_usd: customs,
+    };
+    closeEdit();
+    openDxmSheet();
+    await runDxm(ctx);
+  }
+
+  async function runDxm(ctx) {
+    const oid = ctx.oid;
+    dxmRunning = true;
+    const closeBtn = document.getElementById("moDxmClose");
+    const doneBtn = document.getElementById("moDxmDone");
+    const resEl = document.getElementById("moDxmResult");
+    const subEl = document.getElementById("moDxmSub");
+    closeBtn.disabled = true;
+    doneBtn.disabled = true;
+    doneBtn.innerText = "执行中…";
+    resEl.className = "mo-dxm-result";
+    resEl.innerText = "";
+    const states = {};
+    for (let i = 1; i <= 8; i++) states[i] = { status: "pending", message: "" };
+    dxmState.oid = oid;
+    dxmState.orderSn = ctx.orderSn || "";
+    dxmState.states = states;
+    dxmState.nextStep = 1;
+    subEl.innerText = `${ctx.orderSn || ("#" + oid)} · 读取执行记录…`;
+    dxmRender();
+    try {
+      const log = await fetchDxmLog(oid);
+      const rawSteps = (log && log.steps) || {};
+      for (let i = 1; i <= 7; i++) {
+        const s = rawSteps[String(i)];
+        if (s && s.status) {
+          states[i] = {
+            status: s.status === "running" ? "pending" : s.status,
+            message: s.status === "running" ? "上次执行中断" : (s.message || ""),
+          };
+        }
+      }
+      let nextStep = 1;
+      for (let i = 1; i <= 7; i++) {
+        if (states[i].status !== "success") { nextStep = i; break; }
+        if (i === 7) nextStep = 8;
+      }
+      dxmState.nextStep = nextStep;
+      dxmRender();
+      subEl.innerText = nextStep >= 8
+        ? `${ctx.orderSn || ("#" + oid)} · 店小秘步骤已完成，继续保存订单…`
+        : nextStep > 1
+          ? `${ctx.orderSn || ("#" + oid)} · 检测到执行记录，从第 ${nextStep} 步开始执行…`
+          : `${ctx.orderSn || ("#" + oid)} · 正在执行店小秘流程…`;
+
+      const resp = await fetch(`/api/fulfillment/orders/${oid}/dxm-submit`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include",
+        body: JSON.stringify({
+          city: ctx.city,
+          product_weight_g: ctx.product_weight_g,
+          customs_amount_usd: ctx.customs_amount_usd,
+          start_step: nextStep,
+        }),
+      });
+      if (resp.status === 401) { window.location.href = "/login"; throw new Error("未登录"); }
+      if (!resp.ok) {
+        const b = await resp.json().catch(() => ({}));
+        throw new Error(b.detail || b.msg || ("接口错误 HTTP " + resp.status));
+      }
+      const reader = resp.body.getReader();
+      const dec = new TextDecoder("utf-8");
+      let buf = "", doneEvt = null;
+      const consume = line => {
+        const s = String(line || "").trim();
+        if (!s) return;
+        let evt;
+        try { evt = JSON.parse(s); } catch (e) { return; }
+        if (evt.type === "init") {
+          const prev = evt.steps || {};
+          for (let i = 1; i <= 7; i++) {
+            const p = prev[String(i)];
+            if (p && p.status && states[i].status !== "success") {
+              states[i] = { status: p.status === "running" ? "pending" : p.status, message: p.message || "" };
+            }
+          }
+          dxmRender();
+          if (evt.resumed && evt.start_step > 1) {
+            subEl.innerText = evt.start_step >= 8
+              ? `${ctx.orderSn || ("#" + oid)} · 店小秘步骤已全部完成，继续保存订单…`
+              : `${ctx.orderSn || ("#" + oid)} · 从第 ${evt.start_step} 步开始执行…`;
+          }
+        } else if (evt.type === "step") {
+          const idx = Number(evt.index);
+          if (states[idx]) {
+            states[idx] = { status: evt.status, message: evt.message || "" };
+            dxmRender();
+          }
+        } else if (evt.type === "done") {
+          doneEvt = evt;
+        }
+      };
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let pos;
+        while ((pos = buf.indexOf("\n")) >= 0) {
+          consume(buf.slice(0, pos));
+          buf = buf.slice(pos + 1);
+        }
+      }
+      consume(buf);
+      if (!doneEvt) throw new Error("提交连接中断，请先查看店小秘订单状态后重试");
+      if (!doneEvt.ok) throw new Error(doneEvt.error || "提交店小秘失败");
+
+      states[8] = { status: "running", message: "订单检核已完成，正在保存订单…" };
+      dxmRender();
+      try {
+        await api(`/api/fulfillment/orders/${oid}/supplement`, {
+          method: "POST", body: JSON.stringify(ctx.payload),
+        });
+        states[8] = { status: "success", message: "订单补录信息已保存" };
+        dxmRender();
+        await recordDxmStep(oid, "success", "订单补录信息已保存");
+        subEl.innerText = `${ctx.orderSn || ("#" + oid)} · 发布成功`;
+        resEl.className = "mo-dxm-result ok";
+        resEl.innerText = "提交店小秘成功，订单已保存";
+        showToast("提交店小秘成功，订单已保存");
+        await loadOrders(true);
+        if (detailId) openDetail(detailId, true);
+        dxmRunning = false;
+        closeBtn.disabled = false;
+        doneBtn.disabled = false;
+        doneBtn.innerText = "完成";
+      } catch (saveErr) {
+        if (saveErr.message === "未登录") return;
+        states[8] = { status: "error", message: "订单保存失败：" + saveErr.message };
+        dxmRender();
+        await recordDxmStep(oid, "error", "订单保存失败：" + saveErr.message);
+        resEl.className = "mo-dxm-result err";
+        resEl.innerText = "店小秘流程已完成，但保存订单失败：" + saveErr.message;
+        showToast("保存订单失败: " + saveErr.message, "error");
+        dxmRunning = false;
+        closeBtn.disabled = false;
+        doneBtn.disabled = false;
+        doneBtn.innerText = "关闭";
+      }
+    } catch (e) {
+      if (e.message === "未登录") return;
+      const runningIdx = Object.keys(states).map(Number).find(i => states[i] && states[i].status === "running")
+        || dxmState.nextStep || 1;
+      states[runningIdx] = { status: "error", message: e.message || "执行失败" };
+      dxmRender();
+      resEl.className = "mo-dxm-result err";
+      resEl.innerText = "提交失败：" + (e.message || "未知错误");
+      showToast("提交店小秘失败: " + (e.message || "未知错误"), "error");
+      dxmRunning = false;
+      closeBtn.disabled = false;
+      doneBtn.disabled = false;
+      doneBtn.innerText = "关闭";
+    }
+  }
+
+  /* ---------- 详情 ---------- */
+  function openDetailSheet() {
+    document.getElementById("moDetailMask").classList.add("open");
+    document.getElementById("moDetailSheet").classList.add("open");
+  }
+  function closeDetail() {
+    document.getElementById("moDetailMask").classList.remove("open");
+    document.getElementById("moDetailSheet").classList.remove("open");
+    detailId = 0;
+  }
+  function kv(label, value) {
+    return `<div class="mo-kv"><span class="k">${label}</span><span class="v">${value || "—"}</span></div>`;
+  }
+
+  async function openDetail(id, silent = false) {
+    if (!id) return;
+    detailId = id;
+    document.getElementById("moDetailSub").innerText = "加载中…";
+    const bodyEl = document.getElementById("moDetailBody");
+    bodyEl.innerHTML = `<div class="mo-detail-loading">⏳ 正在加载订单详情…</div>`;
+    document.getElementById("moDetailFoot").style.display = "";
+    document.getElementById("moDetailEditBtn").style.display = CAN_EDIT ? "" : "none";
+    document.getElementById("moDetailEditBtn").onclick = () => {
+      const oid = detailId;
+      closeDetail();
+      openEdit(oid);
+    };
+    if (!silent) openDetailSheet();
+    try {
+      const res = await api(`/api/fulfillment/orders/${id}`);
+      if (detailId !== id) return;
+      renderDetail(res.data || {});
+    } catch (e) {
+      if (detailId !== id) return;
+      document.getElementById("moDetailSub").innerText = "加载失败";
+      bodyEl.innerHTML = `<div class="mo-detail-loading" style="color:#dc2626;">❌ ${esc(e.message)}</div>`;
+    }
+  }
+
+  function renderDetail(d) {
+    const o = d.order || {};
+    const items = o.items || [];
+    const pkgs = d.packages || [];
+    const first = pkgs[0] || {};
+    const sku = o.sku || (items[0] && (items[0].platformOuterSkuId || items[0].platformItemId || items[0].sku)) || "";
+    document.getElementById("moDetailSub").innerText = o.order_sn || "—";
+    const trackingNo = first.tracking_no || o.tracking_no || "";
+    const itemCards = items.map(it => {
+      const pic = it.picUrl || it.originalPicUrl || "";
+      const skuIt = it.platformOuterSkuId || it.platformItemId || it.sku || "—";
+      const title = it.title || it.name || o.product_label || "—";
+      return `<div class="mo-item">
+        ${pic ? `<img src="${esc(pic)}" alt="" loading="lazy" onclick="openImg(this.dataset.src)" data-src="${esc(it.originalPicUrl || pic)}">` : ""}
+        <div class="info">
+          <div class="nm">${esc(title)}</div>
+          <div class="sku">SKU：${esc(skuIt)}</div>
+        </div>
+        <div class="money">× ${Number(it.quantity) || 0}<b>${esc(fmtMoney(it.originalPrice, o.currency))}</b></div>
+      </div>`;
+    }).join("");
+
+    document.getElementById("moDetailBody").innerHTML = `
+      <div class="mo-detail-section">
+        <div class="mo-detail-section-title">订单信息</div>
+        ${kv("亚马逊订单号", esc(o.order_sn))}
+        ${kv("SKU", esc(sku))}
+        ${kv("店铺", esc(o.shop_name))}
+        ${kv("订单状态", esc(o.order_status_text || o.order_status))}
+        ${kv("下单时间", esc(fmtDate(o.gmt_order)))}
+        ${kv("最迟送达", o.latest_delivery_at ? `<span style="color:#ea580c;font-weight:700;">${esc(o.latest_delivery_at)}</span>` : "")}
+      </div>
+      <div class="mo-detail-section">
+        <div class="mo-detail-section-title">金额 / 物流</div>
+        ${kv("订单金额", esc(fmtMoney(o.order_amount, o.currency)))}
+        ${kv("运单号", esc(trackingNo))}
+        ${kv("物流公司", esc(first.tracking_company || o.tracking_company))}
+        ${kv("包裹状态", esc(first.package_status_text || first.package_status || o.package_status_text))}
+        ${kv("国内轨迹", esc(o.domestic_track_desc))}
+        ${kv("轨迹时间", esc(o.domestic_track_time))}
+      </div>
+      <div class="mo-detail-section">
+        <div class="mo-detail-section-title">补录信息</div>
+        ${kv("采购价", o.purchase_price ? esc(o.purchase_price) : "")}
+        ${kv("国内单号", esc(rawDomesticValue(o.domestic_tracking_no)))}
+        ${kv("商品重量", o.product_weight_g ? esc(o.product_weight_g) + " g" : "")}
+        ${kv("采购日期", esc(o.purchase_date))}
+        ${kv("国内包裹数", o.domestic_package_count ? String(o.domestic_package_count) : "")}
+        ${kv("报关金额", o.customs_amount_usd ? esc(o.customs_amount_usd) + " USD" : "")}
+        ${kv("采购链接", o.purchase_link ? `<a href="${esc(o.purchase_link)}" target="_blank" rel="noopener">打开链接</a>` : "")}
+      </div>
+      <div class="mo-detail-section">
+        <div class="mo-detail-section-title">商品明细（${items.length}）</div>
+        ${itemCards || `<div class="mo-detail-loading" style="padding:20px 14px;">无商品明细</div>`}
+      </div>`;
+  }
+
+  function rawDomesticValue(v) {
+    const s = String(v || "").trim();
+    return s === "待补录" ? "" : s;
+  }
+
+  /* ---------- 同步 ---------- */
+  function openSync() {
+    if (!CAN_SYNC) { showToast("无同步权限", "error"); return; }
+    const prog = document.getElementById("moSyncProg");
     prog.style.display = "none";
-    const btn = document.getElementById("mOrdSyncStart");
+    prog.innerText = "";
+    const btn = document.getElementById("moSyncStart");
     btn.disabled = false;
     btn.innerText = "开始同步";
-    document.getElementById("mOrdSyncMask").classList.add("open");
-    document.getElementById("mOrdSyncSheet").classList.add("open");
+    document.getElementById("moSyncMask").classList.add("open");
+    document.getElementById("moSyncSheet").classList.add("open");
+  }
+  function closeSync() {
+    if (syncRunning) return;
+    document.getElementById("moSyncMask").classList.remove("open");
+    document.getElementById("moSyncSheet").classList.remove("open");
+  }
+  function syncProg(msg) {
+    const el = document.getElementById("moSyncProg");
+    el.style.display = "block";
+    el.innerText = msg;
   }
 
-  function closeSyncSheet() {
-    if (document.getElementById("mOrdSyncStart").disabled) return;  // 同步中不可关闭
-    document.getElementById("mOrdSyncMask").classList.remove("open");
-    document.getElementById("mOrdSyncSheet").classList.remove("open");
-  }
-
-  /* 同步前置: 登录第一套账号并同步登录态 (参考 adsAutoAna 自动化任务) */
-  async function syncLoginStart(prog) {
-    prog.style.display = "block";
-    prog.innerText = "🔐 正在强制全新登录第一套账号并同步登录态（可能需几十秒）…";
-    const r = await api("/api/orders/sync/session/start", { method: "POST" });
-    return r.data || {};
-  }
-  async function syncLoginEnd() {
-    try { await api("/api/orders/sync/session/end", { method: "POST" }); } catch (e) {}
-  }
-
-  async function startOrderSync() {
-    const statuses = [...document.querySelectorAll("#mOrdSyncStatuses .m-chip.m-on")].map(x => x.dataset.v);
-    if (!statuses.length) { showToast("请至少选择一个订单状态", "error"); return; }
-    const days = Number(document.getElementById("mOrdSyncDays").value || 0);
-    const btn = document.getElementById("mOrdSyncStart");
-    const prog = document.getElementById("mOrdSyncProgress");
-    btn.disabled = true;
-    btn.innerText = "⏳ 登录中";
+  async function startSync() {
+    if (syncRunning) return;
+    const days = Number(document.getElementById("moSyncDays").value || 7);
+    const btn = document.getElementById("moSyncStart");
+    const closeBtn = document.getElementById("moSyncClose");
     let loginStarted = false;
+    syncRunning = true;
+    btn.disabled = true;
+    btn.innerText = "同步中…";
+    closeBtn.disabled = true;
     try {
-      const login = await syncLoginStart(prog);
-      if (!login.ok) throw new Error(login.message || "登录第一套账号失败");
-      loginStarted = true;
-      btn.innerText = "⏳ 同步中";
-      prog.innerText = `正在从妙手拉取 ${statuses.length} 个状态的订单，单页 200 条、每次间隔 1.1 秒，请耐心等待…`;
-      const body = await api("/api/orders/sync", { method: "POST", body: JSON.stringify({ statuses, days }) });
-      const d = body.data || {};
-      prog.innerHTML = `✅ ${esc(body.msg)}`;
-      showToast(body.msg, d.failed && d.failed.length ? "error" : "success");
-      await loadFilters();
+      if (hasPerm("order:sync")) {
+        syncProg("🔐 正在检查登录态…");
+        const s = await api("/api/orders/sync/session/start", { method: "POST" });
+        if (s.data && s.data.ok === false) throw new Error(s.msg || "登录失败");
+        loginStarted = true;
+        syncProg("📥 正在从妙手拉取订单…");
+        await api("/api/orders/sync", {
+          method: "POST",
+          body: JSON.stringify({ days, latest_only: true }),
+        });
+      }
+      syncProg("📦 正在写入订单管理数据…");
+      const r = await api("/api/fulfillment/orders/sync", {
+        method: "POST",
+        body: JSON.stringify({
+          days, pull: !hasPerm("order:sync"), order_sn: "",
+          backfill_domestic: false, auto_registration: false,
+        }),
+      });
+      syncProg("✅ " + (r.msg || "同步完成"));
+      showToast(r.msg || "同步完成");
+      await loadMeta();
       await loadOrders(true);
       btn.innerText = "完成";
-      setTimeout(() => {
-        btn.disabled = false;
-        closeSyncSheet();
-      }, 1200);
+      closeBtn.disabled = false;
+      setTimeout(() => { syncRunning = false; closeSync(); }, 900);
     } catch (e) {
       if (e.message !== "未登录") {
-        prog.innerHTML = `❌ 同步失败: ${esc(e.message)}`;
+        syncProg("❌ 同步失败：" + e.message);
         showToast("同步失败: " + e.message, "error");
       }
       btn.disabled = false;
       btn.innerText = "重试";
     } finally {
-      if (loginStarted) await syncLoginEnd();
-    }
-  }
-
-  /* ───────── 单据附件 (上传/查看/删除) ───────── */
-  function pickDoc(docType) {
-    if (!docState.orderId) return;
-    docState.docType = docType;
-    const input = document.getElementById("mOrdDocInput");
-    input.value = "";
-    input.click();
-  }
-
-  async function uploadDocs(fileList) {
-    const files = [...(fileList || [])];
-    if (!files.length || !docState.orderId) return;
-    const fd = new FormData();
-    fd.append("doc_type", docState.docType);
-    files.forEach(f => fd.append("files", f));
-    showToast("⏳ 正在上传…", "info");
-    try {
-      const resp = await fetch(`/api/orders/${docState.orderId}/docs`, { method: "POST", body: fd });
-      if (resp.status === 401) { window.location.href = "/login"; return; }
-      const body = await resp.json().catch(() => ({}));
-      if (!resp.ok || body.code !== 0) throw new Error(body.detail || body.msg || "上传失败");
-      showToast(body.msg || "上传成功");
-      await openOrderDetail(docState.orderId);   // 刷新详情内各单据份数
-      if (document.getElementById("mOrdDocModal").style.display === "flex") await openDocList(docState.docType);
-    } catch (e) {
-      showToast("上传失败: " + e.message, "error");
-    }
-  }
-
-  async function openDocList(docType) {
-    if (!docState.orderId) return;
-    docState.docType = docType;
-    const meta = DOC_TYPES.find(d => d.key === docType) || { label: docType, icon: "📎" };
-    document.getElementById("mOrdDocTitle").innerText = `${meta.icon} ${meta.label}`;
-    document.getElementById("mOrdDocModal").style.display = "flex";
-    const box = document.getElementById("mOrdDocBody");
-    box.innerHTML = `<div class="m-empty"><div class="m-empty-ico">⏳</div><div class="m-empty-txt">加载中…</div></div>`;
-    try {
-      const body = await api(`/api/orders/${docState.orderId}/docs`);
-      const docs = (body.data || []).filter(d => d.doc_type === docType);
-      if (!docs.length) {
-        box.innerHTML = `<div style="text-align:center; padding:26px 0; color:#94a3b8; font-size:0.82rem;">
-          暂无文件，点下方「＋ 上传文件」添加</div>`;
-        return;
+      if (loginStarted) {
+        try { await api("/api/orders/sync/session/end", { method: "POST" }); } catch (e) {}
       }
-      box.innerHTML = docs.map(d => `
-        <div style="display:flex; gap:10px; align-items:center; padding:9px 10px; border:1px solid #e2e8f0;
-            border-radius:10px; margin-bottom:8px; background:#fff;">
-          <div style="width:52px; height:52px; border-radius:8px; border:1px solid #e2e8f0; background:#f8fafc;
-              display:flex; align-items:center; justify-content:center; overflow:hidden; flex-shrink:0;
-              ${d.preview_url ? "cursor:zoom-in;" : ""}"
-            ${d.preview_url ? `data-src="${esc(d.preview_url)}" data-dl="${esc(d.relative_url || "")}"
-              onclick="openOrderImg(this.dataset.src, this.dataset.dl)"` : ""}>
-            ${d.preview_url
-              ? `<img src="${esc(d.preview_url)}" alt=""
-                   style="width:100%; height:100%; object-fit:${d.is_image ? "cover" : "contain"}; background:#fff;">`
-              : `<span style="font-size:1.25rem;">📄</span>`}
-          </div>
-          <div style="flex:1; min-width:0;">
-            <div style="font-size:0.8rem; font-weight:700; color:#0f172a; word-break:break-all;">${esc(d.file_name)}</div>
-            <div style="font-size:0.7rem; color:#94a3b8; margin-top:2px;">${esc(d.size_text || "")} · ${esc((d.created_at || "").slice(0, 16))}</div>
-          </div>
-          <a class="m-doc-count" style="text-decoration:none;" href="/api/orders/docs/${d.id}/download" target="_blank">下载</a>
-          <button type="button" class="m-doc-add" style="color:#dc2626; border-color:#fecaca;"
-            onclick="deleteDoc(${d.id})">✕</button>
-        </div>`).join("");
-    } catch (e) {
-      if (e.message !== "未登录") {
-        box.innerHTML = `<div style="text-align:center; padding:26px 0; color:#dc2626; font-size:0.82rem;">
-          加载失败: ${esc(e.message)}</div>`;
-      }
+      closeBtn.disabled = false;
+      if (btn.innerText !== "完成") syncRunning = false;
     }
   }
 
-  async function deleteDoc(docId) {
-    if (!confirm("确定删除该附件吗？删除后文件不可恢复。")) return;
-    try {
-      await api(`/api/orders/docs/${docId}`, { method: "DELETE" });
-      showToast("附件已删除");
-      await openDocList(docState.docType);
-      await openOrderDetail(docState.orderId);
-    } catch (e) {
-      showToast("删除失败: " + e.message, "error");
-    }
+  /* ---------- 图片预览 ---------- */
+  function openImg(src) {
+    if (!src) return;
+    const modal = document.getElementById("moImgModal");
+    const img = document.getElementById("moImgBig");
+    img.src = src;
+    modal.style.display = "flex";
+  }
+  function closeImg() {
+    const modal = document.getElementById("moImgModal");
+    if (modal) modal.style.display = "none";
+    const img = document.getElementById("moImgBig");
+    if (img) img.removeAttribute("src");
   }
 
-  function closeDocModal() {
-    document.getElementById("mOrdDocModal").style.display = "none";
-  }
-
-  document.getElementById("mOrdDocInput").addEventListener("change", function () {
-    uploadDocs(this.files);
-  });
-
-  /* ───────── 事件绑定 ───────── */
-  (function initOrdersMobile() {
-    document.getElementById("mOrdKw").addEventListener("keydown", e => {
-      if (e.key === "Enter") { st.keyword = e.target.value.trim(); syncFilterDot(); loadOrders(true); }
-    });
-    document.getElementById("mOrdFilterBtn").addEventListener("click", openFilterSheet);
-    document.getElementById("mOrdFilterMask").addEventListener("click", closeFilterSheet);
-    document.getElementById("mOrdFilterApply").addEventListener("click", applyFilters);
-    document.getElementById("mOrdFilterReset").addEventListener("click", resetFilters);
-    document.getElementById("mOrdActMask").addEventListener("click", closeOrderActions);
-    document.getElementById("mOrdRefreshBtn").addEventListener("click", () => {
-      loadFilters();
+  /* ---------- 事件绑定 ---------- */
+  (function init() {
+    document.getElementById("moRefresh").addEventListener("click", () => {
+      loadMeta();
       loadOrders(true);
     });
-    const syncBtn = document.getElementById("mOrdSyncBtn");
-    if (syncBtn) syncBtn.addEventListener("click", openSyncSheet);
-    document.getElementById("mOrdSyncMask").addEventListener("click", closeSyncSheet);
-    document.getElementById("mOrdSyncCancel").addEventListener("click", closeSyncSheet);
-    document.getElementById("mOrdSyncStart").addEventListener("click", startOrderSync);
-    document.getElementById("mOrdMoreBtn").addEventListener("click", () => {
+    const syncBtn = document.getElementById("moSyncBtn");
+    if (syncBtn) syncBtn.addEventListener("click", openSync);
+
+    document.getElementById("moKw").addEventListener("keydown", e => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        st.keyword = e.target.value.trim();
+        syncFilterDot();
+        loadOrders(true);
+      }
+    });
+    document.getElementById("moKw").addEventListener("search", e => {
+      st.keyword = (e.target.value || "").trim();
+      syncFilterDot();
+      loadOrders(true);
+    });
+
+    document.getElementById("moFilterBtn").addEventListener("click", openFilter);
+    document.getElementById("moFilterMask").addEventListener("click", closeFilter);
+    document.getElementById("moFilterApply").addEventListener("click", applyFilters);
+    document.getElementById("moFilterReset").addEventListener("click", resetFilters);
+
+    document.getElementById("moEditMask").addEventListener("click", closeEdit);
+    document.getElementById("moEditSave").addEventListener("click", saveEdit);
+    document.getElementById("moEditSaveDxm").addEventListener("click", publishDxm);
+    document.getElementById("moEditWeight").addEventListener("input", updateEditCustoms);
+    document.getElementById("moDxmMask").addEventListener("click", closeDxm);
+
+    document.getElementById("moDetailMask").addEventListener("click", closeDetail);
+
+    document.getElementById("moSyncMask").addEventListener("click", closeSync);
+    document.getElementById("moSyncStart").addEventListener("click", startSync);
+
+    document.getElementById("moMoreBtn").addEventListener("click", () => {
       if (st.page >= st.pages) return;
       st.page += 1;
       loadOrders(false);
     });
-    loadFilters();
+
+    setInterval(refreshCardTimers, 30000);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) refreshCardTimers();
+    });
+
+    loadMeta();
     loadOrders(true);
   })();
 </script>

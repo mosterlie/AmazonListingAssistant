@@ -3128,7 +3128,8 @@ async function openOrderSupplement(orderId) {
     document.getElementById("supPurchaseDate").value = o.purchase_date || todayStr;
     document.getElementById("supPackageCount").value = Number(o.domestic_package_count) > 0
       ? o.domestic_package_count : 1;
-    document.getElementById("supTrackingNo").value = o.domestic_tracking_no || "";
+    const supTrackingNo = String(o.domestic_tracking_no || "").trim();
+    document.getElementById("supTrackingNo").value = supTrackingNo === "待补录" ? "" : supTrackingNo;
     if (priceEl) priceEl.value = o.purchase_price || "";
     const linkEl = document.getElementById("supPurchaseLink");
     if (linkEl) linkEl.value = o.purchase_link || "";

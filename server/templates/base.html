@@ -48,6 +48,7 @@
           </div>
         </div>
         {% endif %}
+        {% if 'fulfillment' in user_menus %}<a href="/orders" class="nav-item {% if active_page == 'orders' %}active{% endif %}">📱 订单手机端</a>{% endif %}
         {% if 'forwarder' in user_menus %}<a href="/forwarder" class="nav-item {% if active_page == 'forwarder' %}active{% endif %}">🚢 货代管理</a>{% endif %}
         {% if 'japan_calendar' in user_menus %}<a href="/japan-calendar" class="nav-item {% if active_page == 'japan_calendar' %}active{% endif %}">🇯🇵 日本日历</a>{% endif %}
         {% if 'alert_center' in user_menus %}<a href="/alerts" class="nav-item {% if active_page == 'alert_center' %}active{% endif %}">🚨 告警中心</a>{% endif %}

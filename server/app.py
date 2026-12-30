@@ -384,6 +384,21 @@ async def render_forwarder_integration_page(request: Request):
     })
 
 
+@app.get("/orders", response_class=HTMLResponse, summary="订单手机端 (订单管理手机版)")
+async def render_orders_mobile_page(request: Request):
+    """订单手机端: 固定渲染手机版订单页, 订单内容与订单管理一致"""
+    user, redirect_resp = get_page_auth_user(request, require_admin=False)
+    if redirect_resp:
+        return redirect_resp
+    return templates.TemplateResponse(request=request, name="mobile/orders.html", context={
+        "active_page": "orders",
+        "current_user": user,
+        "user_menus": getattr(request.state, "user_menus", None) or [],
+        "user_perms": getattr(request.state, "user_perms", None) or [],
+        "user_role_names": getattr(request.state, "user_role_names", None) or [],
+    })
+
+
 # ──────────────────────────────────────────────────────────────
 # 履约中心 (独立模块): 工作台 + 采购单/包裹/发票/清关报税 管理页
 # ──────────────────────────────────────────────────────────────
