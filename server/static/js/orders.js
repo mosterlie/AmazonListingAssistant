@@ -961,7 +961,7 @@ function deliveryDeadlineState(raw) {
   if (diff <= 0) return { overdue: true, days: 0, text: "已超期" };
   const days = Math.ceil(diff / 86400000);
   if (days > 2) return null;
-  return { overdue: false, days, text: `差${days}日` };
+  return { overdue: false, days, text: `差${days}天` };
 }
 
 function deliveryDeadlineTitle(raw, st) {
