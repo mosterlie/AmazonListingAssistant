@@ -846,6 +846,77 @@ class DxmOrderService:
         return stats
 
     @staticmethod
+    def refresh_delivery_dates(order_nos: List[str]) -> Dict[str, Any]:
+        """仅补写亚马逊最迟送达日期 (latestDeliveryDateStr → latest_delivery_at)
+
+        同步时只对 latest_delivery_at 为空的订单调用; 已有值的订单不查。
+        不改 deadline_at / alert_level 等其他字段。
+        """
+        nos = [str(n or "").strip() for n in (order_nos or []) if str(n or "").strip()]
+        stats: Dict[str, Any] = {"checked": 0, "updated": 0, "error": ""}
+        if not nos:
+            return stats
+        accounts = _cookie_accounts()
+        if not accounts:
+            _ck, _ua = _load_cookie()
+            if _ck:
+                accounts = [{"key": "default", "label": "默认", "cookie": _ck,
+                             "ua": _ua or _FALLBACK_UA}]
+        if not accounts:
+            stats["error"] = "未取到店小秘登录 cookie"
+            stats["checked"] = len(nos)
+            return stats
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        failed = 0
+        conn = get_db_connection()
+        try:
+            for no in nos:
+                stats["checked"] += 1
+                item = None
+                last_exc: Optional[Exception] = None
+                for acc in accounts:
+                    try:
+                        item = DxmOrderService._http_item(
+                            no, acc["cookie"], acc.get("ua") or _FALLBACK_UA)
+                        last_exc = None
+                        break
+                    except Exception as exc:
+                        last_exc = exc
+                        continue
+                if last_exc is not None and item is None:
+                    failed += 1
+                    if not stats["error"]:
+                        stats["error"] = f"店小秘登录态失效: {str(last_exc)[:80]}"
+                    continue
+                if not item or item.get("isVoided") or item.get("isRemoved"):
+                    continue
+                latest_delivery_at = _norm_latest_delivery(item.get("latestDeliveryDateStr"))
+                if not latest_delivery_at:
+                    continue
+                status = (item.get("orderStatePlatform") or item.get("orderState") or "").strip()
+                conn.execute(
+                    """INSERT INTO dxm_order_deadlines
+                       (order_no, shop_name, site, order_status, latest_delivery_at,
+                        remaining_minutes, alert_level, first_seen_at, last_seen_at, updated_at)
+                       VALUES (?,?,?,?,?,-1,0,?,?,?)
+                       ON CONFLICT(order_no) DO UPDATE SET
+                         latest_delivery_at = excluded.latest_delivery_at,
+                         last_seen_at = excluded.last_seen_at,
+                         updated_at = excluded.updated_at""",
+                    (no, item.get("shopPlatform") or item.get("shopName") or "",
+                     item.get("buyerCountry") or "", status, latest_delivery_at,
+                     now_str, now_str, now_str))
+                stats["updated"] += 1
+            conn.commit()
+        finally:
+            conn.close()
+        if failed:
+            stats["failed"] = failed
+            if not stats["error"]:
+                stats["error"] = f"{failed}/{len(nos)} 单查询失败"
+        return stats
+
+    @staticmethod
     def _http_query(order_no: str, cookie: str, ua: str) -> Dict[str, Any]:
         """直连 /api/package/list.json 按订单号查运单号 (必要时 detail.json 兜底)"""
         import requests

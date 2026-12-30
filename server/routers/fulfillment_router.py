@@ -222,20 +222,18 @@ def sync_orders(payload: SyncSchema, user: dict = EDIT_DEP,
             msg += f"；运单号回填 {backfill['filled']} 单"
         if backfill.get("error"):
             msg += f"；运单号回填未完成: {backfill['error']}"
-    # 待发货/在途订单: 刷新店小秘发货剩余时间与亚马逊最迟送达日期
+    # 仅补查 latest_delivery_at 为空的订单 (已有送达日期的订单不再查询)
     try:
-        pending_sns = FulfillmentService.pending_order_sns(limit=20)
-        watch_sns = FulfillmentService.delivery_watch_order_sns(limit=60)
-        deadline_sns = list(dict.fromkeys(pending_sns + watch_sns))
-        if deadline_sns:
+        missing_sns = FulfillmentService.delivery_missing_order_sns(limit=200)
+        if missing_sns:
             from server.services.dxm_order_service import DxmOrderService as _Dxm
-            log(f"②-3 发货时限刷新：检查订单 {len(deadline_sns)} 单…")
-            dl = _Dxm.refresh_deadlines(deadline_sns)
+            log(f"②-3 送达日期补查：检查缺失订单 {len(missing_sns)} 单…")
+            dl = _Dxm.refresh_delivery_dates(missing_sns)
             data["deadline_refresh"] = dl
-            log(f"②-3 发货时限刷新完成：更新 {dl.get('updated', 0)} 单"
+            log(f"②-3 送达日期补查完成：更新 {dl.get('updated', 0)} 单"
                 + (f"，异常：{str(dl.get('error'))[:120]}" if dl.get("error") else ""))
             if dl.get("updated"):
-                msg += f"；发货时限更新 {dl['updated']} 单"
+                msg += f"；送达日期更新 {dl['updated']} 单"
     except Exception as e:
         data["deadline_refresh"] = {"error": f"{type(e).__name__}: {e}"}
         log(f"②-3 发货时限刷新失败：{type(e).__name__}: {str(e)[:140]}")
@@ -332,14 +330,12 @@ def dismiss_unreg(order_id: int, user: dict = EDIT_DEP):
     return {"code": 0, "msg": "已取消该提醒", "data": {"id": int(order_id)}}
 
 
-@router.post("/orders/refresh-deadlines", summary="刷新待发货订单的店小秘发货剩余时间")
-def refresh_deadlines(limit: int = Query(50, ge=1, le=200, description="最多刷新多少单"),
+@router.post("/orders/refresh-deadlines", summary="补查 latest_delivery_at 为空的订单")
+def refresh_deadlines(limit: int = Query(200, ge=1, le=500, description="最多刷新多少单"),
                       user: dict = EDIT_DEP):
     from server.services.dxm_order_service import DxmOrderService as _Dxm
-    nos = list(dict.fromkeys(
-        FulfillmentService.pending_order_sns(limit=limit)
-        + FulfillmentService.delivery_watch_order_sns(limit=limit)))[:max(1, int(limit))]
-    data = _Dxm.refresh_deadlines(nos)
+    nos = FulfillmentService.delivery_missing_order_sns(limit=limit)
+    data = _Dxm.refresh_delivery_dates(nos)
     msg = f"更新 {data.get('updated', 0)} 单（检查 {data.get('checked', 0)} 单）"
     if data.get("error"):
         msg += f"；失败: {data['error']}"

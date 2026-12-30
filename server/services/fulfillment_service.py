@@ -1156,15 +1156,23 @@ class FulfillmentService:
             conn.close()
 
     @staticmethod
-    def delivery_watch_order_sns(limit: int = 60) -> List[str]:
-        """在途/待发货的活跃订单号 (用于刷新亚马逊最迟送达日期)"""
+    def delivery_missing_order_sns(limit: int = 200) -> List[str]:
+        """所有订单中 latest_delivery_at 为空的订单号
+
+        送达日期一经获取即固定保存: 已有 latest_delivery_at 的订单不再重复查询,
+        只补查尚无送达日期的订单 (覆盖订单管理表与履约订单表, order_sn 去重)。
+        """
         conn = get_db_connection()
         try:
             rows = conn.execute(
-                "SELECT order_sn FROM fm_orders WHERE IFNULL(order_sn, '') <> '' "
-                "AND IFNULL(order_status, '') NOT IN ('cancelled', 'returned') "
-                "ORDER BY gmt_order DESC LIMIT ?",
-                (max(1, min(int(limit or 60), 200)),)).fetchall()
+                "SELECT t.order_sn AS order_sn, MAX(t.gmt_order) AS g FROM ("
+                "  SELECT order_sn, gmt_order FROM fm_orders WHERE IFNULL(order_sn, '') <> ''"
+                "  UNION ALL"
+                "  SELECT order_sn, gmt_order FROM miaoshou_orders WHERE IFNULL(order_sn, '') <> ''"
+                ") t LEFT JOIN dxm_order_deadlines d ON d.order_no = t.order_sn "
+                "WHERE IFNULL(d.latest_delivery_at, '') = '' "
+                "GROUP BY t.order_sn ORDER BY g DESC LIMIT ?",
+                (max(1, min(int(limit or 200), 500)),)).fetchall()
             return [r["order_sn"] for r in rows]
         finally:
             conn.close()
