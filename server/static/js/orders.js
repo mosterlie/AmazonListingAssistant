@@ -2523,7 +2523,7 @@ async function openOrderDetail(id) {
           ${infoRow("发货时间", escapeHtml(o.gmt_delivery))}
           ${infoRow("最迟发货", escapeHtml(o.gmt_last_delivery))}
           ${infoRow("最迟送达", o.latest_delivery_at
-            ? `${escapeHtml(o.latest_delivery_at)} ${deliveryTagHtml(o)}` : "")}
+            ? `<span style="color:#ea580c; font-weight:700;">${escapeHtml(o.latest_delivery_at)}</span> ${deliveryTagHtml(o)}` : "")}
         </div>
         <div>
           <div style="font-weight:700; font-size:0.85rem; color:#334155; margin-bottom:6px;">💰 金额 / 收货 / 物流</div>

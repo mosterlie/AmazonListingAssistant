@@ -1224,7 +1224,7 @@
             ${kv("支付时间", esc(o.gmt_pay))}
             ${kv("平台状态", esc(o.order_status_text || o.order_status))}
             ${kv("最迟送达", o.latest_delivery_at
-        ? `${esc(o.latest_delivery_at)} ${typeof deliveryTagHtml === "function" ? deliveryTagHtml(o) : ""}` : "")}
+        ? `<span style="color:#ea580c; font-weight:700;">${esc(o.latest_delivery_at)}</span> ${typeof deliveryTagHtml === "function" ? deliveryTagHtml(o) : ""}` : "")}
             ${kv("目的国家", esc(o.dest_country_name || o.dest_country))}
             ${kv("商品件数", itemQtyHtml(o, items))}
           </div>

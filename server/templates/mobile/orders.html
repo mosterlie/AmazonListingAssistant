@@ -492,7 +492,7 @@
         ${row("支付时间", esc(o.gmt_pay))}
         ${row("发货时间", esc(o.gmt_delivery))}
         ${row("最迟发货", esc(o.gmt_last_delivery))}
-        ${row("最迟送达", esc(o.latest_delivery_at))}
+        ${row("最迟送达", o.latest_delivery_at ? `<span style="color:#ea580c; font-weight:700;">${esc(o.latest_delivery_at)}</span>` : "")}
         ${row("订单金额", fmtMoney(o.order_amount, o.currency))}
         ${row("支付金额", fmtMoney(o.pay_amount, o.currency))}
         ${row("商品金额", fmtMoney(o.product_amount, o.currency))}
