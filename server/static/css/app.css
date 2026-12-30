@@ -1777,15 +1777,41 @@ input[type="text"],
 .wb-step.current .wb-step-label { color:#ea580c; font-weight:700; }
 .wb-step.current .wb-step-time { color:#fb923c; }
 
-/* 最新轨迹: 满 5 天无更新时挂一个「停N天」小徽标 (绝对定位, 不撑开单元格) */
+/* 最新轨迹: 标签行 (送达倒计时/停N天) + 最新轨迹描述 */
 .track-summary { cursor:pointer; max-width:260px; position:relative; }
-.track-summary.stale .track-intl-desc { color:#b91c1c !important; padding-right:38px; }
+.track-summary.stale .track-intl-desc { color:#b91c1c !important; }
+.track-summary .track-line { display:flex; align-items:center; gap:4px; min-width:0; }
+.track-summary .track-line .track-intl-desc { flex:1 1 auto; min-width:0; }
+.track-summary .track-badges { display:flex; align-items:center; justify-content:flex-end; gap:3px; flex:0 0 auto; flex-wrap:nowrap; }
 .track-summary .stale-badge {
-  position:absolute; top:-2px; right:0; z-index:1;
-  padding:0 5px; height:14px; line-height:14px; border-radius:7px;
+  display:inline-block; padding:0 5px; height:14px; line-height:14px; border-radius:7px;
   font-size:0.6rem; font-weight:700; color:#fff; background:#ef4444;
   box-shadow:0 1px 3px rgba(239,68,68,.35); white-space:nowrap;
   pointer-events:none;
+}
+/* 亚马逊最迟送达日期动态标签: 差n日(橙色) / 已超期(红色) */
+.dl-badge {
+  display:inline-block; padding:0 5px; height:14px; line-height:14px; border-radius:7px;
+  font-size:0.6rem; font-weight:700; color:#fff; white-space:nowrap; vertical-align:middle;
+}
+.dl-badge.due {
+  background:#f97316; box-shadow:0 1px 3px rgba(249,115,22,.35);
+  animation: dl-due-pulse 1.15s ease-in-out infinite;
+}
+.dl-badge.overdue {
+  background:#dc2626; box-shadow:0 1px 3px rgba(220,38,38,.35);
+  animation: dl-overdue-pulse 0.9s ease-in-out infinite;
+}
+@keyframes dl-due-pulse {
+  0%, 100% { transform: scale(1); box-shadow:0 1px 3px rgba(249,115,22,.35); filter:brightness(1); }
+  50% { transform: scale(1.2); box-shadow:0 0 0 5px rgba(249,115,22,.38), 0 0 10px rgba(249,115,22,.7); filter:brightness(1.12); }
+}
+@keyframes dl-overdue-pulse {
+  0%, 100% { transform: scale(1); opacity:1; box-shadow:0 1px 3px rgba(220,38,38,.4); filter:brightness(1); }
+  50% { transform: scale(1.28); opacity:.72; box-shadow:0 0 0 6px rgba(220,38,38,.36), 0 0 12px rgba(220,38,38,.8); filter:brightness(1.18); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dl-badge.due, .dl-badge.overdue { animation: none; }
 }
 /* 国内轨迹独立列: 已送达不特殊着色, 未送达显示橙色「未送达」标记, 其余文字统一黑色 */
 .cn-track { max-width:260px; }
@@ -1828,6 +1854,14 @@ input[type="text"],
   height:56%; background:#94a3b8; border-radius:1px; opacity:0; transition:opacity .12s; }
 #orderTable thead th:hover .col-grip::after,
 #orderTable .col-grip.dragging::after { opacity:.75; }
+/* 吸顶副本表头: 同样支持列宽拖动 (需穿透父级 pointer-events:none) */
+#orderStickyHead th { position:relative; }
+#orderStickyHead .col-grip { position:absolute; top:0; right:-4px; width:8px; height:100%;
+  cursor:col-resize; z-index:6; pointer-events:auto; }
+#orderStickyHead .col-grip::after { content:""; position:absolute; top:22%; left:3px; width:2px;
+  height:56%; background:#94a3b8; border-radius:1px; opacity:0; transition:opacity .12s; }
+#orderStickyHead th:hover .col-grip::after,
+#orderStickyHead .col-grip.dragging::after { opacity:.75; }
 /* 核算明细弹框: 各列拖动调整宽度, 双击复位 */
 #acDetailTable thead th { position:relative; }
 #acDetailTable .col-grip { position:absolute; top:0; right:-4px; width:8px; height:100%;

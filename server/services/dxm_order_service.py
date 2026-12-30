@@ -86,6 +86,19 @@ _FALLBACK_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537
                 "(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36")
 
 
+def _norm_latest_delivery(v: Any) -> str:
+    """店小秘 latestDeliveryDateStr → 统一 'YYYY-MM-DD HH:MM' (北京时间); 非法则空串"""
+    s = str(v or "").strip()
+    if not s:
+        return ""
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(s[:19], fmt).strftime("%Y-%m-%d %H:%M")
+        except ValueError:
+            continue
+    return ""
+
+
 def _cookies_to_header(cookies) -> str:
     pairs = [f"{c['name']}={c['value']}" for c in (cookies or [])
              if "dianxiaomi.com" in (c.get("domain") or "")]
@@ -761,8 +774,13 @@ class DxmOrderService:
         stats: Dict[str, Any] = {"checked": 0, "updated": 0, "error": ""}
         if not nos:
             return stats
-        cookie, ua = _load_cookie()
-        if not cookie:
+        accounts = _cookie_accounts()
+        if not accounts:
+            _ck, _ua = _load_cookie()
+            if _ck:
+                accounts = [{"key": "default", "label": "默认", "cookie": _ck,
+                             "ua": _ua or _FALLBACK_UA}]
+        if not accounts:
             stats["error"] = "未取到店小秘登录 cookie"
             stats["checked"] = len(nos)
             return stats
@@ -773,45 +791,49 @@ class DxmOrderService:
         try:
             for no in nos:
                 stats["checked"] += 1
-                try:
-                    item = DxmOrderService._http_item(no, cookie, ua)
-                except Exception as exc:
-                    # 登录态过期 (code=2001 验证失败了) → 强制重读浏览器 cookie 再试一次
-                    msg = str(exc)
-                    if "验证失败" in msg or "code=2001" in msg:
-                        try:
-                            cookie, ua = _load_cookie(force=True)
-                            item = DxmOrderService._http_item(no, cookie, ua)
-                        except Exception as exc2:
-                            failed += 1
-                            stats["error"] = f"店小秘登录态失效且重读失败: {str(exc2)[:80]}"
-                            continue
-                    else:
-                        failed += 1
+                item = None
+                last_exc: Optional[Exception] = None
+                for acc in accounts:
+                    try:
+                        item = DxmOrderService._http_item(
+                            no, acc["cookie"], acc.get("ua") or _FALLBACK_UA)
+                        last_exc = None
+                        break
+                    except Exception as exc:
+                        last_exc = exc
                         continue
+                if last_exc is not None and item is None:
+                    failed += 1
+                    if not stats["error"]:
+                        stats["error"] = f"店小秘登录态失效: {str(last_exc)[:80]}"
+                    continue
                 if not item or item.get("isVoided") or item.get("isRemoved"):
                     continue
                 try:
                     timeout_ts = int(item.get("orderTimeoutTime") or 0)
                 except (TypeError, ValueError):
                     timeout_ts = 0
-                if not timeout_ts:
+                latest_delivery_at = _norm_latest_delivery(item.get("latestDeliveryDateStr"))
+                if not timeout_ts and not latest_delivery_at:
                     continue
-                deadline_at = datetime.fromtimestamp(timeout_ts).strftime("%Y-%m-%d %H:%M:%S")
-                remaining = int((timeout_ts - now_ts) // 60)
+                deadline_at = datetime.fromtimestamp(timeout_ts).strftime("%Y-%m-%d %H:%M:%S") if timeout_ts else ""
+                remaining = int((timeout_ts - now_ts) // 60) if timeout_ts else -1
                 status = (item.get("orderStatePlatform") or item.get("orderState") or "").strip()
                 conn.execute(
                     """INSERT INTO dxm_order_deadlines
                        (order_no, shop_name, site, order_status, deadline_at,
-                        remaining_minutes, alert_level, first_seen_at, last_seen_at, updated_at)
-                       VALUES (?,?,?,?,?,?,0,?,?,?)
+                        latest_delivery_at, remaining_minutes, alert_level,
+                        first_seen_at, last_seen_at, updated_at)
+                       VALUES (?,?,?,?,?,?,?,0,?,?,?)
                        ON CONFLICT(order_no) DO UPDATE SET
                          shop_name = excluded.shop_name, order_status = excluded.order_status,
-                         deadline_at = excluded.deadline_at,
-                         remaining_minutes = excluded.remaining_minutes,
+                         deadline_at = CASE WHEN excluded.deadline_at <> '' THEN excluded.deadline_at ELSE dxm_order_deadlines.deadline_at END,
+                         latest_delivery_at = CASE WHEN excluded.latest_delivery_at <> '' THEN excluded.latest_delivery_at ELSE dxm_order_deadlines.latest_delivery_at END,
+                         remaining_minutes = CASE WHEN excluded.remaining_minutes >= 0 THEN excluded.remaining_minutes ELSE dxm_order_deadlines.remaining_minutes END,
                          last_seen_at = ?, updated_at = ?""",
                     (no, item.get("shopPlatform") or item.get("shopName") or "",
-                     item.get("buyerCountry") or "", status, deadline_at, remaining,
+                     item.get("buyerCountry") or "", status, deadline_at,
+                     latest_delivery_at, remaining,
                      now_str, now_str, now_str, now_str, now_str))
                 stats["updated"] += 1
             conn.commit()
@@ -1079,6 +1101,7 @@ class DxmOrderService:
                     timeout_ts = 0
                 deadline_at = datetime.fromtimestamp(timeout_ts).strftime("%Y-%m-%d %H:%M:%S") if timeout_ts else ""
                 remaining_min = int((timeout_ts - now_ts) // 60) if timeout_ts else -1
+                latest_delivery_at = _norm_latest_delivery(od.get("latestDeliveryDateStr"))
                 if is_cancelled:
                     alert_level = -1
                     stats["orders_cancelled"] += 1
@@ -1111,15 +1134,17 @@ class DxmOrderService:
                             "deadline_at": deadline_at, "remaining_minutes": remaining_min, "level": alert_level})
                 conn.execute(
                     """INSERT INTO dxm_order_deadlines
-                       (order_no, shop_name, site, order_status, deadline_at, remaining_minutes, alert_level, first_seen_at)
-                       VALUES (?,?,?,?,?,?,?,?)
+                       (order_no, shop_name, site, order_status, deadline_at, latest_delivery_at,
+                        remaining_minutes, alert_level, first_seen_at)
+                       VALUES (?,?,?,?,?,?,?,?,?)
                        ON CONFLICT(order_no) DO UPDATE SET
                          shop_name = excluded.shop_name, site = excluded.site,
                          order_status = excluded.order_status, deadline_at = excluded.deadline_at,
+                         latest_delivery_at = CASE WHEN excluded.latest_delivery_at <> '' THEN excluded.latest_delivery_at ELSE dxm_order_deadlines.latest_delivery_at END,
                          remaining_minutes = excluded.remaining_minutes, alert_level = excluded.alert_level,
                          last_seen_at = ?, updated_at = ?""",
                     (order_no, od.get("shopPlatform") or od.get("shopName") or "", od.get("buyerCountry") or "",
-                     status, deadline_at, remaining_min, alert_level, now_str, now_str, now_str))
+                     status, deadline_at, latest_delivery_at, remaining_min, alert_level, now_str, now_str, now_str))
                 # 预警级别首次触达即登记 (避免后续重复轰炸; 邮件关闭时同样登记, 防止开启后旧单轰炸)
                 marks = set(x for x in old_alerted.split(",") if x)
                 if alert_level >= 1:

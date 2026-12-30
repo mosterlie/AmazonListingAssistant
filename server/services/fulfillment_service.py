@@ -391,6 +391,7 @@ class FulfillmentService:
         tail_map: Dict[str, List[str]] = {}
         track_map: Dict[int, Dict[str, Any]] = {}
         dl_map: Dict[str, str] = {}
+        ld_map: Dict[str, str] = {}
         if ids:
             conn = get_db_connection()
             try:
@@ -416,16 +417,18 @@ class FulfillmentService:
                         FROM miaoshou_orders WHERE id IN ({mk})
                     """, src_ids):
                         track_map[int(r["id"])] = dict(r)
-                # 待发货订单的发货截止时间 (店小秘 orderTimeoutTime, 由采集/刷新写入)
+                # 发货截止时间 (店小秘 orderTimeoutTime) + 亚马逊最迟送达日期 (latestDeliveryDateStr)
                 _sns = [str(o.get("order_sn") or "").strip() for o in orders if o.get("order_sn")]
                 if _sns:
                     mk2 = ",".join("?" * len(_sns))
                     try:
                         for r in conn.execute(
-                                f"SELECT order_no, deadline_at FROM dxm_order_deadlines "
+                                f"SELECT order_no, deadline_at, latest_delivery_at FROM dxm_order_deadlines "
                                 f"WHERE order_no IN ({mk2})", _sns):
                             if r["deadline_at"]:
                                 dl_map[r["order_no"]] = r["deadline_at"]
+                            if r["latest_delivery_at"]:
+                                ld_map[r["order_no"]] = r["latest_delivery_at"]
                     except Exception:
                         pass
                 # 合单: 同运单号的其他履约订单
@@ -487,6 +490,8 @@ class FulfillmentService:
             o["ship_deadline_at"] = (
                 dl_map.get(str(o.get("order_sn") or "").strip(), "")
                 if o.get("order_status") == "wait_seller_send" else "")
+            # 亚马逊最迟送达日期 (订单详情展示 + 轨迹列临期/超期动态标签)
+            o["latest_delivery_at"] = ld_map.get(str(o.get("order_sn") or "").strip(), "")
             pkgs = pkg_map.get(int(o["id"]), [])
             o["packages"] = pkgs
             first = pkgs[0] if pkgs else {}
@@ -1151,6 +1156,20 @@ class FulfillmentService:
             conn.close()
 
     @staticmethod
+    def delivery_watch_order_sns(limit: int = 60) -> List[str]:
+        """在途/待发货的活跃订单号 (用于刷新亚马逊最迟送达日期)"""
+        conn = get_db_connection()
+        try:
+            rows = conn.execute(
+                "SELECT order_sn FROM fm_orders WHERE IFNULL(order_sn, '') <> '' "
+                "AND IFNULL(order_status, '') NOT IN ('cancelled', 'returned') "
+                "ORDER BY gmt_order DESC LIMIT ?",
+                (max(1, min(int(limit or 60), 200)),)).fetchall()
+            return [r["order_sn"] for r in rows]
+        finally:
+            conn.close()
+
+    @staticmethod
     def get_order_workspace(order_id: int) -> Dict[str, Any]:
         conn = get_db_connection()
         try:
@@ -1175,6 +1194,31 @@ class FulfillmentService:
             order["product_label"] = lab.get("label") or raw_title
             order["product_label_short"] = lab.get("short") or (
                 (raw_title[:20] + "…") if len(raw_title) > 20 else raw_title)
+
+            # 亚马逊最迟送达日期 (店小秘 latestDeliveryDateStr) + 最新运单状态/轨迹 (用于送达判定)
+            order["latest_delivery_at"] = ""
+            order["ship_deadline_at"] = ""
+            order["track_status_name"] = ""
+            order["track_desc"] = ""
+            try:
+                dl_row = conn.execute(
+                    "SELECT deadline_at, latest_delivery_at FROM dxm_order_deadlines WHERE order_no = ?",
+                    (order_sn_val,)).fetchone()
+                if dl_row:
+                    order["ship_deadline_at"] = dl_row["deadline_at"] or ""
+                    order["latest_delivery_at"] = dl_row["latest_delivery_at"] or ""
+            except Exception:
+                pass
+            try:
+                ms = conn.execute(
+                    "SELECT track_status_name, track_desc FROM miaoshou_orders "
+                    "WHERE (id = ? AND ? > 0) OR (order_sn = ? AND ? <> '') LIMIT 1",
+                    (src_id, src_id, order_sn_val, order_sn_val)).fetchone()
+                if ms:
+                    order["track_status_name"] = ms["track_status_name"] or ""
+                    order["track_desc"] = ms["track_desc"] or ""
+            except Exception:
+                pass
 
             # 该 SKU 的定价 (在线产品 standardPrice), 详情里与成交单价对照
             order["online_price"] = ""

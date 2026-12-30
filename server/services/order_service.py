@@ -1523,6 +1523,29 @@ class OrderService:
         counts = OrderDocService.doc_counts([d["id"] for d in out])
         for d in out:
             d["docs"] = counts.get(d["id"], {})
+        # 店小秘时限: 发货截止 (orderTimeoutTime) / 亚马逊最迟送达日期 (latestDeliveryDateStr)
+        dl_map: Dict[str, Dict[str, str]] = {}
+        sns = sorted({str(d.get("order_sn") or "").strip() for d in out if d.get("order_sn")})
+        if sns:
+            conn = get_db_connection()
+            try:
+                for i in range(0, len(sns), 400):
+                    chunk = sns[i:i + 400]
+                    marks = ",".join("?" * len(chunk))
+                    for r in conn.execute(
+                            f"SELECT order_no, deadline_at, latest_delivery_at FROM dxm_order_deadlines "
+                            f"WHERE order_no IN ({marks})", chunk):
+                        dl_map[r["order_no"]] = {"deadline_at": r["deadline_at"] or "",
+                                                 "latest_delivery_at": r["latest_delivery_at"] or ""}
+            except Exception:
+                pass
+            finally:
+                conn.close()
+        for d in out:
+            row = dl_map.get(str(d.get("order_sn") or "").strip()) or {}
+            d["ship_deadline_at"] = (
+                row.get("deadline_at", "") if d.get("package_status") == "wait_seller_send" else "")
+            d["latest_delivery_at"] = row.get("latest_delivery_at", "")
         return {"rows": out, "total": total,
                 "page": page, "page_size": page_size,
                 "pages": (total + page_size - 1) // page_size,
@@ -1546,6 +1569,21 @@ class OrderService:
                 d[key.replace("_json", "")] = [] if key == "items_json" else {}
         d["docs"] = OrderDocService.list_docs(order_id)
         d["doc_types"] = DOC_TYPES
+        d["latest_delivery_at"] = ""
+        d["ship_deadline_at"] = ""
+        try:
+            conn = get_db_connection()
+            try:
+                row = conn.execute(
+                    "SELECT deadline_at, latest_delivery_at FROM dxm_order_deadlines WHERE order_no = ?",
+                    (d.get("order_sn") or "",)).fetchone()
+                if row:
+                    d["ship_deadline_at"] = row["deadline_at"] or ""
+                    d["latest_delivery_at"] = row["latest_delivery_at"] or ""
+            finally:
+                conn.close()
+        except Exception:
+            pass
         return d
 
     @staticmethod

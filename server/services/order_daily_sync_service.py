@@ -142,9 +142,11 @@ class OrderDailySyncService:
                 try:
                     from server.services.dxm_order_service import DxmOrderService as _Dxm2
                     pending = FulfillmentService.pending_order_sns(limit=20)
-                    dl = _Dxm2.refresh_deadlines(pending) if pending else {}
+                    watch = FulfillmentService.delivery_watch_order_sns(limit=60)
+                    targets = list(dict.fromkeys(pending + watch))
+                    dl = _Dxm2.refresh_deadlines(targets) if targets else {}
                     summary["steps"]["fulfillment"]["deadline_updated"] = dl.get("updated", 0)
-                    progress(f"② 发货时限更新 {dl.get('updated', 0)} 单")
+                    progress(f"② 发货时限/送达日期更新 {dl.get('updated', 0)} 单")
                 except Exception as exc:
                     summary["steps"]["fulfillment"]["deadline_error"] = str(exc)
                 # 配送城市: 店小秘同步缺失的收货城市 (dxmPackageAddr.city)

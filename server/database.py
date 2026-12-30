@@ -915,6 +915,7 @@ def init_db():
         site TEXT DEFAULT '',
         order_status TEXT DEFAULT '',
         deadline_at TEXT DEFAULT '',
+        latest_delivery_at TEXT DEFAULT '',
         remaining_minutes INTEGER DEFAULT -1,
         alert_level INTEGER DEFAULT 0,
         alerted_levels TEXT DEFAULT '',
@@ -924,6 +925,11 @@ def init_db():
     );
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_dxm_order_remain ON dxm_order_deadlines(remaining_minutes);")
+    # 旧库迁移: 亚马逊最迟送达日期 (店小秘 latestDeliveryDateStr, 北京时间)
+    cursor.execute("PRAGMA table_info(dxm_order_deadlines);")
+    _dxm_dl_cols = {r[1] for r in cursor.fetchall()}
+    if "latest_delivery_at" not in _dxm_dl_cols:
+        cursor.execute("ALTER TABLE dxm_order_deadlines ADD COLUMN latest_delivery_at TEXT DEFAULT '';")
     # 采集批次日志 (含登录状态, 供状态页展示最近采集时间/登录状态)
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS dxm_order_sync_logs (

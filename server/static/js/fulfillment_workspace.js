@@ -1223,6 +1223,8 @@
             ${kv("下单时间", esc(o.gmt_order))}
             ${kv("支付时间", esc(o.gmt_pay))}
             ${kv("平台状态", esc(o.order_status_text || o.order_status))}
+            ${kv("最迟送达", o.latest_delivery_at
+        ? `${esc(o.latest_delivery_at)} ${typeof deliveryTagHtml === "function" ? deliveryTagHtml(o) : ""}` : "")}
             ${kv("目的国家", esc(o.dest_country_name || o.dest_country))}
             ${kv("商品件数", itemQtyHtml(o, items))}
           </div>
@@ -2280,6 +2282,17 @@
     });
     clone.appendChild(thead);
     vp.appendChild(clone);
+    // 吸顶副本表头同样挂载列宽拖动手柄 (滚动后也能调整列宽)
+    const cloneThs = [...thead.querySelectorAll("th")];
+    cloneThs.forEach((th, i) => {
+      const grip = document.createElement("span");
+      grip.className = "col-grip";
+      grip.title = "拖动调整列宽（双击复位）";
+      th.appendChild(grip);
+      if (window.orderColumnResize && window.orderColumnResize.attachGrip) {
+        window.orderColumnResize.attachGrip(grip, i);
+      }
+    });
     orderStickyState.table = table;
     orderStickyState.clone = clone;
     return clone;

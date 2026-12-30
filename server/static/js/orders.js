@@ -953,10 +953,57 @@ function trackStaleDays(time) {
   return Math.floor((Date.now() - t) / 86400000);
 }
 
+/* 亚马逊最迟送达日期动态标签: 距超期 <=2天 → 差n日; 已超期 → 已超期 */
+function deliveryDeadlineState(raw) {
+  const t = trackParseTime(raw);
+  if (isNaN(t)) return null;
+  const diff = t - Date.now();
+  if (diff <= 0) return { overdue: true, days: 0, text: "已超期" };
+  const days = Math.ceil(diff / 86400000);
+  if (days > 2) return null;
+  return { overdue: false, days, text: `差${days}日` };
+}
+
+function deliveryDeadlineTitle(raw, st) {
+  return `亚马逊最迟送达 ${raw}` + (st ? (st.overdue ? "（已超期）" : `（${st.text}）`) : "");
+}
+
+/* 送达判定后返回标签 HTML (未送达且配置了最迟送达日期才渲染; 超过 2 天时隐藏待动态刷新) */
+function deliveryTagHtml(o) {
+  const raw = String((o && o.latest_delivery_at) || "").trim();
+  if (!raw) return "";
+  const desc = decodeEntities(String((o && o.track_desc) || "").trim());
+  if (DELIVERED_RE.test(String((o && o.track_status_name) || "")) || DELIVERED_RE.test(desc)) return "";
+  const st = deliveryDeadlineState(raw);
+  const cls = st ? (st.overdue ? " overdue" : " due") : "";
+  const tip = deliveryDeadlineTitle(raw, st);
+  return `<span class="dl-badge js-dl-tag${cls}" data-dl="${escapeHtml(raw)}" title="${escapeHtml(tip)}"${
+    st ? "" : ` style="display:none;"`}>${escapeHtml(st ? st.text : "")}</span>`;
+}
+
+/* 每分钟刷新动态标签 (跨过「差2日 → 差1日 → 已超期」阈值自动变化) */
+function refreshDeliveryTags() {
+  document.querySelectorAll(".js-dl-tag[data-dl]").forEach(el => {
+    const raw = String(el.dataset.dl || "").trim();
+    const st = deliveryDeadlineState(raw);
+    el.className = "dl-badge js-dl-tag" + (st ? (st.overdue ? " overdue" : " due") : "");
+    el.style.display = st ? "" : "none";
+    el.textContent = st ? st.text : "";
+    el.title = deliveryDeadlineTitle(raw, st);
+  });
+}
+setInterval(refreshDeliveryTags, 10000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshDeliveryTags();
+});
+window.addEventListener("focus", refreshDeliveryTags);
+
 function trackSummaryCell(o) {
   const desc = decodeEntities(String(o.track_desc || "").trim());
   const time = String(o.track_time || "").trim();
-  if (!desc && !time) return `<span style="color:#cbd5e1;">—</span>`;
+  const dlTag = deliveryTagHtml(o);
+  // 无轨迹文本但配置了最迟送达日期时也保留占位, 便于超过 2 天后到期/超期时动态显示标签
+  if (!desc && !time && !dlTag) return `<span style="color:#cbd5e1;">—</span>`;
   const oid = trackOrderId(o);
   const pdate = purchaseDateArg(o);
   // 超过阈值没有轨迹更新: 醒目标识; 已送达 / 已标记送达的订单不再提醒
@@ -965,11 +1012,15 @@ function trackSummaryCell(o) {
   const stale = !statusDone && !DELIVERED_RE.test(desc) && staleDays !== null
     && staleDays >= TRACK_STALE_DAYS;
   const tip = stale ? `已 ${staleDays} 天无轨迹更新` : "";
+  const tags = `${dlTag}${stale
+    ? `<span class="stale-badge" title="${escapeHtml(tip)}">停${staleDays}天</span>` : ""}`;
   return `<div class="track-summary${stale ? " stale" : ""}"${oid ? ` onclick="openOrderTrack(${oid}, '${pdate}', '${escapeHtml(String(o.tracking_no || ""))}')"` : ""}
       ${tip ? `title="${escapeHtml(tip)}"` : ""}>
-    ${stale ? `<span class="stale-badge" title="${escapeHtml(tip)}">停${staleDays}天</span>` : ""}
-    <div class="track-intl-desc" style="font-size:0.76rem; color:#334155; line-height:1.4; white-space:nowrap;
-      overflow:hidden; text-overflow:ellipsis;">${escapeHtml(desc || "—")}</div>
+    <div class="track-line">
+      <div class="track-intl-desc" style="font-size:0.76rem; color:#334155; line-height:1.4; white-space:nowrap;
+        overflow:hidden; text-overflow:ellipsis;">${escapeHtml(desc || "—")}</div>
+      ${tags ? `<div class="track-badges">${tags}</div>` : ""}
+    </div>
     ${time ? `<div style="font-size:0.68rem; color:#94a3b8; margin-top:2px;">🕐 ${escapeHtml(time)}</div>` : ""}
   </div>`;
 }
@@ -2471,6 +2522,8 @@ async function openOrderDetail(id) {
           ${infoRow("支付时间", escapeHtml(o.gmt_pay))}
           ${infoRow("发货时间", escapeHtml(o.gmt_delivery))}
           ${infoRow("最迟发货", escapeHtml(o.gmt_last_delivery))}
+          ${infoRow("最迟送达", o.latest_delivery_at
+            ? `${escapeHtml(o.latest_delivery_at)} ${deliveryTagHtml(o)}` : "")}
         </div>
         <div>
           <div style="font-weight:700; font-size:0.85rem; color:#334155; margin-bottom:6px;">💰 金额 / 收货 / 物流</div>
@@ -4207,17 +4260,14 @@ function initColumnResize() {
   table.style.tableLayout = "fixed";
 
   const cols = [...colgroup.children];
-  ths.forEach((th, i) => {
-    const grip = document.createElement("span");
-    grip.className = "col-grip";
-    grip.title = "拖动调整列宽（双击复位）";
-    th.appendChild(grip);
-
+  // 可复用的拖动手柄绑定 (原表头 + 吸顶副本表头共用)
+  function attachGrip(grip, i) {
     let startX = 0;
     let startW = 0;
     const onMove = ev => {
       const w = Math.max(40, Math.round(startW + (ev.clientX - startX)));
       cols[i].style.width = `${w}px`;
+      if (window.syncOrderStickyHeader) window.syncOrderStickyHeader();
     };
     const onUp = () => {
       document.removeEventListener("mousemove", onMove);
@@ -4227,6 +4277,7 @@ function initColumnResize() {
       const widths = {};
       cols.forEach((c, idx) => { widths[idx] = Math.round(c.getBoundingClientRect().width); });
       try { localStorage.setItem(COL_WIDTH_KEY, JSON.stringify(widths)); } catch (e) { /* 忽略 */ }
+      if (window.syncOrderStickyHeader) window.syncOrderStickyHeader();
     };
     grip.addEventListener("mousedown", ev => {
       ev.preventDefault();
@@ -4265,7 +4316,18 @@ function initColumnResize() {
       const widths = {};
       cols.forEach((c, idx) => { widths[idx] = Math.round(c.getBoundingClientRect().width); });
       try { localStorage.setItem(COL_WIDTH_KEY, JSON.stringify(widths)); } catch (e) { /* 忽略 */ }
+      if (window.syncOrderStickyHeader) window.syncOrderStickyHeader();
     });
+  }
+  // 供吸顶副本表头复用
+  window.orderColumnResize = { cols, attachGrip, table };
+
+  ths.forEach((th, i) => {
+    const grip = document.createElement("span");
+    grip.className = "col-grip";
+    grip.title = "拖动调整列宽（双击复位）";
+    th.appendChild(grip);
+    attachGrip(grip, i);
   });
 }
 
