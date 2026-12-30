@@ -1593,7 +1593,7 @@ async function loadOrders() {
     page: orderState.page,
     page_size: orderState.page_size,
   });
-  tbody.innerHTML = `<tr><td colspan="26" style="text-align:center; padding:40px; color:var(--text-muted);">⏳ 加载中...</td></tr>`;
+  tbody.innerHTML = `<tr><td colspan="26" class="order-state-cell"><div class="order-state-inner">⏳ 加载中...</div></td></tr>`;
   try {
     // 履约工作台: 列表数据来自履约模块 (fm_orders + 包裹/采购/发票/清关报税), 字段与订单管理同构
     const body = await orderApi((FM_VARIANT ? "/api/fulfillment/orders?" : "/api/orders?") + params.toString());
@@ -1611,12 +1611,12 @@ async function loadOrders() {
     if (window.syncOrderStickyHeader) window.syncOrderStickyHeader();
   } catch (e) {
     if (e.message !== "未登录") {
-      tbody.innerHTML = `<tr><td colspan="26" style="text-align:center; padding:36px; color:#dc2626;">
-        ⚠️ 列表加载失败：${escapeHtml(e.message)}
+      tbody.innerHTML = `<tr><td colspan="26" class="order-state-cell">
+        <div class="order-state-inner is-error">⚠️ 列表加载失败：${escapeHtml(e.message)}
         <div style="margin-top:10px;">
           <button type="button" class="btn btn-outline" style="padding:4px 14px; font-size:0.78rem;"
             onclick="loadOrders()">🔄 重新加载</button>
-        </div></td></tr>`;
+        </div></div></td></tr>`;
     }
   } finally {
     orderState.loading = false;
@@ -2252,8 +2252,8 @@ function copySplitBtn(orderId) {
 
 function renderOrderRows(tbody, rows) {
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="26" style="text-align:center; padding:40px; color:var(--text-muted);">
-      🧾 暂无订单数据，点击右上角「🔄 批量更新」拉取</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="26" class="order-state-cell"><div class="order-state-inner">
+      🧾 暂无订单数据，点击右上角「🔄 批量更新」拉取</div></td></tr>`;
     syncOrderSelectionUI();
     return;
   }

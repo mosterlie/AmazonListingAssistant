@@ -215,6 +215,17 @@ body {
   background: #ffffff;
 }
 
+/* 订单列表加载/空/错误占位: 表格较宽时在可见视口内居中 (整表居中会偏出屏幕) */
+#orderTableBody .order-state-cell { padding: 0 !important; text-align: left !important; }
+.order-state-inner {
+  position: sticky; left: 0; width: min(100%, calc(100vw - 60px)); max-width: 100%; box-sizing: border-box;
+  padding: 40px 16px; text-align: center; color: var(--text-muted); line-height: 1.6;
+}
+.order-state-inner.is-error { padding: 36px 16px; color: #dc2626; }
+@media (max-width: 768px) {
+  .order-state-inner { width: min(100%, calc(100vw - 22px)); }
+}
+
 /* 订单管理: 标题与查询工具栏吸顶固定 (下拉滚动/翻页时始终可见) */
 .form-card.order-list-card { overflow: visible; }
 .order-list-card > .card-header {

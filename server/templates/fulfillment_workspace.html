@@ -376,7 +376,7 @@
           </tr>
         </thead>
         <tbody id="orderTableBody">
-          <tr><td colspan="26" style="text-align:center; padding:40px; color:var(--text-muted);">⏳ 正在加载订单数据...</td></tr>
+          <tr><td colspan="26" class="order-state-cell"><div class="order-state-inner">⏳ 正在加载订单数据...</div></td></tr>
         </tbody>
       </table>
     </div>
@@ -837,6 +837,6 @@
   window.FM_CAN_EDIT = hasPerm('fulfillment:edit');
   window.FM_CAN_DELETE = hasPerm('fulfillment:delete');
 </script>
-<script src="/static/js/orders.js?v=20261230_dl7"></script>
+<script src="/static/js/orders.js?v=20261230_dl8"></script>
 <script src="/static/js/fulfillment_workspace.js?v=20261230_dl3"></script>
 {% endblock %}
