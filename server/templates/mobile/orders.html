@@ -75,23 +75,36 @@
     font-size: 16px; font-weight: 700; line-height: 1.35; color: #0f172a;
     word-break: break-all; letter-spacing: -0.01em;
   }
+  .mo-copy-text { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .mo-copy-text:active { opacity: 0.55; }
+  .mo-money { color: #1c1c1e; font-weight: 700; }
+  .mo-profit { color: #16a34a; font-weight: 700; }
   .mo-sku {
-    display: flex; align-items: center; gap: 6px; margin-top: 8px; min-width: 0;
+    display: flex; align-items: center; gap: 6px; margin-top: 5px; min-width: 0;
     font-size: 13px; color: #8e8e93;
-  }
-  .mo-sku-label {
-    flex-shrink: 0; padding: 2px 6px; border-radius: 6px; background: #f2f2f7;
-    font-size: 11px; font-weight: 700; color: #636366; letter-spacing: 0.02em;
   }
   .mo-sku-val {
     min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     color: #3a3a3c; font-weight: 600; font-size: 13px;
   }
-  /* 卡片扩展信息: 订单状态+倒计时 / 运单状态+在线登记 / 最新轨迹+提醒 */
+  .mo-top-money {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px;
+    margin-top: 5px; font-size: 13px; line-height: 1.45;
+  }
+  .mo-top-money .item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .mo-top-money .lbl { color: #8e8e93; font-size: 11px; }
+  /* 卡片扩展信息: 订单/运单状态同排 + 最新轨迹 */
   .mo-meta {
     margin-top: 10px; padding-top: 10px; border-top: 1px dashed #e5e5ea;
-    display: flex; flex-direction: column; gap: 8px;
+    display: flex; flex-direction: column; gap: 9px;
   }
+  .mo-status-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .mo-status-cell {
+    background: #f8f8fa; border: 1px solid #efeff4; border-radius: 12px;
+    padding: 7px 9px 8px; min-width: 0;
+  }
+  .mo-status-cap { font-size: 11px; color: #8e8e93; line-height: 1.3; margin-bottom: 4px; }
+  .mo-status-vals { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
   .mo-meta-row { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.45; min-width: 0; }
   .mo-meta-label { flex: 0 0 58px; color: #8e8e93; font-size: 12px; line-height: 21px; white-space: nowrap; }
   .mo-meta-val { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; color: #1c1c1e; }
@@ -110,6 +123,19 @@
   .mo-tag.reg-warn { color: #b45309; background: #fffbeb; border: 1px solid #fde68a; }
   .mo-tag.reg-err { color: #dc2626; background: #fef2f2; border: 1px solid #fecaca; }
   .mo-tag.due, .mo-tag.overdue { color: #fff; background: #dc2626; border: none; border-radius: 999px; }
+  .mo-tag.due { animation: moDlDuePulse 1.15s ease-in-out infinite; will-change: transform; }
+  .mo-tag.overdue { animation: moDlOverduePulse 0.9s ease-in-out infinite; will-change: transform; }
+  @keyframes moDlDuePulse {
+    0%, 100% { transform: scale(1); box-shadow: 0 1px 3px rgba(220, 38, 38, 0.4); filter: brightness(1); }
+    50% { transform: scale(1.15); box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.36), 0 0 8px rgba(220, 38, 38, 0.65); filter: brightness(1.12); }
+  }
+  @keyframes moDlOverduePulse {
+    0%, 100% { transform: scale(1); opacity: 1; box-shadow: 0 1px 3px rgba(220, 38, 38, 0.35); }
+    50% { transform: scale(1.22); opacity: 0.78; box-shadow: 0 0 0 5px rgba(220, 38, 38, 0.34), 0 0 10px rgba(220, 38, 38, 0.75); filter: brightness(1.15); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mo-tag.due, .mo-tag.overdue { animation: none; }
+  }
   .mo-tag.stale { color: #fff; background: #f97316; border: none; border-radius: 999px; }
   .mo-track-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .mo-track-top { display: flex; align-items: flex-start; gap: 5px; min-width: 0; }
@@ -518,6 +544,13 @@
     return `${cur}${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
   }
 
+  function profitHtml(o) {
+    const v = Number((o && o.mail_profit) || 0);
+    if (!v) return `<span style="color:#8e8e93;">—</span>`;
+    const cny = (v / 24).toFixed(2);
+    return `<span class="mo-profit" title="日元收益 ¥${esc(String(o.mail_profit))} ÷ 24 ≈ ¥${cny} 人民币">¥${cny}</span>`;
+  }
+
   function fmtDate(v) {
     const s = String(v || "").trim();
     return s ? s.slice(0, 16) : "—";
@@ -788,21 +821,28 @@
             ${img ? `<img src="${esc(img)}" alt="" loading="lazy" onerror="this.parentElement.classList.add('empty');this.parentElement.innerHTML='🖼️'">` : "🖼️"}
           </div>
           <div class="mo-card-info">
-            <div class="mo-order-sn">${esc(o.order_sn || "—")}</div>
+            <div class="mo-order-sn mo-copy-text" data-v="${esc(o.order_sn || "")}" title="点击复制订单号"
+              onclick="copyToClipboard(this.dataset.v, '订单号 ')">${esc(o.order_sn || "—")}</div>
             <div class="mo-sku">
-              <span class="mo-sku-label">SKU</span>
-              <span class="mo-sku-val" title="${esc(sku)}">${esc(sku || "—")}</span>
+              <span class="mo-sku-val mo-copy-text" title="点击复制 SKU"
+                data-v="${esc(sku)}" onclick="copyToClipboard(this.dataset.v, 'SKU ')">${esc(sku || "—")}</span>
+            </div>
+            <div class="mo-top-money">
+              <span class="item"><span class="lbl">订单金额</span><span class="mo-money">${esc(fmtMoney(o.order_amount, o.currency))}</span></span>
+              <span class="item"><span class="lbl">收益</span>${profitHtml(o)}</span>
             </div>
           </div>
         </div>
         <div class="mo-meta">
-          <div class="mo-meta-row">
-            <span class="mo-meta-label">订单状态</span>
-            <span class="mo-meta-val">${orderStatusHtml(o)}${countdownHtml(o)}</span>
-          </div>
-          <div class="mo-meta-row">
-            <span class="mo-meta-label">运单状态</span>
-            <span class="mo-meta-val">${trackStatusHtml(o)}${onlineRegHtml(o)}</span>
+          <div class="mo-status-grid">
+            <div class="mo-status-cell">
+              <div class="mo-status-cap">订单状态</div>
+              <div class="mo-status-vals">${orderStatusHtml(o)}${countdownHtml(o)}</div>
+            </div>
+            <div class="mo-status-cell">
+              <div class="mo-status-cap">运单状态</div>
+              <div class="mo-status-vals">${trackStatusHtml(o)}${onlineRegHtml(o)}</div>
+            </div>
           </div>
           <div class="mo-meta-row">
             <span class="mo-meta-label">最新轨迹</span>
