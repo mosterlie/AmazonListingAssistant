@@ -103,15 +103,15 @@
     margin-top: 7px; padding-top: 7px; border-top: 1px dashed #e5e5ea;
     display: flex; flex-direction: column; gap: 6px;
   }
-  .mo-status-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .mo-status-grid { display: grid; grid-template-columns: 1.08fr 0.92fr; gap: 6px; }
   .mo-status-cell {
-    display: flex; align-items: center; gap: 3px;
+    display: flex; align-items: center; gap: 2px;
     background: #f8f8fa; border: 1px solid #efeff4; border-radius: 11px;
     padding: 4px 5px; min-width: 0;
   }
   .mo-status-cap { flex: 0 0 auto; font-size: 10px; color: #8e8e93; line-height: 1.25; white-space: nowrap; }
-  .mo-status-vals { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
-  .mo-status-cell .mo-pill { padding: 0 5px; font-size: 10px; }
+  .mo-status-vals { flex: 1; min-width: 0; display: flex; flex-wrap: nowrap; align-items: center; gap: 2px; }
+  .mo-status-cell .mo-pill { padding: 0 4px; font-size: 10px; }
   .mo-status-cell .mo-tag { padding: 0 2px; font-size: 10px; }
   .mo-meta-row { display: flex; align-items: flex-start; gap: 7px; font-size: 12px; line-height: 1.35; min-width: 0; }
   .mo-meta-label { flex: 0 0 52px; color: #8e8e93; font-size: 11px; line-height: 18px; white-space: nowrap; }
@@ -146,15 +146,51 @@
   }
   .mo-tag.stale { color: #fff; background: #f97316; border: none; border-radius: 999px; }
   .mo-track-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-  .mo-track-top { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
+  .mo-track-top { display: flex; align-items: center; gap: 4px; min-width: 0; }
   .mo-track-desc {
     flex: 1; min-width: 0; color: #3a3a3c; font-size: 12px; line-height: 1.35;
-    overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-    word-break: break-word;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block;
   }
   .mo-track-desc.stale { color: #b91c1c; }
   .mo-track-badges { display: flex; align-items: center; gap: 3px; flex-shrink: 0; flex-wrap: nowrap; }
   .mo-track-time { color: #8e8e93; font-size: 11px; line-height: 1.3; }
+  .mo-track-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .mo-track-cell {
+    background: #f8f8fa; border: 1px solid #efeff4; border-radius: 11px;
+    padding: 4px 7px 5px; min-width: 0; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .mo-track-cell:active { background: #eef2ff; border-color: #c7d2fe; }
+  .mo-track-cap { font-size: 10px; color: #8e8e93; line-height: 1.25; margin-bottom: 2px; }
+  .mo-track-grid .mo-track-desc { font-size: 11px; line-height: 1.35; }
+  .mo-track-grid .mo-track-time { font-size: 10px; }
+  .mo-track-empty { font-size: 11px; color: #8e8e93; display: block; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mo-tag.cn-ok { color: #15803d; background: #f0fdf4; border: 1px solid #bbf7d0; }
+  .mo-tag.cn-wait { color: #c2410c; background: #fff7ed; border: 1px solid #fed7aa; }
+
+  /* 轨迹图 (时间线) */
+  .mo-track-summary {
+    background: #f8f8fa; border: 1px solid #efeff4; border-radius: 12px;
+    padding: 9px 11px; margin-bottom: 12px;
+  }
+  .mo-track-summary .lbl { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #8e8e93; margin-bottom: 3px; }
+  .mo-track-summary .txt { font-size: 13px; color: #1c1c1e; line-height: 1.5; word-break: break-word; }
+  .mo-track-summary .tm { margin-top: 4px; font-size: 11px; color: #8e8e93; }
+  .mo-tl { position: relative; padding-left: 18px; }
+  .mo-tl::before { content: ""; position: absolute; left: 5px; top: 5px; bottom: 8px; width: 2px; background: #e5e5ea; border-radius: 2px; }
+  .mo-tl-item { position: relative; margin-bottom: 10px; }
+  .mo-tl-item:last-child { margin-bottom: 0; }
+  .mo-tl-item::before {
+    content: ""; position: absolute; left: -17px; top: 5px; width: 10px; height: 10px;
+    border-radius: 50%; background: #c7c7cc; border: 2px solid #fff; box-shadow: 0 0 0 1px #d1d1d6;
+  }
+  .mo-tl-item:first-child::before { background: #007aff; box-shadow: 0 0 0 2px #bfdbfe; }
+  .mo-tl-card { background: #fff; border: 1px solid #efeff4; border-radius: 11px; padding: 8px 10px; }
+  .mo-tl-item:first-child .mo-tl-card { border-color: #bfdbfe; background: #f5f9ff; }
+  .mo-tl-time { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 11px; color: #8e8e93; margin-bottom: 2px; }
+  .mo-tl-desc { font-size: 12.5px; color: #1c1c1e; line-height: 1.5; word-break: break-word; }
+  .mo-tl-latest { display: inline-block; padding: 0 5px; border-radius: 999px; background: #dbeafe; color: #1d4ed8; font-size: 9px; font-weight: 700; }
+  .mo-tl-source { display: inline-block; padding: 0 4px; border-radius: 4px; background: #fef3c7; color: #92400e; font-size: 9px; font-weight: 700; }
   .mo-card-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 8px; }
   .mo-btn {
     flex: 1; height: 40px; border-radius: 11px; border: none; cursor: pointer;
@@ -470,8 +506,8 @@
     </div>
   </div>
   <div class="mo-sheet-foot mo-edit-foot">
-    <button type="button" class="mo-btn cancel" onclick="closeEdit()">取消</button>
     <button type="button" class="mo-btn primary" id="moEditSave">保存</button>
+    <button type="button" class="mo-btn cancel" onclick="closeEdit()">取消</button>
     <button type="button" class="mo-btn dxm" id="moEditSaveDxm">保存并发布店小秘</button>
   </div>
 </div>
@@ -508,6 +544,20 @@
   </div>
 </div>
 
+<!-- 轨迹图抽屉 -->
+<div class="mo-mask" id="moTrackMask"></div>
+<div class="mo-sheet" id="moTrackSheet" style="max-height:88dvh;">
+  <div class="mo-sheet-grab"></div>
+  <div class="mo-sheet-head">
+    <div class="t"><h3 id="moTrackTitle">轨迹</h3><div class="sub" id="moTrackSub">—</div></div>
+    <button type="button" class="mo-close-btn" onclick="closeTrackSheet()">✕</button>
+  </div>
+  <div class="mo-sheet-body" id="moTrackBody"></div>
+  <div class="mo-sheet-foot">
+    <button type="button" class="mo-btn cancel" onclick="closeTrackSheet()">取消</button>
+  </div>
+</div>
+
 <!-- 订单详情抽屉 -->
 <div class="mo-mask" id="moDetailMask"></div>
 <div class="mo-sheet" id="moDetailSheet" style="max-height:92dvh;">
@@ -520,8 +570,8 @@
     <div class="mo-detail-loading">⏳ 正在加载…</div>
   </div>
   <div class="mo-sheet-foot" id="moDetailFoot">
-    <button type="button" class="mo-btn cancel" onclick="closeDetail()">关闭</button>
     <button type="button" class="mo-btn primary" id="moDetailEditBtn">编辑</button>
+    <button type="button" class="mo-btn cancel" onclick="closeDetail()">取消</button>
   </div>
 </div>
 
@@ -892,8 +942,137 @@
         <span class="mo-track-desc${stale ? " stale" : ""}">${esc(desc || "—")}</span>
         ${badges}
       </div>
-      ${time ? `<span class="mo-track-time">🕐 ${esc(time)}</span>` : ""}
     </div>`;
+  }
+
+  function isCnTrackDelivered(desc) {
+    const s = String(desc || "");
+    if (/未签收|待签收|待代收|待送达|预计送达|将送达|派送中|运输中/.test(s)) return false;
+    return /已签收|签收成功|签收人|已送达|已投递|投递成功|本人签收|代签收|代收|已由.{0,40}收取|已收取|已妥投|妥投|delivered/i.test(s);
+  }
+
+  function domesticTrackHtml(o) {
+    const desc = decodeEntities(String(o.domestic_track_desc || "").trim());
+    if (!desc) {
+      const no = String(o.domestic_tracking_no || "").trim();
+      const empty = !no || ["待补录", "待补充", "待定", "待填", "暂无", "无"].includes(no);
+      return `<span class="mo-track-empty">${empty ? "—" : "未同步"}</span>`;
+    }
+    const done = isCnTrackDelivered(desc);
+    return `<div class="mo-track-wrap">
+      <div class="mo-track-top">
+        <span class="mo-track-desc">${esc(desc)}</span>
+        <span class="mo-track-badges"><span class="mo-tag ${done ? "cn-ok" : "cn-wait"}">${done ? "已送达" : "未送达"}</span></span>
+      </div>
+    </div>`;
+  }
+
+  /* ---------- 轨迹图抽屉 ---------- */
+  let trackSheetSeq = 0;
+
+  function trackTimelineHtml(timeTxt, desc, opts = {}) {
+    const badge = opts.latest ? `<span class="mo-tl-latest">最新</span>` : "";
+    const src = opts.source ? `<span class="mo-tl-source">${esc(opts.source)}</span>` : "";
+    return `<div class="mo-tl-item">
+      <div class="mo-tl-card">
+        <div class="mo-tl-time">🕐 ${esc(timeTxt || "")}${badge}${src}</div>
+        <div class="mo-tl-desc">${esc(desc || "—")}</div>
+      </div>
+    </div>`;
+  }
+
+  function openTrackSheet(orderId, kind) {
+    const oid = Number(orderId) || 0;
+    const o = st.rows.find(r => Number(r.id) === oid);
+    if (!o) return;
+    const seq = ++trackSheetSeq;
+    const isDomestic = kind === "domestic";
+    document.getElementById("moTrackTitle").innerText = isDomestic ? "国内轨迹" : "订单轨迹";
+    document.getElementById("moTrackSub").innerText = o.order_sn || "—";
+    const bodyEl = document.getElementById("moTrackBody");
+    bodyEl.innerHTML = `<div class="mo-detail-loading">⏳ 正在加载轨迹…</div>`;
+    document.getElementById("moTrackMask").classList.add("open");
+    document.getElementById("moTrackSheet").classList.add("open");
+    if (isDomestic) { renderDomesticTrackSheet(o, seq, bodyEl); return; }
+    loadIntlTrackSheet(o, seq, bodyEl);
+  }
+
+  function closeTrackSheet() {
+    trackSheetSeq += 1;
+    document.getElementById("moTrackMask").classList.remove("open");
+    document.getElementById("moTrackSheet").classList.remove("open");
+  }
+
+  function renderDomesticTrackSheet(o, seq, bodyEl) {
+    if (seq !== trackSheetSeq) return;
+    let details = o.domestic_track_details;
+    if (typeof details === "string") {
+      try { details = JSON.parse(details || "[]"); } catch (e) { details = []; }
+    }
+    if (!Array.isArray(details)) details = [];
+    const desc = decodeEntities(String(o.domestic_track_desc || "").trim());
+    const time = String(o.domestic_track_time || "").trim();
+    const no = String(o.domestic_tracking_no || "").trim();
+    const invalidNo = !no || ["待补录", "待补充", "待定", "待填", "暂无", "无"].includes(no);
+    document.getElementById("moTrackSub").innerText =
+      [o.order_sn || "—", !invalidNo ? `国内单号 ${no}` : ""].filter(Boolean).join(" · ");
+    const done = desc && isCnTrackDelivered(desc);
+    const summary = desc ? `<div class="mo-track-summary">
+        <div class="lbl">最新状态 <span class="mo-tag ${done ? "cn-ok" : "cn-wait"}">${done ? "已送达" : "未送达"}</span></div>
+        <div class="txt">${esc(desc)}</div>
+        ${time ? `<div class="tm">🕐 ${esc(time)}</div>` : ""}
+      </div>` : "";
+    if (!details.length) {
+      bodyEl.innerHTML = summary + `<div class="mo-empty"><div class="ico">🛣️</div>${
+        desc ? "暂无完整轨迹路径，可点击卡片「轨迹同步」获取" : "暂无国内轨迹，可点击卡片「轨迹同步」获取"}</div>`;
+      return;
+    }
+    bodyEl.innerHTML = summary + `<div class="mo-olp-cap"><span>轨迹路径</span><span>${details.length} 个节点</span></div>
+      <div class="mo-tl">${details.map((t, i) => {
+        const tt = t.time || t.track_occur_date || "";
+        const dd = decodeEntities(String(t.desc || t.track_description || "")).trim();
+        return trackTimelineHtml(tt, dd, { latest: i === 0 });
+      }).join("")}</div>`;
+  }
+
+  async function loadIntlTrackSheet(o, seq, bodyEl) {
+    const srcId = Number(o.src_id || o.source_row_id || 0);
+    if (!srcId) {
+      bodyEl.innerHTML = `<div class="mo-empty"><div class="ico">🧾</div>该订单未关联来源订单号，暂无轨迹</div>`;
+      return;
+    }
+    try {
+      const res = await api(`/api/orders/${srcId}/track`);
+      if (seq !== trackSheetSeq) return;
+      const d = res.data || {};
+      document.getElementById("moTrackSub").innerText =
+        [o.order_sn || "—", d.tracking_no || o.tracking_no || ""].filter(Boolean).join(" · ");
+      const details = Array.isArray(d.details) ? d.details : [];
+      const desc = decodeEntities(String(d.last_track_desc || o.track_desc || "").trim());
+      const time = String(d.last_track_time || o.track_time || "").trim();
+      const tt = decodeEntities(String(d.track_status_name || o.track_status_name || "").trim());
+      const summary = desc || tt ? `<div class="mo-track-summary">
+          <div class="lbl">最新状态 ${tt ? `<span class="mo-pill" style="background:#eff6ff;color:#1d4ed8;">${esc(tt)}</span>` : ""}</div>
+          ${desc ? `<div class="txt">${esc(desc)}</div>` : ""}
+          ${time ? `<div class="tm">🕐 ${esc(time)}</div>` : ""}
+        </div>` : "";
+      if (!details.length) {
+        bodyEl.innerHTML = summary + `<div class="mo-empty"><div class="ico">🛣️</div>该运单暂无轨迹记录，可点击卡片「轨迹同步」获取</div>`;
+        return;
+      }
+      bodyEl.innerHTML = summary + `<div class="mo-olp-cap"><span>轨迹路径</span><span>${details.length} 个节点</span></div>
+        <div class="mo-tl">${details.map((t, i) => {
+          const timeTxt = [t.track_occur_date || "", t.track_location || ""].filter(Boolean).join(" · ");
+          const dd = decodeEntities(String(t.track_description || "")).trim();
+          return trackTimelineHtml(timeTxt, dd, {
+            latest: i === 0,
+            source: t.track_source === "sagawa" ? "佐川" : "",
+          });
+        }).join("")}</div>`;
+    } catch (e) {
+      if (seq !== trackSheetSeq || e.message === "未登录") return;
+      bodyEl.innerHTML = `<div class="mo-empty"><div class="ico">❌</div>轨迹查询失败：${esc(e.message)}</div>`;
+    }
   }
 
   function refreshCardTimers() {
@@ -958,9 +1137,13 @@
               <div class="mo-status-vals">${trackStatusHtml(o)}${onlineRegHtml(o)}</div>
             </div>
           </div>
-          <div class="mo-meta-row">
-            <span class="mo-meta-label">最新轨迹</span>
-            ${latestTrackHtml(o)}
+          <div class="mo-track-grid">
+            <div class="mo-track-cell" onclick="openTrackSheet(${Number(o.id) || 0}, 'domestic')" title="点击查看国内轨迹图">
+              ${domesticTrackHtml(o)}
+            </div>
+            <div class="mo-track-cell" onclick="openTrackSheet(${Number(o.id) || 0}, 'intl')" title="点击查看订单轨迹图">
+              ${latestTrackHtml(o)}
+            </div>
           </div>
         </div>
         <div class="mo-card-actions">
@@ -1871,6 +2054,7 @@
     document.getElementById("moEditWeight").addEventListener("input", updateEditCustoms);
     document.getElementById("moDxmMask").addEventListener("click", closeDxm);
     document.getElementById("moSkuMask").addEventListener("click", closeSkuSheet);
+    document.getElementById("moTrackMask").addEventListener("click", closeTrackSheet);
 
     document.getElementById("moDetailMask").addEventListener("click", closeDetail);
 
