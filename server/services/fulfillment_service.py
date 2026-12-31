@@ -359,7 +359,8 @@ class FulfillmentService:
     def list_orders(keyword: str = "", page: int = 1, page_size: int = 50,
                     status: str = "", shop: str = "", shop_id: str = "",
                     date_from: str = "", date_to: str = "", sku: str = "",
-                    include_closed: bool = False) -> Dict[str, Any]:
+                    include_closed: bool = False,
+                    deadline_within_days: int = 0) -> Dict[str, Any]:
         where, params = [], []
         if keyword:
             where.append("(order_sn LIKE ? OR shop_name LIKE ? OR dest_country_name LIKE ?)")
@@ -386,13 +387,57 @@ class FulfillmentService:
         if date_to:
             where.append("gmt_order <= ?")
             params.append(date_to + " 23:59:59")
+        deadline_days = int(deadline_within_days or 0)
+        if deadline_days > 0:
+            # 告警视图: ①待发货且发货截止 ≤ 当前+N天(含已超期) ②配送已超期且尚未签收
+            now = datetime.now()
+            threshold = (now + timedelta(days=deadline_days)).strftime("%Y-%m-%d %H:%M:%S")
+            now_min = now.strftime("%Y-%m-%d %H:%M")
+            where.append(
+                "((order_status = 'wait_seller_send' AND EXISTS ("
+                "SELECT 1 FROM dxm_order_deadlines dl "
+                "WHERE dl.order_no = fm_orders.order_sn "
+                "AND IFNULL(dl.deadline_at, '') <> '' AND dl.deadline_at <= ?)) "
+                "OR (IFNULL(order_status, '') NOT IN ('finished', 'cancelled', 'returned') "
+                "AND EXISTS (SELECT 1 FROM dxm_order_deadlines dl "
+                "WHERE dl.order_no = fm_orders.order_sn "
+                "AND IFNULL(dl.latest_delivery_at, '') <> '' AND dl.latest_delivery_at <= ?) "
+                "AND NOT EXISTS (SELECT 1 FROM miaoshou_orders m "
+                "WHERE m.id = fm_orders.source_row_id AND ("
+                "IFNULL(m.track_status_name, '') LIKE '%签收%' "
+                "OR IFNULL(m.track_status_name, '') LIKE '%妥投%' "
+                "OR IFNULL(m.track_status_name, '') LIKE '%配达%' "
+                "OR IFNULL(m.track_status_name, '') LIKE '%配達%' "
+                "OR IFNULL(m.track_status_name, '') LIKE '%受取%' "
+                "OR IFNULL(m.track_status_name, '') LIKE '%お届け完了%' "
+                "OR IFNULL(m.track_status_name, '') LIKE '%delivered%' "
+                "OR IFNULL(m.track_status_name, '') LIKE '%已送达%' "
+                "OR IFNULL(m.track_status_name, '') LIKE '%投递成功%' "
+                "OR IFNULL(m.track_status_name, '') LIKE '%标记送达%' "
+                "OR IFNULL(m.track_desc, '') LIKE '%签收%' "
+                "OR IFNULL(m.track_desc, '') LIKE '%妥投%' "
+                "OR IFNULL(m.track_desc, '') LIKE '%配达%' "
+                "OR IFNULL(m.track_desc, '') LIKE '%配達%' "
+                "OR IFNULL(m.track_desc, '') LIKE '%受取%' "
+                "OR IFNULL(m.track_desc, '') LIKE '%お届け完了%' "
+                "OR IFNULL(m.track_desc, '') LIKE '%delivered%' "
+                "OR IFNULL(m.track_desc, '') LIKE '%已送达%' "
+                "OR IFNULL(m.track_desc, '') LIKE '%投递成功%' "
+                "OR IFNULL(m.track_desc, '') LIKE '%标记送达%'"
+                "))))")
+            params.extend([threshold, now_min])
         clause = (" WHERE " + " AND ".join(where)) if where else ""
+        order_sql = "gmt_order DESC, id DESC"
+        if deadline_days > 0:
+            order_sql = ("(SELECT dl.deadline_at FROM dxm_order_deadlines dl "
+                         "WHERE dl.order_no = fm_orders.order_sn LIMIT 1) ASC, "
+                         "gmt_order DESC, id DESC")
         conn = get_db_connection()
         try:
             total = conn.execute(f"SELECT COUNT(1) c FROM fm_orders{clause}", params).fetchone()["c"]
             offset = (max(page, 1) - 1) * page_size
             rows = conn.execute(
-                f"SELECT * FROM fm_orders{clause} ORDER BY gmt_order DESC, id DESC LIMIT ? OFFSET ?",
+                f"SELECT * FROM fm_orders{clause} ORDER BY {order_sql} LIMIT ? OFFSET ?",
                 params + [page_size, offset]).fetchall()
             orders = [dict(r) for r in rows]
             FulfillmentService._enrich_orders(conn, orders)

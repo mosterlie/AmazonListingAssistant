@@ -378,11 +378,14 @@ def list_orders(keyword: str = Query("", max_length=120),
                 date_from: str = Query("", max_length=40),
                 date_to: str = Query("", max_length=40),
                 include_closed: bool = Query(False, description="是否包含已关闭订单 (默认排除)"),
+                deadline_within_days: int = Query(0, ge=0, le=60,
+                                                  description="仅待发货且发货截止 ≤ N 天内 (含超期, 0=不限)"),
                 page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
                 user: dict = READ_DEP):
     return {"code": 0, "msg": "success", "data": FulfillmentService.list_orders(
         keyword, page, page_size, status=status, shop=shop, shop_id=shop_id, sku=sku,
-        date_from=date_from, date_to=date_to, include_closed=include_closed)}
+        date_from=date_from, date_to=date_to, include_closed=include_closed,
+        deadline_within_days=deadline_within_days)}
 
 
 @router.get("/orders/{order_id}/supplement", summary="履约订单补录信息")

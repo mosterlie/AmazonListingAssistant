@@ -40,6 +40,7 @@
 
   {% if current_user %}
   <!-- 手机版底部 Tab 导航 -->
+  {% block mobile_tabbar %}
   <nav class="m-tabbar">
     {% if 'list' in user_menus %}
     <a href="/list" class="m-tab {% if active_page == 'list' %}active{% endif %}">
@@ -55,6 +56,7 @@
       <span class="m-tab-ico">☰</span><span>更多</span>
     </a>
   </nav>
+  {% endblock %}
 
   <!-- "更多"底部弹出菜单 -->
   <div class="m-sheet-mask" id="mSheetMask"></div>
