@@ -153,6 +153,10 @@ class OrderService:
             "dest_country": (cons.get("country") or "").strip(),
             "dest_country_name": (cons.get("countryName") or "").strip(),
             "receiver_state": (cons.get("state") or "").strip(),
+            # 收货城市: 妙手 consigneeInfo.city 有值就落库 (店小秘同步是补充来源)
+            "receiver_city": (
+                "" if str(cons.get("city") or "").strip().lower() in ("none", "null")
+                else str(cons.get("city") or "").strip()[:60]),
             "tracking_no": (p.get("logisticsNo") or logi.get("logisticsNo") or "").strip(),
             "tracking_company": (logi.get("logisticsCompany") or "").strip(),
             "items_count": len(items),
@@ -186,7 +190,10 @@ class OrderService:
                  if c == "tracking_no" else
                  "tracking_company=CASE WHEN IFNULL(excluded.tracking_company,'')='' "
                  "THEN miaoshou_orders.tracking_company ELSE excluded.tracking_company END"
-                 if c == "tracking_company" else f"{c}=excluded.{c}")
+                 if c == "tracking_company" else
+                 "receiver_city=CASE WHEN IFNULL(excluded.receiver_city,'')='' "
+                 "THEN IFNULL(miaoshou_orders.receiver_city,'') ELSE excluded.receiver_city END"
+                 if c == "receiver_city" else f"{c}=excluded.{c}")
                 for c in cols if c != "package_id")
             sql = (f"INSERT INTO miaoshou_orders ({','.join(cols)}) VALUES ({placeholders}) "
                    f"ON CONFLICT(package_id) DO UPDATE SET {updates}")

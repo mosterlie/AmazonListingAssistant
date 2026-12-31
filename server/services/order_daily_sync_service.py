@@ -147,6 +147,15 @@ class OrderDailySyncService:
                     progress(f"② 送达日期补查 {dl.get('updated', 0)} 单")
                 except Exception as exc:
                     summary["steps"]["fulfillment"]["deadline_error"] = str(exc)
+                # 待发货订单: 刷新店小秘剩余发货时间 (orderTimeoutTime → dxm_order_deadlines)
+                try:
+                    from server.services.dxm_order_service import DxmOrderService as _DxmShipDl
+                    pending_dl = FulfillmentService.pending_order_sns(limit=50)
+                    ship_dl = _DxmShipDl.refresh_deadlines(pending_dl) if pending_dl else {}
+                    summary["steps"]["fulfillment"]["ship_deadline_updated"] = ship_dl.get("updated", 0)
+                    progress(f"② 剩余发货时间刷新 {ship_dl.get('updated', 0)} 单")
+                except Exception as exc:
+                    summary["steps"]["fulfillment"]["ship_deadline_error"] = str(exc)
                 # 配送城市: 店小秘同步缺失的收货城市 (dxmPackageAddr.city)
                 try:
                     from server.services.dxm_order_service import DxmOrderService as _DxmCity

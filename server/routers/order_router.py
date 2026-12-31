@@ -1043,6 +1043,26 @@ def dxm_sync_orders(payload: dict = Body(default={}),
             sl.add_log(task_id, f"②-5 店小秘同步订单失败：{str(exc)[:200]}")
         raise HTTPException(status_code=502, detail=f"店小秘同步订单失败: {str(exc)[:200]}")
     msg = str(data.get("process_msg") or ("店小秘同步订单完成" if data.get("ok") else "店小秘同步订单未完成"))
+    if data.get("ok"):
+        # 店小秘刚同步进来的新订单此时才有发货时限，立即回刷待发货订单剩余发货时间
+        try:
+            from server.services.fulfillment_service import FulfillmentService
+            pending_dl = FulfillmentService.pending_order_sns(limit=50)
+            if pending_dl:
+                ship_dl = DxmOrderService.refresh_deadlines(pending_dl)
+                data["deadline_refresh"] = ship_dl
+                if ship_dl.get("updated"):
+                    msg += f"；已刷新 {ship_dl['updated']} 单剩余发货时间"
+                if task_id:
+                    sl.add_log(
+                        task_id,
+                        f"②-6 剩余发货时间刷新：检查 {ship_dl.get('checked', 0)} 单，"
+                        f"更新 {ship_dl.get('updated', 0)} 单"
+                        + (f"，异常：{str(ship_dl.get('error'))[:120]}" if ship_dl.get("error") else ""))
+        except Exception as exc:      # noqa: BLE001
+            data["deadline_refresh"] = {"error": f"{type(exc).__name__}: {str(exc)[:160]}"}
+            if task_id:
+                sl.add_log(task_id, f"②-6 剩余发货时间刷新失败：{str(exc)[:160]}")
     if task_id:
         sl.add_log(task_id, f"②-5 店小秘同步订单{'完成' if data.get('ok') else '未完成'}：{msg[:200]}")
     return {"code": 0 if data.get("ok") else 1, "msg": msg, "data": data}

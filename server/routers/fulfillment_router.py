@@ -251,6 +251,23 @@ def sync_orders(payload: SyncSchema, user: dict = EDIT_DEP,
     except Exception as e:
         data["receiver_city"] = {"error": f"{type(e).__name__}: {e}"}
         log(f"②-4 配送城市同步失败：{type(e).__name__}: {str(e)[:140]}")
+    # ②-4b 待发货: 刷新店小秘剩余发货时间 (orderTimeoutTime → dxm_order_deadlines.deadline_at)
+    try:
+        from server.services.dxm_order_service import DxmOrderService as _DxmShipDl
+        pending_dl = FulfillmentService.pending_order_sns(limit=50)
+        if pending_dl:
+            log(f"②-4b 剩余发货时间刷新：检查 {len(pending_dl)} 单…")
+            ship_dl = _DxmShipDl.refresh_deadlines(pending_dl)
+            data["ship_deadline_refresh"] = ship_dl
+            log(f"②-4b 剩余发货时间刷新完成：更新 {ship_dl.get('updated', 0)} 单"
+                + (f"，异常：{str(ship_dl.get('error'))[:120]}" if ship_dl.get("error") else ""))
+            if ship_dl.get("updated"):
+                msg += f"；剩余发货时间更新 {ship_dl['updated']} 单"
+        else:
+            log("②-4b 剩余发货时间刷新：无待发货订单，跳过")
+    except Exception as e:
+        data["ship_deadline_refresh"] = {"error": f"{type(e).__name__}: {e}"}
+        log(f"②-4b 剩余发货时间刷新失败：{type(e).__name__}: {str(e)[:140]}")
     # 说明: 国内单号回补 / 在线登记判定已改由 POST /orders/check-registration 单独处理,
     #       必须在「更新运单轨迹」之后调用, 否则基于的是旧运单状态 (未上网判定会不准)。
     bg_info = data.get("registration_background") or {}

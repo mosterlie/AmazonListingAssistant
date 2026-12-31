@@ -484,7 +484,10 @@ class DxmOrderService:
 
     @staticmethod
     def _extract_city(item: Optional[Dict[str, Any]]) -> str:
-        """从店小秘订单行解析收货城市 (dxmPackageAddr.city, 可能是 dict 或 python 字面量字符串)"""
+        """从店小秘订单行解析收货城市 (dxmPackageAddr.city, 可能是 dict 或 python 字面量字符串)
+
+        city 为空时回退从地址提取 (与 _receiver_payload 一致, 如「静岡市駿河区…」→「静岡市」)。
+        """
         import ast
         addr = (item or {}).get("dxmPackageAddr")
         if isinstance(addr, str):
@@ -495,6 +498,24 @@ class DxmOrderService:
         if not isinstance(addr, dict):
             return ""
         city = str(addr.get("city") or "").strip()
+        if city.lower() in ("none", "null"):
+            city = ""
+        if not city:
+            city = DxmOrderService._city_from_address(
+                str(addr.get("detailAddress") or addr.get("shortAddress")
+                    or addr.get("platformAddress") or ""),
+                str(addr.get("province") or ""))
+        return city[:60]
+
+    @staticmethod
+    def _city_from_raw_json(raw_text: Any) -> str:
+        """从妙手原始订单 JSON 的 consigneeInfo.city 取城市 (店小秘查不到时的兜底)"""
+        try:
+            raw = json.loads(raw_text or "{}")
+        except (TypeError, ValueError):
+            return ""
+        info = raw.get("consigneeInfo") if isinstance(raw, dict) else None
+        city = str((info or {}).get("city") or "").strip() if isinstance(info, dict) else ""
         if city.lower() in ("none", "null"):
             return ""
         return city[:60]
@@ -746,10 +767,17 @@ class DxmOrderService:
                     else:
                         stats["failed"] += 1
                         continue
-                if not item:
-                    stats["not_found"] += 1
-                    continue
-                city = DxmOrderService._extract_city(item)
+                city = DxmOrderService._extract_city(item) if item else ""
+                if not city:
+                    # 店小秘查不到此单或城市为空: 回退用妙手 raw_json 里的 consigneeInfo.city
+                    for _tbl in ("fm_orders", "miaoshou_orders"):
+                        _r = conn.execute(
+                            f"SELECT raw_json FROM {_tbl} WHERE order_sn = ? "
+                            "AND IFNULL(raw_json, '') <> '' LIMIT 1", (sn,)).fetchone()
+                        if _r:
+                            city = DxmOrderService._city_from_raw_json(_r["raw_json"])
+                            if city:
+                                break
                 if not city:
                     stats["not_found"] += 1
                     continue

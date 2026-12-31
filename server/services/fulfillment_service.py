@@ -56,6 +56,19 @@ def _clean(value: Any, limit: int = 200) -> str:
     return str(value or "").strip()[:limit]
 
 
+def _city_from_raw_json(raw_text: Any) -> str:
+    """从妙手原始包裹 JSON 的 consigneeInfo.city 提取收货城市 (空/'none'/'null' 视为无)"""
+    try:
+        raw = json.loads(raw_text or "{}")
+    except (TypeError, ValueError):
+        return ""
+    info = raw.get("consigneeInfo") if isinstance(raw, dict) else None
+    city = str((info or {}).get("city") or "").strip() if isinstance(info, dict) else ""
+    if city.lower() in ("none", "null"):
+        return ""
+    return city[:60]
+
+
 _PRICE_RE = re.compile(r"^\d{1,7}(\.\d{1,2})?$")
 _WEIGHT_G_RE = re.compile(r"^\d{1,7}(\.\d{1,3})?$")
 
@@ -178,12 +191,14 @@ class FulfillmentService:
                     continue
                 platform = _clean(row["platform"], 32)
                 shop_id = _clean(row["shop_id"], 64)
+                raw_text = (row["raw_json"] if "raw_json" in row.keys() else "{}") or "{}"
+                raw_city = _city_from_raw_json(raw_text)
                 conn.execute("""
                     INSERT INTO fm_orders (platform, shop_id, shop_name, order_sn, currency,
                         order_amount, pay_amount, order_status, order_status_text, gmt_order,
-                        gmt_pay, dest_country, dest_country_name, receiver_state,
+                        gmt_pay, dest_country, dest_country_name, receiver_state, receiver_city,
                         items_count, items_json, raw_json, source_row_id, sync_time, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                     ON CONFLICT(platform, shop_id, order_sn) DO UPDATE SET
                         shop_name = CASE WHEN excluded.shop_name <> '' THEN excluded.shop_name ELSE fm_orders.shop_name END,
                         currency = CASE WHEN excluded.currency <> '' THEN excluded.currency ELSE fm_orders.currency END,
@@ -196,6 +211,7 @@ class FulfillmentService:
                         dest_country = CASE WHEN excluded.dest_country <> '' THEN excluded.dest_country ELSE fm_orders.dest_country END,
                         dest_country_name = CASE WHEN excluded.dest_country_name <> '' THEN excluded.dest_country_name ELSE fm_orders.dest_country_name END,
                         receiver_state = CASE WHEN excluded.receiver_state <> '' THEN excluded.receiver_state ELSE fm_orders.receiver_state END,
+                        receiver_city = CASE WHEN IFNULL(fm_orders.receiver_city, '') = '' AND excluded.receiver_city <> '' THEN excluded.receiver_city ELSE fm_orders.receiver_city END,
                         items_count = CASE WHEN excluded.items_count > 0 THEN excluded.items_count ELSE fm_orders.items_count END,
                         items_json = CASE WHEN excluded.items_json NOT IN ('', '[]') THEN excluded.items_json ELSE fm_orders.items_json END,
                         raw_json = CASE WHEN excluded.raw_json NOT IN ('', '{}') THEN excluded.raw_json ELSE fm_orders.raw_json END,
@@ -209,9 +225,9 @@ class FulfillmentService:
                     _clean(row["order_status_text"], 80), _clean(row["gmt_order"], 40),
                     _clean(row["gmt_pay"], 40), _clean(row["dest_country"], 20),
                     _clean(row["dest_country_name"], 80), _clean(row["receiver_state"], 80),
+                    raw_city,
                     int(row["items_count"] or 0), row["items_json"] or "[]",
-                    (row["raw_json"] if "raw_json" in row.keys() else "{}") or "{}",
-                    int(row["id"] or 0), sync_time,
+                    raw_text, int(row["id"] or 0), sync_time,
                 ))
                 order_row = conn.execute(
                     "SELECT id FROM fm_orders WHERE platform = ? AND shop_id = ? AND order_sn = ?",
