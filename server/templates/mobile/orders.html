@@ -87,6 +87,13 @@
     min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     color: #3a3a3c; font-weight: 600; font-size: 13px;
   }
+  .mo-sku-clip {
+    flex-shrink: 0; margin-left: auto; width: 32px; height: 32px; border-radius: 10px;
+    border: 1px solid #e5e5ea; background: #f8f8fa; color: #3a3a3c; font-size: 15px;
+    display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+    -webkit-tap-highlight-color: transparent; padding: 0;
+  }
+  .mo-sku-clip:active { background: #eef2ff; border-color: #c7d2fe; }
   .mo-top-money {
     display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px;
     margin-top: 5px; font-size: 13px; line-height: 1.45;
@@ -285,6 +292,40 @@
   .mo-item .info { flex: 1; min-width: 0; }
   .mo-item .nm { font-size: 14px; line-height: 1.45; color: #1c1c1e; }
   .mo-item .sku { margin-top: 4px; font-size: 12px; color: #8e8e93; word-break: break-all; }
+  /* 全部 SKU 抽屉 */
+  .mo-sku-list { display: flex; flex-direction: column; gap: 8px; }
+  .mo-sku-row {
+    display: flex; align-items: center; gap: 10px; background: #fff; border-radius: 14px;
+    padding: 10px 12px; border: 1px solid rgba(15, 23, 42, 0.04);
+  }
+  .mo-sku-row .thumb {
+    width: 46px; height: 46px; border-radius: 10px; object-fit: cover;
+    background: #f2f2f7; flex-shrink: 0; border: 1px solid rgba(15, 23, 42, 0.05);
+    display: flex; align-items: center; justify-content: center; color: #c7c7cc;
+  }
+  .mo-sku-row .info { flex: 1; min-width: 0; }
+  .mo-sku-row .sku-txt { font-size: 14px; font-weight: 700; color: #007aff; word-break: break-all; line-height: 1.4; }
+  .mo-sku-row .nm {
+    margin-top: 3px; font-size: 12px; color: #8e8e93; line-height: 1.4;
+    overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  }
+  .mo-sku-row .qty { flex-shrink: 0; font-size: 12px; color: #8e8e93; font-weight: 600; }
+  .mo-sku-row.is-self { border-color: #93c5fd; background: #eff6ff; box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.10); }
+  .mo-olp-parent { background: #f8f8fa; margin-bottom: 10px; }
+  .mo-olp-parent .sku-txt { color: #1c1c1e; }
+  .mo-cur-badge {
+    display: inline-flex; align-items: center; margin-left: 6px; padding: 0 6px;
+    border-radius: 999px; background: #007aff; color: #fff; font-size: 10px;
+    font-weight: 700; line-height: 1.7; vertical-align: middle;
+  }
+  .mo-olp-meta {
+    margin-top: 3px; font-size: 11px; color: #8e8e93; line-height: 1.4;
+    display: flex; flex-wrap: wrap; gap: 2px 8px; word-break: break-all;
+  }
+  .mo-olp-cap {
+    display: flex; align-items: center; justify-content: space-between;
+    margin: 2px 2px 8px; font-size: 13px; font-weight: 700; color: #8e8e93;
+  }
   .mo-item .money { flex-shrink: 0; text-align: right; font-size: 13px; color: #3a3a3c; }
   .mo-item .money b { display: block; color: #0f172a; font-size: 14px; }
   .mo-detail-loading { padding: 36px 16px; text-align: center; color: #8e8e93; font-size: 14px; }
@@ -422,6 +463,15 @@
         <input type="text" class="mo-edit-input" id="moEditLink" placeholder="https://item.taobao.com/item.htm?id=..." autocomplete="off">
       </div>
       <div class="mo-edit-field">
+        <div class="mo-edit-label">采购日期 <span class="opt">必填</span></div>
+        <input type="date" class="mo-edit-input" id="moEditPurchaseDate">
+      </div>
+      <div class="mo-edit-field">
+        <div class="mo-edit-label">国内包裹数量 <span class="opt">必填</span></div>
+        <input type="number" inputmode="numeric" min="1" step="1" class="mo-edit-input"
+          id="moEditPkgCount" placeholder="1" autocomplete="off">
+      </div>
+      <div class="mo-edit-field">
         <div class="mo-edit-label">城市 <span class="opt">不可编辑</span></div>
         <input type="text" class="mo-edit-input" id="moEditCity" readonly tabindex="-1" placeholder="—">
       </div>
@@ -449,6 +499,20 @@
   </div>
   <div class="mo-sheet-foot">
     <button type="button" class="mo-btn primary" id="moDxmDone" onclick="closeDxm()">关闭</button>
+  </div>
+</div>
+
+<!-- 全部 SKU 抽屉 -->
+<div class="mo-mask" id="moSkuMask"></div>
+<div class="mo-sheet" id="moSkuSheet" style="max-height:82dvh;">
+  <div class="mo-sheet-grab"></div>
+  <div class="mo-sheet-head">
+    <div class="t"><h3>📎 全部 SKU</h3><div class="sub" id="moSkuSub">—</div></div>
+    <button type="button" class="mo-close-btn" onclick="closeSkuSheet()">✕</button>
+  </div>
+  <div class="mo-sheet-body" id="moSkuBody"></div>
+  <div class="mo-sheet-foot">
+    <button type="button" class="mo-btn cancel" onclick="closeSkuSheet()">关闭</button>
   </div>
 </div>
 
@@ -826,6 +890,8 @@
             <div class="mo-sku">
               <span class="mo-sku-val mo-copy-text" title="点击复制 SKU"
                 data-v="${esc(sku)}" onclick="copyToClipboard(this.dataset.v, 'SKU ')">${esc(sku || "—")}</span>
+              <button type="button" class="mo-sku-clip" title="查看全部 SKU"
+                onclick="openSkuSheet(${Number(o.id) || 0})">📎</button>
             </div>
             <div class="mo-top-money">
               <span class="item"><span class="lbl">订单金额</span><span class="mo-money">${esc(fmtMoney(o.order_amount, o.currency))}</span></span>
@@ -857,6 +923,128 @@
         </div>
       </div>`;
     }).join("");
+  }
+
+  /* ---------- 全部 SKU 抽屉 ---------- */
+  function skuOfItem(it) {
+    return String((it && (it.platformOuterSkuId || it.platformItemId || it.platformSkuId || it.sku)) || "").trim();
+  }
+
+  let skuSheetSeq = 0;
+
+  function skuFallbackHtml(o, currentSku, rows) {
+    if (!rows.length) return `<div class="mo-empty"><div class="ico">📎</div>该订单暂无 SKU 信息</div>`;
+    return `<div class="mo-sku-list">${rows.map(it => {
+      const sku = skuOfItem(it) || "—";
+      const pic = it.picUrl || it.originalPicUrl || "";
+      const title = it.title || it.name || it.productName || "";
+      const qty = Number(it.quantity) || 0;
+      const isSelf = !!currentSku && sku === currentSku;
+      return `<div class="mo-sku-row${isSelf ? " is-self" : ""}"${isSelf ? ' data-self="1"' : ""}>
+        ${pic ? `<img class="thumb" src="${esc(pic)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
+          : `<span class="thumb">🖼️</span>`}
+        <div class="info">
+          <div class="sku-txt mo-copy-text" data-v="${esc(sku === "—" ? "" : sku)}"
+            title="点击复制 SKU" onclick="copyToClipboard(this.dataset.v, 'SKU ')">${esc(sku)}${isSelf ? `<span class="mo-cur-badge">当前</span>` : ""}</div>
+          ${title ? `<div class="nm" title="${esc(title)}">${esc(title)}</div>` : ""}
+        </div>
+        ${qty ? `<span class="qty">× ${qty}</span>` : ""}
+      </div>`;
+    }).join("")}</div>`;
+  }
+
+  function scrollSkuToCurrent(bodyEl) {
+    requestAnimationFrame(() => {
+      const selfEl = bodyEl.querySelector('[data-self="1"]');
+      if (!selfEl) return;
+      const br = bodyEl.getBoundingClientRect();
+      const er = selfEl.getBoundingClientRect();
+      bodyEl.scrollTop += (er.top - br.top) - Math.max(0, (br.height - er.height) / 2);
+    });
+  }
+
+  function renderSkuFallback(o, currentSku) {
+    const items = Array.isArray(o.items) ? o.items : [];
+    const rows = items.length ? items : (currentSku ? [{ platformOuterSkuId: currentSku, quantity: 1 }] : []);
+    document.getElementById("moSkuSub").innerText =
+      `${o.order_sn || "—"} · 共 ${rows.length} 个 SKU`;
+    const bodyEl = document.getElementById("moSkuBody");
+    bodyEl.innerHTML = skuFallbackHtml(o, currentSku, rows);
+    bodyEl.scrollTop = 0;
+    scrollSkuToCurrent(bodyEl);
+  }
+
+  async function openSkuSheet(orderId) {
+    const oid = Number(orderId) || 0;
+    const o = st.rows.find(r => Number(r.id) === oid);
+    if (!o) return;
+    const seq = ++skuSheetSeq;
+    const items = Array.isArray(o.items) ? o.items : [];
+    const currentSku = String(o.sku || (items[0] && skuOfItem(items[0])) || "").trim();
+    const subEl = document.getElementById("moSkuSub");
+    const bodyEl = document.getElementById("moSkuBody");
+    subEl.innerText = `${o.order_sn || "—"} · 加载中…`;
+    bodyEl.innerHTML = `<div class="mo-detail-loading">⏳ 正在加载全部 SKU…</div>`;
+    document.getElementById("moSkuMask").classList.add("open");
+    document.getElementById("moSkuSheet").classList.add("open");
+    if (!currentSku) {
+      renderSkuFallback(o, currentSku);
+      return;
+    }
+    try {
+      const res = await api(`/api/fulfillment/online-product?sku=${encodeURIComponent(currentSku)}`);
+      if (seq !== skuSheetSeq) return;
+      const d = res.data || {};
+      if (!d.found) {
+        renderSkuFallback(o, currentSku);
+        return;
+      }
+      const parent = d.parent || null;
+      const children = [d.self, ...(d.siblings || [])].filter(Boolean)
+        .sort((a, b) => String(a.sku || "").localeCompare(String(b.sku || ""), "en"));
+      subEl.innerText = `${o.order_sn || "—"} · 当前 SKU：${currentSku}`;
+      const childRow = p => {
+        const sku = String(p.sku || "").trim();
+        const isSelf = !!p.is_self || sku === currentSku;
+        const pic = p.image || p.image_big || "";
+        const meta = [];
+        if (p.asin) meta.push(`ASIN ${p.asin}`);
+        if (p.attr_zh || p.attr) meta.push(p.attr_zh || p.attr);
+        if (p.price !== "" && p.price != null) meta.push(fmtMoney(p.price, p.currency || "JPY"));
+        return `<div class="mo-sku-row${isSelf ? " is-self" : ""}"${isSelf ? ' data-self="1"' : ""}>
+          ${pic ? `<img class="thumb" src="${esc(pic)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
+            : `<span class="thumb">🖼️</span>`}
+          <div class="info">
+            <div class="sku-txt mo-copy-text" data-v="${esc(sku)}" title="点击复制 SKU"
+              onclick="copyToClipboard(this.dataset.v, 'SKU ')">${esc(sku || "—")}${isSelf ? `<span class="mo-cur-badge">当前</span>` : ""}</div>
+            ${meta.length ? `<div class="mo-olp-meta">${meta.map(x => `<span>${esc(x)}</span>`).join("")}</div>` : ""}
+          </div>
+        </div>`;
+      };
+      const parentHtml = parent ? `<div class="mo-sku-row mo-olp-parent">
+          ${parent.image ? `<img class="thumb" src="${esc(parent.image)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
+            : `<span class="thumb">🖼️</span>`}
+          <div class="info">
+            <div class="sku-txt mo-copy-text" data-v="${esc(String(parent.sku || ""))}" title="点击复制父体 SKU"
+              onclick="copyToClipboard(this.dataset.v, '父 SKU ')">父体 ${esc(parent.sku || "—")}</div>
+            ${parent.title ? `<div class="nm" title="${esc(parent.title)}">${esc(parent.title)}</div>` : ""}
+          </div>
+        </div>` : "";
+      bodyEl.innerHTML = `${parentHtml}
+        <div class="mo-olp-cap"><span>全部 SKU</span><span>${children.length} 个</span></div>
+        <div class="mo-sku-list">${children.map(childRow).join("")}</div>`;
+      bodyEl.scrollTop = 0;
+      scrollSkuToCurrent(bodyEl);
+    } catch (e) {
+      if (seq !== skuSheetSeq) return;
+      renderSkuFallback(o, currentSku);
+    }
+  }
+
+  function closeSkuSheet() {
+    skuSheetSeq += 1;
+    document.getElementById("moSkuMask").classList.remove("open");
+    document.getElementById("moSkuSheet").classList.remove("open");
   }
 
   /* ---------- 轨迹同步 / 发货 ---------- */
@@ -1033,6 +1221,8 @@
     document.getElementById("moEditWeight").value = "";
     document.getElementById("moEditCity").value = "";
     document.getElementById("moEditLink").value = "";
+    document.getElementById("moEditPurchaseDate").value = todayStr();
+    document.getElementById("moEditPkgCount").value = 1;
     const saveBtn = document.getElementById("moEditSave");
     const dxmBtn = document.getElementById("moEditSaveDxm");
     saveBtn.disabled = true;
@@ -1058,6 +1248,8 @@
       document.getElementById("moEditCustoms").value = customs || calcOrderCustomsUsd(weight);
       document.getElementById("moEditCity").value = editState.city;
       document.getElementById("moEditLink").value = String(o.purchase_link || "").trim();
+      document.getElementById("moEditPurchaseDate").value = editState.purchaseDate;
+      document.getElementById("moEditPkgCount").value = editState.pkgCount;
       document.getElementById("moEditWeightTip").innerText = "报关金额按商品重量自动联动（3 USD/kg）。";
       if (!editState.city) {
         const oid = id;
@@ -1085,13 +1277,24 @@
     }
   }
 
-  /* 收集编辑表单 (采购价 / 国内单号 / 商品重量 / 报关金额 / 采购链接) */
+  /* 收集编辑表单 (采购价 / 国内单号 / 商品重量 / 报关金额 / 采购链接 / 采购日期 / 国内包裹数量) */
   function buildEditPayload() {
     const price = String(document.getElementById("moEditPrice").value || "").trim();
     const tracking = String(document.getElementById("moEditTracking").value || "").trim();
     const weight = String(document.getElementById("moEditWeight").value || "").trim();
     const customs = String(document.getElementById("moEditCustoms").value || "").trim();
     const link = String(document.getElementById("moEditLink").value || "").trim();
+    const purchaseDate = String(document.getElementById("moEditPurchaseDate").value || "").trim();
+    const pkgRaw = String(document.getElementById("moEditPkgCount").value || "").trim();
+    const pkgCount = Number(pkgRaw);
+    if (!purchaseDate) {
+      showToast("请选择采购日期", "error");
+      return null;
+    }
+    if (!pkgRaw || !(pkgCount > 0) || Math.floor(pkgCount) !== pkgCount) {
+      showToast("请填写国内包裹数量（正整数）", "error");
+      return null;
+    }
     if (price && !/^\d{1,7}(\.\d{1,2})?$/.test(price)) {
       showToast("采购价需为数字（最多两位小数）", "error");
       return null;
@@ -1109,8 +1312,8 @@
       return null;
     }
     return {
-      purchase_date: editState.purchaseDate || todayStr(),
-      domestic_package_count: Number(editState.pkgCount) > 0 ? Number(editState.pkgCount) : 1,
+      purchase_date: purchaseDate,
+      domestic_package_count: pkgCount,
       domestic_tracking_no: tracking || "待补录",
       purchase_price: price,
       product_weight_g: weight,
@@ -1616,6 +1819,7 @@
     document.getElementById("moEditSaveDxm").addEventListener("click", publishDxm);
     document.getElementById("moEditWeight").addEventListener("input", updateEditCustoms);
     document.getElementById("moDxmMask").addEventListener("click", closeDxm);
+    document.getElementById("moSkuMask").addEventListener("click", closeSkuSheet);
 
     document.getElementById("moDetailMask").addEventListener("click", closeDetail);
 
