@@ -21,9 +21,11 @@
     backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   }
   .mo-count {
-    flex-shrink: 0; font-size: 12px; font-weight: 700; color: #636366;
-    white-space: nowrap; line-height: 1.2;
+    flex-shrink: 0; display: inline-flex; flex-direction: column; align-items: flex-start;
+    justify-content: center; white-space: nowrap; line-height: 1.1;
   }
+  .mo-count-title { font-size: 15px; font-weight: 800; color: #1c1c1e; }
+  .mo-count-num { font-size: 11px; font-weight: 600; color: #8e8e93; margin-top: 1px; }
   .mo-top-search {
     flex: 1; min-width: 0; height: 42px; display: flex; align-items: center; gap: 6px;
     padding: 0 10px; border-radius: 13px; background: #fff; border: 1px solid rgba(15, 23, 42, 0.06);
@@ -50,6 +52,10 @@
     border-radius: 50%; background: #ff3b30; border: 1.5px solid #fff;
   }
   .mo-top-btn.active .mo-filter-dot { display: block; }
+
+  /* 货代在线链接: 复用 SKU 跳转图标样式, 按钮尺寸与筛选按钮一致 */
+  .mo-sku-jump.mo-fwd-jump { width: 44px; height: 42px; border-radius: 13px; padding: 0; cursor: pointer; font: inherit; }
+  .mo-sku-jump.mo-fwd-jump svg { width: 16px; height: 16px; }
 
   /* 订单卡片: 仅展示 图片 / 亚马逊订单号 / SKU */
   .mo-list { display: flex; flex-direction: column; gap: 10px; padding-top: 4px; }
@@ -400,12 +406,17 @@
 {% block content %}
 <div class="mo-page">
   <div class="mo-topbar">
-    <div class="mo-count" id="moSub">订单共…单</div>
+    <div class="mo-count" id="moSub"><span class="mo-count-title">订单</span><span class="mo-count-num">…单</span></div>
     <label class="mo-top-search">
       <span>🔍</span>
       <input type="search" id="moKw" placeholder="搜索订单号" enterkeyhint="search" autocomplete="off">
     </label>
     <button type="button" class="mo-top-btn" id="moFilterBtn" title="筛选">筛选<i class="mo-filter-dot"></i></button>
+    <button type="button" class="mo-sku-jump mo-fwd-jump" id="moFwdLink" title="货代在线链接" aria-label="货代在线链接">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.6"
+        stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+        <polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
+    </button>
     {% if 'order:sync' in user_perms or 'fulfillment:edit' in user_perms %}
     <button type="button" class="mo-top-btn primary" id="moSyncBtn" title="同步订单">↧</button>
     {% endif %}
@@ -753,7 +764,7 @@
   function renderSub() {
     const sub = document.getElementById("moSub");
     const prefix = st.view === "alerts" ? "告警" : "订单";
-    sub.innerText = `${prefix}共${st.total}单`;
+    sub.innerHTML = `<span class="mo-count-title">${prefix}</span><span class="mo-count-num">${st.total}单</span>`;
   }
 
   function clearFilterValues() {
@@ -2058,6 +2069,69 @@
     if (img) img.removeAttribute("src");
   }
 
+  /* ---------- 货代管理在线链接快捷方式 ---------- */
+  let fwdLinkLoaded = false;
+  let fwdLinkData = null;
+  let fwdLinkLoading = null;
+
+  function loadFwdLink() {
+    if (fwdLinkLoaded) return Promise.resolve(fwdLinkData);
+    if (fwdLinkLoading) return fwdLinkLoading;
+    fwdLinkLoading = api("/api/forwarders/default-link")
+      .then(body => {
+        const d = (body && body.data) || null;
+        fwdLinkData = (d && d.url) ? d : null;
+      })
+      .catch(() => { fwdLinkData = null; })
+      .then(() => {
+        fwdLinkLoaded = true;
+        fwdLinkLoading = null;
+        renderFwdLink();
+        return fwdLinkData;
+      });
+    return fwdLinkLoading;
+  }
+
+  function renderFwdLink() {
+    const btn = document.getElementById("moFwdLink");
+    if (!btn || !fwdLinkData) return;
+    const label = fwdLinkData.label || "货代管理在线链接";
+    const name = fwdLinkData.forwarder_name ? `（${fwdLinkData.forwarder_name}）` : "";
+    btn.title = label + name;
+    btn.setAttribute("aria-label", label + name);
+  }
+
+  function openFwdLink(e) {
+    if (e) e.preventDefault();
+    const openUrl = url => {
+      const a = document.createElement("a");
+      a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      document.body.appendChild(a); a.click(); a.remove();
+    };
+    if (fwdLinkLoaded) {
+      if (!fwdLinkData) { showToast("货代管理还没有登记「在线链接」", "error"); return; }
+      openUrl(fwdLinkData.url);
+      showToast(`已打开「${fwdLinkData.forwarder_name || "货代"}」在线链接`, "success");
+      return;
+    }
+    // 预加载未完成: 先在点击手势内开空白页, 避免移动端拦截弹窗
+    let tab = null;
+    try { tab = window.open("about:blank", "_blank"); } catch (err) {}
+    loadFwdLink().then(link => {
+      if (!link || !link.url) {
+        if (tab && !tab.closed) { try { tab.close(); } catch (err) {} }
+        showToast("货代管理还没有登记「在线链接」", "error");
+        return;
+      }
+      if (tab && !tab.closed) {
+        try { tab.location.href = link.url; } catch (err) {}
+      } else {
+        openUrl(link.url);
+      }
+      showToast(`已打开「${link.forwarder_name || "货代"}」在线链接`, "success");
+    });
+  }
+
   /* ---------- 事件绑定 ---------- */
   (function init() {
     const tabOrders = document.getElementById("moTabOrders");
@@ -2112,6 +2186,10 @@
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) refreshCardTimers();
     });
+
+    const fwdLinkEl = document.getElementById("moFwdLink");
+    if (fwdLinkEl) fwdLinkEl.addEventListener("click", openFwdLink);
+    loadFwdLink();
 
     loadMeta();
     loadOrders(true);
