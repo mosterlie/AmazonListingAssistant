@@ -64,8 +64,9 @@ def build_cfb(stream_name: str, stream_data: bytes) -> bytes:
     padded = data + b"\x00" * (padded_len - data_len)
 
     # 扇区布局: [FAT 扇区 * nfat] [directory 1] [stream data * data_sectors]
-    total_entries = data_sectors + 2
-    nfat = max(1, (total_entries + 127) // 128)
+    # nfat 需满足 nfat*128(FAT 表项总数) >= nfat(自身占位) + 1(directory) + data_sectors
+    # 即 127*nfat >= data_sectors + 1; 旧公式 (data_sectors+2)//128 在 nth 边界会少算 nfat
+    nfat = max(1, (data_sectors + 1 + 126) // 127)
     if nfat > 109:
         raise ValueError("附件过大, 暂不支持 >7MB 的 OLE 嵌入")
     fat_entries = [FREESECT] * (nfat * 128)
