@@ -339,9 +339,21 @@
     width: 46px; height: 46px; border-radius: 10px; object-fit: cover;
     background: #f2f2f7; flex-shrink: 0; border: 1px solid rgba(15, 23, 42, 0.05);
     display: flex; align-items: center; justify-content: center; color: #c7c7cc;
+    cursor: zoom-in;
   }
   .mo-sku-row .info { flex: 1; min-width: 0; }
   .mo-sku-row .sku-txt { font-size: 14px; font-weight: 700; color: #007aff; word-break: break-all; line-height: 1.4; }
+  .mo-sku-line { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+  .mo-sku-line .sku-txt { min-width: 0; }
+  .mo-sku-jump {
+    flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
+    width: 24px; height: 24px; border-radius: 6px; color: #2563eb; background: #eff6ff;
+    border: 1px solid #bfdbfe; text-decoration: none; vertical-align: middle;
+    transition: background 0.12s, color 0.12s, border-color 0.12s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .mo-sku-jump:active { color: #fff; background: #2563eb; border-color: #2563eb; }
+  .mo-sku-jump svg { display: block; }
   .mo-sku-row .nm {
     margin-top: 3px; font-size: 12px; color: #8e8e93; line-height: 1.4;
     overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
@@ -1161,6 +1173,18 @@
     return String((it && (it.platformOuterSkuId || it.platformItemId || it.platformSkuId || it.sku)) || "").trim();
   }
 
+  function amzLinkHtml(asin) {
+    const a = String(asin || "").trim();
+    if (!a) return "";
+    const url = `https://www.amazon.co.jp/dp/${encodeURIComponent(a)}`;
+    return `<a class="mo-sku-jump" href="${esc(url)}" target="_blank" rel="noopener noreferrer"
+      title="在亚马逊打开 ASIN ${esc(a)}" aria-label="在亚马逊打开 ASIN ${esc(a)}"
+      onclick="event.stopPropagation()"><svg viewBox="0 0 24 24" width="13" height="13"
+        fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"
+        stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+        <polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg></a>`;
+  }
+
   let skuSheetSeq = 0;
 
   function skuFallbackHtml(o, currentSku, rows) {
@@ -1168,11 +1192,13 @@
     return `<div class="mo-sku-list">${rows.map(it => {
       const sku = skuOfItem(it) || "—";
       const pic = it.picUrl || it.originalPicUrl || "";
+      const bigPic = it.originalPicUrl || it.picUrl || "";
       const title = it.title || it.name || it.productName || "";
       const qty = Number(it.quantity) || 0;
       const isSelf = !!currentSku && sku === currentSku;
       return `<div class="mo-sku-row${isSelf ? " is-self" : ""}"${isSelf ? ' data-self="1"' : ""}>
-        ${pic ? `<img class="thumb" src="${esc(pic)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
+        ${pic ? `<img class="thumb" src="${esc(pic)}" alt="" loading="lazy" data-src="${esc(bigPic || pic)}"
+          title="点击查看大图" onclick="openImg(this.dataset.src)" onerror="this.style.visibility='hidden'">`
           : `<span class="thumb">🖼️</span>`}
         <div class="info">
           <div class="sku-txt mo-copy-text" data-v="${esc(sku === "—" ? "" : sku)}"
@@ -1238,27 +1264,42 @@
         const sku = String(p.sku || "").trim();
         const isSelf = !!p.is_self || sku === currentSku;
         const pic = p.image || p.image_big || "";
+        const picBig = p.image_big || p.image || "";
         const meta = [];
-        if (p.asin) meta.push(`ASIN ${p.asin}`);
         if (p.attr_zh || p.attr) meta.push(p.attr_zh || p.attr);
         if (p.price !== "" && p.price != null) meta.push(fmtMoney(p.price, p.currency || "JPY"));
+        const asinHtml = p.asin
+          ? `<span class="mo-copy-text" data-v="${esc(p.asin)}" title="点击复制 ASIN"
+              onclick="copyToClipboard(this.dataset.v, 'ASIN ')">${esc(p.asin)}</span>`
+          : "";
         return `<div class="mo-sku-row${isSelf ? " is-self" : ""}"${isSelf ? ' data-self="1"' : ""}>
-          ${pic ? `<img class="thumb" src="${esc(pic)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
+          ${pic ? `<img class="thumb" src="${esc(pic)}" alt="" loading="lazy" data-src="${esc(picBig)}"
+            title="点击查看大图" onclick="openImg(this.dataset.src)" onerror="this.style.visibility='hidden'">`
             : `<span class="thumb">🖼️</span>`}
           <div class="info">
-            <div class="sku-txt mo-copy-text" data-v="${esc(sku)}" title="点击复制 SKU"
-              onclick="copyToClipboard(this.dataset.v, 'SKU ')">${esc(sku || "—")}${isSelf ? `<span class="mo-cur-badge">当前</span>` : ""}</div>
-            ${meta.length ? `<div class="mo-olp-meta">${meta.map(x => `<span>${esc(x)}</span>`).join("")}</div>` : ""}
+            <div class="mo-sku-line">
+              <div class="sku-txt mo-copy-text" data-v="${esc(sku)}" title="点击复制 SKU"
+                onclick="copyToClipboard(this.dataset.v, 'SKU ')">${esc(sku || "—")}${isSelf ? `<span class="mo-cur-badge">当前</span>` : ""}</div>
+              ${amzLinkHtml(p.asin)}
+            </div>
+            ${(asinHtml || meta.length) ? `<div class="mo-olp-meta">${asinHtml}${meta.map(x => `<span>${esc(x)}</span>`).join("")}</div>` : ""}
           </div>
         </div>`;
       };
       const parentHtml = parent ? `<div class="mo-sku-row mo-olp-parent">
-          ${parent.image ? `<img class="thumb" src="${esc(parent.image)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
+          ${parent.image ? `<img class="thumb" src="${esc(parent.image)}" alt="" loading="lazy"
+            data-src="${esc(parent.image_big || parent.image)}" title="点击查看大图"
+            onclick="openImg(this.dataset.src)" onerror="this.style.visibility='hidden'">`
             : `<span class="thumb">🖼️</span>`}
           <div class="info">
-            <div class="sku-txt mo-copy-text" data-v="${esc(String(parent.sku || ""))}" title="点击复制父体 SKU"
-              onclick="copyToClipboard(this.dataset.v, '父 SKU ')">父体 ${esc(parent.sku || "—")}</div>
+            <div class="mo-sku-line">
+              <div class="sku-txt mo-copy-text" data-v="${esc(String(parent.sku || ""))}" title="点击复制父体 SKU"
+                onclick="copyToClipboard(this.dataset.v, '父 SKU ')">父体 ${esc(parent.sku || "—")}</div>
+              ${amzLinkHtml(parent.asin)}
+            </div>
             ${parent.title ? `<div class="nm" title="${esc(parent.title)}">${esc(parent.title)}</div>` : ""}
+            ${parent.asin ? `<div class="mo-olp-meta"><span class="mo-copy-text" data-v="${esc(parent.asin)}"
+              title="点击复制父 ASIN" onclick="copyToClipboard(this.dataset.v, '父 ASIN ')">${esc(parent.asin)}</span></div>` : ""}
           </div>
         </div>` : "";
       bodyEl.innerHTML = `${parentHtml}
