@@ -75,6 +75,10 @@ async def lifespan(app: FastAPI):
     from server.services.ship_due_scheduler import start_ship_due_scheduler
 
     ship_due_task = start_ship_due_scheduler()
+    # 每日自动发货 (默认 20:30): 待发货且剩余 <= 5 小时订单逐单调用店小秘发货并记录日志
+    from server.services.auto_ship_scheduler import start_auto_ship_scheduler
+
+    auto_ship_task = start_auto_ship_scheduler()
     # 每日订单同步 (默认 02:00, 近30天): 妙手同步 → 初岛轨迹 → 佐川轨迹 → 履约同步
     from server.services.order_daily_scheduler import start_order_daily_sync_scheduler
 
@@ -96,6 +100,7 @@ async def lifespan(app: FastAPI):
     digest_scheduler_task.cancel()
     jp_holiday_task.cancel()
     ship_due_task.cancel()
+    auto_ship_task.cancel()
     order_daily_task.cancel()
     mail_sync_task.cancel()
 

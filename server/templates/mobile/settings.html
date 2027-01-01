@@ -95,6 +95,7 @@
   <button class="settings-nav-item" data-tab="email" type="button">📧 邮件配置</button>
   <button class="settings-nav-item" data-tab="alert_tasks" type="button">🔔 告警任务</button>
   <button class="settings-nav-item" data-tab="reminders" type="button">📨 提醒任务</button>
+  <button class="settings-nav-item" data-tab="scheduled" type="button">⏰ 定时任务</button>
   <button class="settings-nav-item" data-tab="rbac" type="button">🛡️ 角色权限</button>
   <button class="settings-nav-item" data-tab="users" type="button">👥 用户管理</button>
 </nav>
@@ -360,6 +361,38 @@
     <div id="remindersWrap"></div>
   </div>
 
+  <!-- 9.5 定时任务 -->
+  <div class="settings-panel" data-panel="scheduled">
+    <div class="m-btns" style="margin-bottom:12px;">
+      <button class="btn btn-outline btn-sm" id="autoShipRefreshBtn" type="button">🔄 刷新状态</button>
+    </div>
+    <div class="m-scard">
+      <div class="m-scard-title">🚚 每日自动发货 <span class="tag-badge" id="autoShipStateBadge" style="margin-left:auto;">加载中…</span></div>
+      <p class="m-scard-tip">每天到达设定时间后，自动筛选待发货且剩余发货时间 ≤ 阈值的订单（含已超时），逐单调用店小秘发货，成功后更新为「已发货」并记录日志。</p>
+      <div class="m-fg">
+        <label class="m-fg-label">任务开关</label>
+        <label style="display:flex; align-items:center; gap:8px; min-height:44px; font-size:0.86rem; color:#334155;">
+          <input type="checkbox" id="autoShipEnabledInput" style="width:18px; height:18px;"> 启用自动发货
+        </label>
+      </div>
+      <div class="m-fg">
+        <label class="m-fg-label">每日执行时间</label>
+        <input type="time" class="form-input" id="autoShipTimeInput" value="20:30">
+      </div>
+      <div class="m-fg">
+        <label class="m-fg-label">剩余发货时间阈值（小时）</label>
+        <input type="number" class="form-input" id="autoShipHoursInput" min="0.5" max="240" step="0.5" value="5">
+      </div>
+      <div class="m-btns" style="margin-top:4px;">
+        <button type="button" class="btn btn-primary" id="autoShipSaveBtn" style="flex:1;">💾 保存配置</button>
+      </div>
+      <div id="autoShipConfigHint" style="font-size:0.74rem; color:#94a3b8; margin-top:8px;"></div>
+      <div id="autoShipLastBox" style="margin-top:12px; padding:10px; border:1px solid #e2e8f0; border-radius:10px; background:#f8fafc; font-size:0.78rem; color:#334155; line-height:1.6;"></div>
+      <div style="font-weight:700; font-size:0.82rem; color:#334155; margin:14px 0 8px;">📋 最近执行日志</div>
+      <div id="autoShipLogsBox" style="max-height:300px; overflow:auto; border:1px solid #e2e8f0; border-radius:10px; background:#fff;"></div>
+    </div>
+  </div>
+
   <!-- 10. 角色权限 -->
   <div class="settings-panel" data-panel="rbac">
     <div class="m-btns" style="margin-bottom:12px;">
@@ -590,4 +623,5 @@ document.querySelector('.settings-nav-item[data-tab="rbac"]').addEventListener("
 <script src="/static/js/alert_tasks.js?v=20260927_at1"></script>
 <script src="/static/js/reminders.js?v=20261007_merge1"></script>
 <script src="/static/js/settings.js?v=20260929_miaoshou1"></script>
+<script src="/static/js/scheduled_tasks.js?v=20270101_sched1"></script>
 {% endblock %}

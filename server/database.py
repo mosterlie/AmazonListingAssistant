@@ -1393,6 +1393,41 @@ def init_db():
     );
     """)
 
+    # 每日自动发货任务: 执行汇总 + 每单发货日志
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS auto_ship_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        trigger_type TEXT DEFAULT 'scheduled',
+        hours REAL DEFAULT 5,
+        started_at TEXT DEFAULT '',
+        finished_at TEXT DEFAULT '',
+        duration_s INTEGER DEFAULT 0,
+        total INTEGER DEFAULT 0,
+        success INTEGER DEFAULT 0,
+        failed INTEGER DEFAULT 0,
+        status TEXT DEFAULT '',
+        message TEXT DEFAULT ''
+    );
+    """)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS auto_ship_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id INTEGER DEFAULT 0,
+        trigger_type TEXT DEFAULT 'scheduled',
+        order_id INTEGER DEFAULT 0,
+        order_sn TEXT DEFAULT '',
+        deadline_at TEXT DEFAULT '',
+        remaining_minutes INTEGER DEFAULT 0,
+        status TEXT DEFAULT '',
+        message TEXT DEFAULT '',
+        tracking_no TEXT DEFAULT '',
+        shipped_at TEXT DEFAULT '',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_auto_ship_logs_run ON auto_ship_logs(run_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_auto_ship_logs_sn ON auto_ship_logs(order_sn);")
+
     # 预置角色 (admin=超管全量; user=普通用户 6 菜单+常用按钮权限)
     from server.services.rbac_service import BUILTIN_ROLES
     for role in BUILTIN_ROLES:

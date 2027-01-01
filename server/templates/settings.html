@@ -49,6 +49,7 @@
     <button class="settings-nav-item" data-tab="email" type="button">📧 邮件配置</button>
     <button class="settings-nav-item" data-tab="alert_tasks" type="button">🔔 告警任务</button>
     <button class="settings-nav-item" data-tab="reminders" type="button">📨 提醒任务</button>
+    <button class="settings-nav-item" data-tab="scheduled" type="button">⏰ 定时任务</button>
     <button class="settings-nav-item" data-tab="rbac" type="button">🛡️ 角色权限</button>
     <button class="settings-nav-item" data-tab="users" type="button">👥 用户管理</button>
   </nav>
@@ -616,6 +617,51 @@
       <div id="remindersWrap"></div>
     </div>
 
+    <!-- 10.5 定时任务 (每日自动发货等定时自动执行任务) -->
+    <div class="settings-panel" data-panel="scheduled">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <div style="font-weight:700; color:var(--text-main); font-size:1.05rem;">⏰ 定时任务 <span style="font-weight:400; font-size:0.82rem; color:var(--text-muted);">定时自动执行任务配置与日志</span></div>
+        <button class="btn btn-outline btn-sm" id="autoShipRefreshBtn" type="button">🔄 刷新状态</button>
+      </div>
+      <div class="form-card" style="max-width:900px;">
+        <div class="card-header">
+          <div class="card-title">
+            <div class="card-title-icon" style="background:#f97316;">🚚</div>
+            <span>每日自动发货</span>
+          </div>
+          <span class="tag-badge" id="autoShipStateBadge" style="background:#f1f5f9; color:#475569; border-color:#cbd5e1;">加载中…</span>
+        </div>
+        <div class="card-body">
+          <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:16px;">
+            每天到达设定时间后，自动筛选<b>待发货</b>且剩余发货时间 ≤ 阈值的订单（含已超时），逐单调用店小秘发货，成功后更新为「已发货」并清除倒计时，同时记录执行日志。
+          </p>
+          <div style="display:grid; grid-template-columns:190px 1fr 1fr; gap:14px; align-items:end;">
+            <div class="form-group" style="margin-bottom:0;">
+              <label class="form-label">任务开关</label>
+              <label style="display:inline-flex; align-items:center; gap:8px; height:38px; font-size:0.86rem; color:#334155; cursor:pointer;">
+                <input type="checkbox" id="autoShipEnabledInput" style="width:18px; height:18px; cursor:pointer;"> 启用自动发货
+              </label>
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label class="form-label">每日执行时间</label>
+              <input type="time" class="form-input" id="autoShipTimeInput" value="20:30">
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label class="form-label">剩余发货时间阈值（小时）</label>
+              <input type="number" class="form-input" id="autoShipHoursInput" min="0.5" max="240" step="0.5" value="5">
+            </div>
+          </div>
+          <div style="display:flex; align-items:center; gap:10px; margin-top:14px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary" id="autoShipSaveBtn">💾 保存配置</button>
+            <span id="autoShipConfigHint" style="font-size:0.78rem; color:var(--text-muted);"></span>
+          </div>
+          <div id="autoShipLastBox" style="margin-top:14px; padding:10px 12px; border:1px solid #e2e8f0; border-radius:8px; background:#f8fafc; font-size:0.8rem; color:#334155; line-height:1.6;"></div>
+          <div style="margin-top:16px; font-weight:700; font-size:0.86rem; color:#334155; margin-bottom:8px;">📋 最近执行日志</div>
+          <div id="autoShipLogsBox" style="max-height:320px; overflow:auto; border:1px solid #e2e8f0; border-radius:8px; background:#fff;"></div>
+        </div>
+      </div>
+    </div>
+
     <!-- 11. 角色权限 (RBAC: 角色↔菜单 / 角色↔按钮权限点 / 用户↔角色在用户管理页配置) -->
     <div class="settings-panel" data-panel="rbac">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; gap:10px; flex-wrap:wrap;">
@@ -788,4 +834,5 @@ document.addEventListener("DOMContentLoaded", () => {
 <script src="/static/js/reminders.js?v=20261122_shipdue2"></script>
 <script src="/static/js/users.js?v=20261101_merge1"></script>
 <script src="/static/js/settings.js?v=20261201_mail6"></script>
+<script src="/static/js/scheduled_tasks.js?v=20270101_sched1"></script>
 {% endblock %}

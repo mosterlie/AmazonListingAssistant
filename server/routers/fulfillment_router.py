@@ -755,6 +755,32 @@ def ship_order(order_id: int, payload: dict = Body(default={}), user: dict = EDI
     return {"code": 0, "msg": "发货成功，订单已更新为已发货", "data": data}
 
 
+@router.get("/auto-ship/status", summary="每日自动发货任务状态 (默认每天 20:30 执行)")
+def auto_ship_status(user: dict = READ_DEP):
+    from server.services.auto_ship_service import AutoShipService
+    return {"code": 0, "msg": "success", "data": AutoShipService.get_status()}
+
+
+@router.post("/auto-ship/config", summary="保存每日自动发货配置 (开关/执行时间/剩余小时阈值)")
+def auto_ship_save_config(payload: dict = Body(default={}), user: dict = EDIT_DEP):
+    from server.services.auto_ship_service import AutoShipService
+    try:
+        data = AutoShipService.save_config(payload or {})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"code": 0, "msg": "自动发货配置已保存", "data": data}
+
+
+@router.get("/auto-ship/logs", summary="每日自动发货执行日志 (每次执行汇总 + 每单结果)")
+def auto_ship_logs(limit: int = Query(100, ge=1, le=500), user: dict = READ_DEP):
+    from server.services.auto_ship_service import AutoShipService
+    return {"code": 0, "msg": "success", "data": {
+        "running": AutoShipService.get_status().get("running"),
+        "runs": AutoShipService.recent_runs(min(limit, 200)),
+        "logs": AutoShipService.recent_logs(limit),
+    }}
+
+
 @router.post("/orders/{order_id}/dxm-submit-step", summary="记录「保存并提交DXM」第 8 步保存订单结果")
 def record_order_dxm_submit_step(order_id: int, payload: dict = Body(default={}),
                                  user: dict = EDIT_DEP):
