@@ -835,7 +835,7 @@
   }
 
   /* ---------- 列表状态 / 轨迹 / 提醒渲染 ---------- */
-  const MO_DELIVERED_RE = /签收|妥投|配达|配達|受取|お届け完了|delivered|已送达|投递成功|标记送达/i;
+  const MO_DELIVERED_RE = /签收|妥投|配达完了|配達完了|配達済み|お届け済み|お届け完了|受取済み|受取完了|delivered|已送达|投递成功|标记送达/i;
   const MO_STATUS_STYLE = {
     unpaid: { bg: "#fef3c7", color: "#b45309", text: "未付款" },
     wait_confirmed: { bg: "#fef9c3", color: "#a16207", text: "待审核" },

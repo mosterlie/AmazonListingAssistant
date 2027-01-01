@@ -940,9 +940,9 @@ function purchaseDateArg(o) {
   return String(pick).replace(/[^\d-]/g, "");
 }
 
-/* 送达判定关键词 (配达完了 / 签收成功 / お届け完了 ...) */
-// 已签收/已妥投类状态: 命中则不再提示「停 N 天」
-const DELIVERED_RE = /签收|妥投|配达|配達|受取|お届け完了|delivered|已送达|投递成功|标记送达/i;
+/* 送达判定关键词 (配达完了 / 签收成功 / お届け完了 ...)
+   注意: 不能用裸「配達/配达/受取」, 否则「配達中」「受取人不在」等未送达状态会被误判为已送达 */
+const DELIVERED_RE = /签收|妥投|配达完了|配達完了|配達済み|お届け済み|お届け完了|受取済み|受取完了|delivered|已送达|投递成功|标记送达/i;
 /* 轨迹停滞提醒阈值 (天, 含当天: 满 5 天即提醒) */
 const TRACK_STALE_DAYS = 3;
 
@@ -3664,7 +3664,7 @@ async function executeOrderSyncSteps(opts) {
     }
   }
 
-  // 店小秘同步订单 (仅直接点击同步按钮触发, 后端同步等待店小秘任务完成)
+  // 店小秘同步订单 (同步/近1日/自定义均执行, 确保新单先进入店小秘再回刷剩余发货时间)
   if (withDxmSync) {
     if (btn) btn.innerText = "⏳ 同步店小秘订单...";
     setSyncLogStatus("②-5 正在调用店小秘「同步订单」并等待完成…");
@@ -3859,11 +3859,13 @@ async function quickSyncOrders() {
       withTrack: true,
       withDomestic: true,
       withMail: true,
+      withDxmSync: true,
       btn,
       errorPrefix: "同步失败: ",
       onSuccess: async (r) => {
         const msg = r.summary
           + (r.fmMsg ? `；${r.fmMsg}` : "")
+          + (r.dxmMsg ? `；${r.dxmMsg}` : "")
           + (r.trackMsg ? `；${r.trackMsg}` : "")
           + (r.regMsg ? `；${r.regMsg}` : "")
           + (r.mailMsg ? `；${r.mailMsg}` : "");
@@ -4182,11 +4184,13 @@ async function startOrderSync() {
       trigger: "custom",
       label: `自定义同步（${dayLabel}）`,
       statuses, days, withTrack, withDomestic, withMail,
+      withDxmSync: true,
       btn, prog,
       errorPrefix: "批量更新失败: ",
       onSuccess: async (r) => {
         const finalHtml = r.summary
           + (r.fmMsg ? `<div style="margin-top:4px;">${escapeHtml(r.fmMsg)}</div>` : "")
+          + (r.dxmMsg ? `<div style="margin-top:4px;">${escapeHtml(r.dxmMsg)}</div>` : "")
           + (r.trackMsg ? `<div style="margin-top:4px;">${escapeHtml(r.trackMsg)}</div>` : "")
           + (r.regMsg ? `<div style="margin-top:4px;">${escapeHtml(r.regMsg)}</div>` : "")
           + (r.mailMsg ? `<div style="margin-top:4px;">${escapeHtml(r.mailMsg)}</div>` : "");
