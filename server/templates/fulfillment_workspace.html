@@ -262,6 +262,24 @@
   .fm-sup-preview-dialog { max-width:min(880px, 92vw); }
   .fm-sup-preview-dialog img { display:block; max-width:100%; max-height:74vh;
     margin:0 auto; border-radius:8px; background:#0f172a; }
+
+  /* 核算统计: 近半年月份单选胶囊 */
+  .ac-month-chips { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+  .ac-month-chip {
+    position:relative; display:inline-flex; align-items:center; gap:4px; padding:4px 10px;
+    border-radius:9999px; border:1px solid #cbd5e1; background:#fff; color:#475569;
+    font-size:0.76rem; font-weight:600; cursor:pointer; transition:all .15s; user-select:none;
+  }
+  .ac-month-chip:hover { border-color:#93c5fd; color:#1d4ed8; }
+  .ac-month-chip input { position:absolute; opacity:0; width:1px; height:1px; pointer-events:none; }
+  .ac-month-chip.on {
+    border-color:#2563eb; background:#eff6ff; color:#1d4ed8; font-weight:700;
+    box-shadow:0 0 0 2px rgba(37, 99, 235, 0.12);
+  }
+  .ac-month-chip .tag {
+    font-size:0.62rem; line-height:1.5; padding:0 5px; border-radius:9999px;
+    background:#dbeafe; color:#1d4ed8; font-weight:700;
+  }
 </style>
 <div class="form-card order-list-card">
   <div class="card-header" style="padding:12px 18px; display:flex; align-items:center; gap:0 12px; flex-wrap:wrap;">
@@ -838,5 +856,5 @@
   window.FM_CAN_DELETE = hasPerm('fulfillment:delete');
 </script>
 <script src="/static/js/orders.js?v=20261230_dl10"></script>
-<script src="/static/js/fulfillment_workspace.js?v=20261230_dl3"></script>
+<script src="/static/js/fulfillment_workspace.js?v=20261230_dl6"></script>
 {% endblock %}

@@ -1527,13 +1527,41 @@
     return Number(v || 0).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
+  function currentMonthStr() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  }
+
+  function recentMonths(count = 6) {
+    const out = [];
+    const d = new Date();
+    d.setDate(1);
+    for (let i = 0; i < count; i++) {
+      out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+      d.setMonth(d.getMonth() - 1);
+    }
+    return out;
+  }
+
+  function monthChipsHtml(selected, radioName, fnName) {
+    const cur = currentMonthStr();
+    return `<span style="font-size:0.76rem; color:#64748b; margin-right:2px;">查询月份</span>` +
+      recentMonths(6).map(ym => `<label class="ac-month-chip${ym === selected ? " on" : ""}">
+        <input type="radio" name="${radioName}" value="${ym}"${ym === selected ? " checked" : ""}
+          onchange="${fnName}(this.value)">
+        <span>${ym}</span>${ym === cur ? `<span class="tag">本月</span>` : ""}
+      </label>`).join("");
+  }
+
+  function statsMonthChipsHtml(selected) {
+    return monthChipsHtml(selected, "acStatsMonth", "loadAccountingStats");
+  }
+
   async function openAccountingStats() {
     const modal = document.getElementById("accountingStatsModal");
     if (!modal) return;
     modal.style.display = "flex";
-    const month = (document.getElementById("accountingMonth")?.value || "").trim()
-      || new Date().toISOString().slice(0, 7);
-    await loadAccountingStats(month);
+    await loadAccountingStats(currentMonthStr());
   }
   window.openAccountingStats = openAccountingStats;
 
@@ -1595,12 +1623,7 @@
         </tr>`).join("");
       const th = (t, right) => `<th style="padding:7px 8px; white-space:nowrap; ${right ? "text-align:right;" : "text-align:left;"}">${t}</th>`;
       body.innerHTML = `
-        <div style="display:flex; align-items:center; gap:8px; margin-bottom:10px;">
-          <label style="font-size:0.76rem; color:#64748b;">月份</label>
-          <input type="month" value="${escHtml(d.month)}" id="acStatsMonth" class="form-input"
-            style="padding:4px 8px; font-size:0.78rem; width:130px;"
-            onchange="loadAccountingStats(this.value)">
-        </div>
+        <div class="ac-month-chips" style="margin-bottom:10px;">${statsMonthChipsHtml(d.month)}</div>
         <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:8px;">${cards}</div>
         ${warn}
         <div style="margin-top:12px; overflow:auto; max-height:46vh; border:1px solid var(--border); border-radius:8px;">
@@ -1855,12 +1878,12 @@
   let acDetailSortBy = "track_time";
   let acDetailSortDir = "asc";
   let acDetailLoadSeq = 0;
+  let acDetailMonth = "";
   function sortAcDetail(field) {
     const key = field === "gmt_order" ? "gmt_order" : "track_time";
     if (acDetailSortBy === key) acDetailSortDir = acDetailSortDir === "asc" ? "desc" : "asc";
     else { acDetailSortBy = key; acDetailSortDir = "asc"; }
-    const month = (document.getElementById("acDetailMonth")?.value || "").trim()
-      || new Date().toISOString().slice(0, 7);
+    const month = acDetailMonth || currentMonthStr();
     loadAccountingDetail(month, { tableOnly: true });
   }
   window.sortAcDetail = sortAcDetail;
@@ -1871,8 +1894,8 @@
     modal.style.display = "flex";
     acDetailSortBy = "track_time";
     acDetailSortDir = "asc";
-    const month = (document.getElementById("accountingMonth")?.value || "").trim()
-      || new Date().toISOString().slice(0, 7);
+    const month = currentMonthStr();
+    acDetailMonth = month;
     loadAccountingDetail(month);
   }
   window.openAccountingDetail = openAccountingDetail;
@@ -1985,6 +2008,7 @@
     const sub = document.getElementById("accountingDetailSub");
     const wrap = document.getElementById("acDetailTableWrap");
     const loadSeq = ++acDetailLoadSeq;
+    acDetailMonth = month;
     if (!tableOnly) {
       sub.innerText = `${month} · 正在统计当月送达订单…`;
       body.innerHTML = `<div style="text-align:center; padding:40px; color:#94a3b8;">⏳ 正在加载…</div>`;
@@ -2018,11 +2042,14 @@
           ${escHtml(c.label)}
         </label>`).join("");
       body.innerHTML = `
-        <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
-          <label style="font-size:0.76rem; color:#64748b;">月份</label>
+        <div class="ac-month-chips" style="margin-bottom:8px;">
+          ${monthChipsHtml(d.month, "acDetailMonthRadio", "loadAccountingDetail")}
           <input type="month" value="${escHtml(d.month)}" id="acDetailMonth" class="form-input"
-            style="padding:4px 8px; font-size:0.78rem; width:130px;"
+            title="选择其他月份"
+            style="margin-left:auto; padding:3px 8px; font-size:0.76rem; width:126px; height:28px;"
             onchange="loadAccountingDetail(this.value)">
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
           <span style="font-size:0.72rem; color:#94a3b8;">送达口径：运单状态为派送妥投（配達日期）或标记送达（登记日期）· 默认按配达时间升序，点击「配达时间 / 下单时间」表头切换排序</span>
           <button type="button" class="btn btn-outline btn-sm"
             style="margin-left:auto; padding:3px 10px; font-size:0.74rem;"
@@ -2062,8 +2089,7 @@
   /* 核算明细导出 Excel */
   async function exportAccountingDetail() {
     const btn = document.getElementById("acDetailExportBtn");
-    const month = ((document.getElementById("acDetailMonth") || {}).value || "").trim()
-      || new Date().toISOString().slice(0, 7);
+    const month = acDetailMonth || currentMonthStr();
     const selected = AC_DETAIL_EXPORT_COLUMNS
       .filter(c => ensureAcDetailCols().has(c.key))
       .map(c => c.key);
