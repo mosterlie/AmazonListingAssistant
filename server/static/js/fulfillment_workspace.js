@@ -1580,12 +1580,13 @@
   window.closeAccountingStats = closeAccountingStats;
 
   let acStatsMonth = "";
+  let acStatsAdFeeSaved = 0;
 
   async function loadAccountingStats(month) {
     acStatsMonth = month;
     const body = document.getElementById("accountingStatsBody");
     const sub = document.getElementById("accountingStatsSub");
-    sub.innerText = `${month} · 按在线表格模板汇总…`;
+    if (sub) sub.innerText = `${month} · 按在线表格模板汇总…`;
     body.innerHTML = `<div style="text-align:center; padding:40px; color:#94a3b8;">⏳ 正在汇总…</div>`;
     try {
       const r = await fetch(`/api/fulfillment/accounting/feishu-stats?month=${encodeURIComponent(month)}`);
@@ -1593,7 +1594,8 @@
       if (!r.ok || b.code !== 0) throw new Error(b.detail || b.msg || "统计失败");
       const d = b.data || {};
       const t = d.totals || {};
-      sub.innerText = `${d.month} · 子表「${d.sheet_title || ""}」口径 · ${d.count} 单`;
+      acStatsAdFeeSaved = Number(d.ad_fee || 0);
+      if (sub) sub.innerText = `${d.month} · 子表「${d.sheet_title || ""}」口径 · ${d.count} 单`;
       const cards = [
         ["订单数", `${d.count} 单`, "#0f172a"],
         ["订单金额", `¥${money(t.amount)}`, "#0f172a"],
@@ -1603,16 +1605,11 @@
         ["其他扣费", `¥${money(t.other)}`, "#334155"],
         ["广告费", `¥${money(t.ad)}`, "#334155"],
         ["利润", `¥${money(t.profit)}`, Number(t.profit) < 0 ? "#dc2626" : "#2563eb"],
-      ].map(([k, v, c]) => `<div style="border:1px solid var(--border); border-radius:8px; padding:8px 10px; background:#fff;">
-          <div style="font-size:0.7rem; color:#94a3b8;">${k}</div>
-          <div style="font-size:1rem; font-weight:800; color:${c};">${v}</div>
+      ].map(([k, v, c]) => `<div title="${k}：${String(v).replace(/<[^>]+>/g, "")}"
+          style="border:1px solid var(--border); border-radius:7px; padding:4px 8px; background:#fff; min-width:0;">
+          <div style="font-size:0.66rem; color:#94a3b8; line-height:1.3; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${k}</div>
+          <div style="font-size:0.86rem; font-weight:800; color:${c}; line-height:1.3; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${v}</div>
         </div>`).join("");
-      const warn = (d.warnings || []).length
-        ? `<div style="margin-top:10px; padding:8px 10px; background:#fffbeb; border:1px solid #fde68a;
-             border-radius:8px; font-size:0.74rem; color:#92400e;">
-             ⚠️ 提示 ${d.warning_count} 项：${(d.warnings || []).slice(0, 8).map(w =>
-               `${escHtml(w.order_sn)} ${escHtml(w.field)}`).join("；")}${d.warning_count > 8 ? " …" : ""}
-           </div>` : "";
       const rows = (d.rows || []).map(x => `<tr>
           <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap; text-align:center;">${escHtml(x.date)}</td>
           <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap; text-align:center;">${escHtml(x.order_sn)}</td>
@@ -1635,19 +1632,14 @@
       const th = (t) => `<th style="padding:7px 8px; white-space:nowrap; text-align:center;">${t}</th>`;
       const th2 = (t) => `<th rowspan="2" style="padding:7px 8px; white-space:nowrap; text-align:center; vertical-align:middle;">${t}</th>`;
       body.innerHTML = `
-        <div class="ac-month-chips" style="margin-bottom:10px;">${statsMonthChipsHtml(d.month)}</div>
-        <div style="display:flex; align-items:center; gap:6px; margin-bottom:10px; flex-wrap:wrap;">
-          <span style="font-size:0.76rem; color:#64748b;">本月广告费(¥)</span>
-          <input type="number" id="acStatsAdFee" min="0" step="0.01" class="form-input"
-            value="${escHtml(String(Number(d.ad_fee || 0)))}"
-            style="width:120px; padding:3px 8px; font-size:0.78rem;"
-            onkeydown="if(event.key==='Enter'){event.preventDefault();saveAccountingStatsAdFee();}">
-          <button type="button" class="btn btn-outline btn-sm" id="acStatsAdFeeBtn"
-            onclick="saveAccountingStatsAdFee()" style="padding:3px 10px; font-size:0.74rem;">保存</button>
-          <span style="font-size:0.70rem; color:#94a3b8;">保存后自动从本月合计利润中扣除，可随时修改</span>
+        <div class="ac-month-chips" style="margin-bottom:10px;">
+          ${statsMonthChipsHtml(d.month)}
+          <input type="month" value="${escHtml(d.month)}" id="acStatsMonthInput" class="form-input"
+            title="选择其他月份"
+            style="margin-left:auto; padding:3px 8px; font-size:0.76rem; width:126px; height:28px;"
+            onchange="loadAccountingStats(this.value)">
         </div>
-        <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:8px;">${cards}</div>
-        ${warn}
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(116px, 1fr)); gap:6px;">${cards}</div>
         <div style="margin-top:12px; overflow:auto; max-height:46vh; border:1px solid var(--border); border-radius:8px;">
           <table style="width:100%; min-width:1060px; border-collapse:collapse; font-size:0.76rem; color:#334155; table-layout:fixed;">
             <colgroup>
@@ -1668,7 +1660,15 @@
                 <td style="padding:6px 8px; text-align:center; white-space:nowrap;">${zeroWarnMoney(t.cost)}</td>
                 <td style="padding:6px 8px; text-align:center; white-space:nowrap;">${zeroWarnMoney(t.freight)}</td>
                 <td style="padding:6px 8px; text-align:center; white-space:nowrap;">${money(t.other)}</td>
-                <td style="padding:6px 8px; text-align:center; white-space:nowrap;">${money(t.ad)}</td>
+                <td style="padding:4px 6px; text-align:center; white-space:nowrap;">
+                  <input type="number" id="acStatsAdFee" min="0" step="0.01" class="form-input"
+                    value="${escHtml(String(Number(d.ad_fee || 0)))}"
+                    title="本月广告费(CNY)，输入后按回车或失焦保存"
+                    style="width:74px; height:24px; padding:1px 4px; box-sizing:border-box; font-size:0.74rem; text-align:center;"
+                    onfocus="if(Number(this.value)===0){this.value='';}"
+                    onblur="commitStatsAdFeeFromInput()"
+                    onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}">
+                </td>
                 <td style="padding:6px 8px; text-align:center; white-space:nowrap; color:${Number(t.profit) < 0 ? "#dc2626" : "#1e3a5f"};">${money(t.profit)}</td>
               </tr>
             </thead>
@@ -1676,27 +1676,34 @@
           </table>
         </div>`;
     } catch (e) {
-      sub.innerText = "";
+      if (sub) sub.innerText = "";
       body.innerHTML = `<div style="text-align:center; padding:40px; color:#dc2626;">❌ ${escHtml(e.message)}</div>`;
     }
   }
   window.loadAccountingStats = loadAccountingStats;
 
-  async function saveAccountingStatsAdFee() {
-    const month = acStatsMonth || currentMonthStr();
+  async function commitStatsAdFeeFromInput() {
     const inp = document.getElementById("acStatsAdFee");
-    const raw = String((inp && inp.value) || "").trim();
+    if (!inp || inp.disabled) return;
+    const month = acStatsMonth || currentMonthStr();
+    let raw = String(inp.value ?? "").trim();
+    if (raw === "") { raw = "0"; inp.value = "0"; }
     if (!/^\d{1,9}(\.\d{1,2})?$/.test(raw)) {
       showToast("请输入正确的广告费金额（非负，最多两位小数）", "error");
+      inp.value = String(acStatsAdFeeSaved);
       return;
     }
     const amount = Number(raw);
     if (!isFinite(amount) || amount < 0) {
       showToast("广告费不能为负数", "error");
+      inp.value = String(acStatsAdFeeSaved);
       return;
     }
-    const btn = document.getElementById("acStatsAdFeeBtn");
-    if (btn) { btn.disabled = true; btn.innerText = "保存中…"; }
+    if (Math.abs(amount - acStatsAdFeeSaved) < 0.0001) {
+      inp.value = String(acStatsAdFeeSaved);
+      return;
+    }
+    inp.disabled = true;
     try {
       const r = await fetch("/api/fulfillment/accounting/ad-fee", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -1704,14 +1711,61 @@
       });
       const b = await r.json().catch(() => ({}));
       if (!r.ok || b.code !== 0) throw new Error(b.detail || b.msg || "保存失败");
+      acStatsAdFeeSaved = amount;
       showToast(b.msg || "广告费已保存");
       await loadAccountingStats(month);
     } catch (e) {
-      if (btn) { btn.disabled = false; btn.innerText = "保存"; }
+      inp.disabled = false;
+      inp.value = String(acStatsAdFeeSaved);
       showToast("广告费保存失败: " + (e.message || "未知错误"), "error");
     }
   }
-  window.saveAccountingStatsAdFee = saveAccountingStatsAdFee;
+  window.commitStatsAdFeeFromInput = commitStatsAdFeeFromInput;
+
+  /* 核算统计页内导出当前选中月份 */
+  function exportAccountingStatsExcel() {
+    const month = acStatsMonth || currentMonthStr();
+    showToast(`正在导出 ${month} 核算统计…`, "info");
+    window.location.href = `/api/fulfillment/accounting/export?month=${encodeURIComponent(month)}`;
+  }
+  window.exportAccountingStatsExcel = exportAccountingStatsExcel;
+
+  async function exportAccountingStatsFeishu() {
+    const btn = document.getElementById("acStatsFeishuBtn");
+    const month = acStatsMonth || currentMonthStr();
+    if (btn) { btn.disabled = true; btn.innerText = "⏳ 导出中..."; }
+    let newTab = null;
+    try { newTab = window.open("about:blank", "_blank"); } catch (e) {}
+    try {
+      let preUrl = "";
+      try {
+        const u = await fetch(`/api/fulfillment/accounting/feishu-url?month=${encodeURIComponent(month)}`);
+        const ub = await u.json();
+        preUrl = (ub && ub.data && ub.data.url) || "";
+      } catch (e) {}
+      if (preUrl && newTab && !newTab.closed) {
+        try { newTab.location.href = preUrl; } catch (e) {}
+      }
+      const res = await fetch("/api/fulfillment/accounting/feishu-export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ month }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || body.code !== 0) throw new Error(body.detail || body.msg || "导出失败");
+      const d = body.data || {};
+      showToast(body.msg || `已将 ${month} 导出到飞书`, "success");
+      if (d.url && (!newTab || newTab.closed)) {
+        try { window.open(d.url, "_blank"); } catch (e) {}
+      }
+    } catch (e) {
+      if (newTab && !newTab.closed) { try { newTab.close(); } catch (err) {} }
+      if (e.message !== "未登录") showToast("导出到飞书失败: " + e.message, "error");
+    } finally {
+      if (btn) { btn.disabled = false; btn.innerText = "☁️ 导出到飞书"; }
+    }
+  }
+  window.exportAccountingStatsFeishu = exportAccountingStatsFeishu;
 
   /* ───────── 核算明细 (按月份展示当月送达订单) ───────── */
   /* 导出列: 可勾选; 未勾选的列导出后隐藏该列 (数据仍保留在 Excel 中) */
