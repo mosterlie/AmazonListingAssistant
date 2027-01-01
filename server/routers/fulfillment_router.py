@@ -506,6 +506,18 @@ def accounting_feishu_stats(month: str = Query("", max_length=7), user: dict = E
         raise HTTPException(status_code=400, detail=f"统计失败: {exc}")
 
 
+@router.post("/accounting/ad-fee", summary="保存/修改某月广告费 (落库, 用于核算统计自动算利润)")
+def accounting_save_ad_fee(payload: dict = Body(default={}), user: dict = EDIT_DEP):
+    from server.services.feishu_sheet_service import FeishuSheetService
+    try:
+        data = FeishuSheetService.set_month_ad_fee(
+            str((payload or {}).get("month") or ""),
+            (payload or {}).get("amount"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"code": 0, "msg": "广告费已保存", "data": data}
+
+
 @router.get("/accounting/feishu-url", summary="获取某月飞书子表直达链接")
 def accounting_feishu_url(month: str = Query("", max_length=7), user: dict = EDIT_DEP):
     from server.services.feishu_sheet_service import FeishuSheetService

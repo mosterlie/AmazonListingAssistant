@@ -1527,6 +1527,14 @@
     return Number(v || 0).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
+  function zeroWarnMoney(v) {
+    const txt = money(v);
+    if (Number(v || 0) === 0) {
+      return `<span style="display:inline-block; min-width:46px; padding:1px 6px; border-radius:4px; background:#fef9c3; color:#b45309; font-weight:700;">${txt}</span>`;
+    }
+    return txt;
+  }
+
   function currentMonthStr() {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
@@ -1571,7 +1579,10 @@
   }
   window.closeAccountingStats = closeAccountingStats;
 
+  let acStatsMonth = "";
+
   async function loadAccountingStats(month) {
+    acStatsMonth = month;
     const body = document.getElementById("accountingStatsBody");
     const sub = document.getElementById("accountingStatsSub");
     sub.innerText = `${month} · 按在线表格模板汇总…`;
@@ -1587,8 +1598,8 @@
         ["订单数", `${d.count} 单`, "#0f172a"],
         ["订单金额", `¥${money(t.amount)}`, "#0f172a"],
         ["订单收益", `¥${money(t.income)}`, "#16a34a"],
-        ["采购成本", `¥${money(t.cost)}`, "#334155"],
-        ["运费", `¥${money(t.freight)}`, "#334155"],
+        ["采购成本", `¥${zeroWarnMoney(t.cost)}`, "#334155"],
+        ["运费", `¥${zeroWarnMoney(t.freight)}`, "#334155"],
         ["其他扣费", `¥${money(t.other)}`, "#334155"],
         ["广告费", `¥${money(t.ad)}`, "#334155"],
         ["利润", `¥${money(t.profit)}`, Number(t.profit) < 0 ? "#dc2626" : "#2563eb"],
@@ -1603,27 +1614,38 @@
                `${escHtml(w.order_sn)} ${escHtml(w.field)}`).join("；")}${d.warning_count > 8 ? " …" : ""}
            </div>` : "";
       const rows = (d.rows || []).map(x => `<tr>
-          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${escHtml(x.date)}</td>
-          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap;">${escHtml(x.order_sn)}</td>
+          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap; text-align:center;">${escHtml(x.date)}</td>
+          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap; text-align:center;">${escHtml(x.order_sn)}</td>
           <td style="padding:4px 6px; border-bottom:1px solid #f1f5f9; text-align:center;">${
             x.pic ? `<img src="${escHtml(x.pic)}" loading="lazy" referrerpolicy="no-referrer"
               style="width:36px; height:36px; object-fit:cover; border-radius:4px; border:1px solid #e2e8f0;"
               onerror="this.style.visibility='hidden'">` : ""}</td>
-          <td title="${escHtml(x.sku)}" style="padding:6px 8px; border-bottom:1px solid #f1f5f9; vertical-align:middle;">
+          <td title="${escHtml(x.sku)}" style="padding:6px 8px; border-bottom:1px solid #f1f5f9; vertical-align:middle; text-align:center;">
             <div style="max-height:2.7em; overflow:hidden; white-space:normal; word-break:break-word;
-              overflow-wrap:anywhere; line-height:1.35;">${escHtml(x.sku)}</div></td>
-          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.amount)}</td>
-          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.income)}</td>
-          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.cost)}</td>
-          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.freight)}</td>
-          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.other)}</td>
-          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;">${money(x.ad)}</td>
-          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:right; white-space:nowrap;
+              overflow-wrap:anywhere; line-height:1.35; text-align:center;">${escHtml(x.sku)}</div></td>
+          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap;">${money(x.amount)}</td>
+          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap;">${money(x.income)}</td>
+          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap;">${zeroWarnMoney(x.cost)}</td>
+          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap;">${zeroWarnMoney(x.freight)}</td>
+          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap;">${money(x.other)}</td>
+          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap;">${money(x.ad)}</td>
+          <td style="padding:6px 8px; border-bottom:1px solid #f1f5f9; text-align:center; white-space:nowrap;
              font-weight:700; color:${Number(x.profit) < 0 ? "#dc2626" : "#0f172a"};">${money(x.profit)}</td>
         </tr>`).join("");
-      const th = (t, right) => `<th style="padding:7px 8px; white-space:nowrap; ${right ? "text-align:right;" : "text-align:left;"}">${t}</th>`;
+      const th = (t) => `<th style="padding:7px 8px; white-space:nowrap; text-align:center;">${t}</th>`;
+      const th2 = (t) => `<th rowspan="2" style="padding:7px 8px; white-space:nowrap; text-align:center; vertical-align:middle;">${t}</th>`;
       body.innerHTML = `
         <div class="ac-month-chips" style="margin-bottom:10px;">${statsMonthChipsHtml(d.month)}</div>
+        <div style="display:flex; align-items:center; gap:6px; margin-bottom:10px; flex-wrap:wrap;">
+          <span style="font-size:0.76rem; color:#64748b;">本月广告费(¥)</span>
+          <input type="number" id="acStatsAdFee" min="0" step="0.01" class="form-input"
+            value="${escHtml(String(Number(d.ad_fee || 0)))}"
+            style="width:120px; padding:3px 8px; font-size:0.78rem;"
+            onkeydown="if(event.key==='Enter'){event.preventDefault();saveAccountingStatsAdFee();}">
+          <button type="button" class="btn btn-outline btn-sm" id="acStatsAdFeeBtn"
+            onclick="saveAccountingStatsAdFee()" style="padding:3px 10px; font-size:0.74rem;">保存</button>
+          <span style="font-size:0.70rem; color:#94a3b8;">保存后自动从本月合计利润中扣除，可随时修改</span>
+        </div>
         <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:8px;">${cards}</div>
         ${warn}
         <div style="margin-top:12px; overflow:auto; max-height:46vh; border:1px solid var(--border); border-radius:8px;">
@@ -1636,20 +1658,18 @@
             </colgroup>
             <thead>
               <tr style="background:#deebf7; color:#1e3a5f; font-weight:700;">
-                ${th("下单日期")}${th("订单号")}${th("图片")}${th("sku")}
-                ${th("订单金额", 1)}${th("订单收益", 1)}${th("采购成本", 1)}${th("运费", 1)}
-                ${th("其他扣费", 1)}${th("广告费", 1)}${th("利润", 1)}
+                ${th2("下单日期")}${th2("订单号")}${th2("图片")}${th2("sku")}
+                ${th("订单金额")}${th("订单收益")}${th("采购成本")}${th("运费")}
+                ${th("其他扣费")}${th("广告费")}${th("利润")}
               </tr>
               <tr style="background:#deebf7; color:#1e3a5f; font-weight:800;">
-                <td style="padding:6px 8px;"></td><td style="padding:6px 8px;"></td>
-                <td style="padding:6px 8px;"></td><td style="padding:6px 8px;"></td>
-                <td style="padding:6px 8px; text-align:right; white-space:nowrap;">${money(t.amount)}</td>
-                <td style="padding:6px 8px; text-align:right; white-space:nowrap;">${money(t.income)}</td>
-                <td style="padding:6px 8px; text-align:right; white-space:nowrap;">${money(t.cost)}</td>
-                <td style="padding:6px 8px; text-align:right; white-space:nowrap;">${money(t.freight)}</td>
-                <td style="padding:6px 8px; text-align:right; white-space:nowrap;">${money(t.other)}</td>
-                <td style="padding:6px 8px; text-align:right; white-space:nowrap;">${money(t.ad)}</td>
-                <td style="padding:6px 8px; text-align:right; white-space:nowrap; color:${Number(t.profit) < 0 ? "#dc2626" : "#1e3a5f"};">${money(t.profit)}</td>
+                <td style="padding:6px 8px; text-align:center; white-space:nowrap;">${money(t.amount)}</td>
+                <td style="padding:6px 8px; text-align:center; white-space:nowrap;">${money(t.income)}</td>
+                <td style="padding:6px 8px; text-align:center; white-space:nowrap;">${zeroWarnMoney(t.cost)}</td>
+                <td style="padding:6px 8px; text-align:center; white-space:nowrap;">${zeroWarnMoney(t.freight)}</td>
+                <td style="padding:6px 8px; text-align:center; white-space:nowrap;">${money(t.other)}</td>
+                <td style="padding:6px 8px; text-align:center; white-space:nowrap;">${money(t.ad)}</td>
+                <td style="padding:6px 8px; text-align:center; white-space:nowrap; color:${Number(t.profit) < 0 ? "#dc2626" : "#1e3a5f"};">${money(t.profit)}</td>
               </tr>
             </thead>
             <tbody>${rows || `<tr><td colspan="11" style="text-align:center; padding:24px; color:#94a3b8;">暂无数据</td></tr>`}</tbody>
@@ -1661,6 +1681,37 @@
     }
   }
   window.loadAccountingStats = loadAccountingStats;
+
+  async function saveAccountingStatsAdFee() {
+    const month = acStatsMonth || currentMonthStr();
+    const inp = document.getElementById("acStatsAdFee");
+    const raw = String((inp && inp.value) || "").trim();
+    if (!/^\d{1,9}(\.\d{1,2})?$/.test(raw)) {
+      showToast("请输入正确的广告费金额（非负，最多两位小数）", "error");
+      return;
+    }
+    const amount = Number(raw);
+    if (!isFinite(amount) || amount < 0) {
+      showToast("广告费不能为负数", "error");
+      return;
+    }
+    const btn = document.getElementById("acStatsAdFeeBtn");
+    if (btn) { btn.disabled = true; btn.innerText = "保存中…"; }
+    try {
+      const r = await fetch("/api/fulfillment/accounting/ad-fee", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ month, amount }),
+      });
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok || b.code !== 0) throw new Error(b.detail || b.msg || "保存失败");
+      showToast(b.msg || "广告费已保存");
+      await loadAccountingStats(month);
+    } catch (e) {
+      if (btn) { btn.disabled = false; btn.innerText = "保存"; }
+      showToast("广告费保存失败: " + (e.message || "未知错误"), "error");
+    }
+  }
+  window.saveAccountingStatsAdFee = saveAccountingStatsAdFee;
 
   /* ───────── 核算明细 (按月份展示当月送达订单) ───────── */
   /* 导出列: 可勾选; 未勾选的列导出后隐藏该列 (数据仍保留在 Excel 中) */

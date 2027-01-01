@@ -10,6 +10,8 @@
 """
 import base64
 import json
+import math
+import re
 import threading
 import time
 from datetime import date, datetime
@@ -70,6 +72,40 @@ _RATE_CODES = {90217, 99991400}   # too many request
 
 
 class FeishuSheetService:
+
+    _AD_FEES_KEY = "accounting_month_ad_fees"
+
+    @staticmethod
+    def get_month_ad_fee(month: str) -> float:
+        """读取某月录入的广告费 (未录入返回 0)"""
+        m = str(month or "").strip()[:7]
+        raw = get_setting(FeishuSheetService._AD_FEES_KEY, {})
+        if not isinstance(raw, dict):
+            return 0.0
+        try:
+            v = round(float(raw.get(m) or 0), 2)
+            return v if math.isfinite(v) and v > 0 else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    @staticmethod
+    def set_month_ad_fee(month: str, amount: Any) -> Dict[str, Any]:
+        """保存/修改某月广告费 (落库 system_settings), 返回 {month, ad_fee}"""
+        m = str(month or "").strip()[:7]
+        if not re.fullmatch(r"\d{4}-\d{2}", m):
+            raise ValueError("月份格式应为 YYYY-MM")
+        try:
+            v = float(amount if amount not in (None, "") else 0)
+        except (TypeError, ValueError):
+            raise ValueError("广告费需为数字")
+        if not math.isfinite(v) or v < 0:
+            raise ValueError("广告费不能为负数")
+        v = round(v, 2)
+        raw = get_setting(FeishuSheetService._AD_FEES_KEY, {})
+        data = dict(raw) if isinstance(raw, dict) else {}
+        data[m] = v
+        set_setting(FeishuSheetService._AD_FEES_KEY, data)
+        return {"month": m, "ad_fee": v}
 
     # ────────── 基础请求 ──────────
     @staticmethod
@@ -628,6 +664,7 @@ class FeishuSheetService:
         warnings: List[Dict[str, str]] = []
         totals = {"amount": 0.0, "income": 0.0, "cost": 0.0, "freight": 0.0,
                   "other": 0.0, "ad": 0.0, "profit": 0.0}
+        month_ad_fee = FeishuSheetService.get_month_ad_fee(month)
         from datetime import timedelta
         for it in items:
             r = it["row"]
@@ -660,9 +697,14 @@ class FeishuSheetService:
                 warnings.append({"order_sn": item["order_sn"], "field": "运费"})
             if item["profit"] < 0:
                 warnings.append({"order_sn": item["order_sn"], "field": "利润为负"})
+        # 月度广告费只计入本月合计: 利润 = 订单收益 - 采购成本 - 运费 - 其他扣费 - 广告费
+        totals["ad"] = round(totals["ad"] + month_ad_fee, 2)
+        totals["profit"] = round(
+            totals["income"] - totals["cost"] - totals["freight"] - totals["other"] - totals["ad"], 2)
         return {
             "month": month, "sheet_title": title,
             "count": len(rows), "totals": totals,
+            "ad_fee": month_ad_fee,
             "warnings": warnings[:50], "warning_count": len(warnings),
             "rows": rows,
         }
