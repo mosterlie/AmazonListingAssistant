@@ -574,7 +574,7 @@
   }
 
   /* 统一提交: 补录字段 + 暂存素材, 全成功才关闭弹窗 */
-  async function saveOrderSupplementUnified() {
+  async function saveOrderSupplementUnified(opts = {}) {
     const btn = document.getElementById("suppSaveBtn");
     if (btn && btn.disabled) return false;
     if (typeof collectOrderSupplement !== "function") {
@@ -583,6 +583,7 @@
     }
     const payload = collectOrderSupplement();
     if (!payload) return false;
+    if (opts && opts.syncDoc === false) payload.sync_doc = false;
 
     hideSupFails();
     const oldText = btn ? btn.textContent : "";
@@ -629,6 +630,7 @@
     { idx: 6, title: "移入待打单（申请运单号后等待 3 秒）" },
     { idx: 7, title: "订单检核（城市 / 报关 / 物流 / 运单号 / 状态）" },
     { idx: 8, title: "保存订单" },
+    { idx: 9, title: "写入在线文档" },
   ];
   const DXM_SUBMIT_ICON = { pending: "○", running: "⏳", success: "✅", error: "❌" };
   let DXM_SUBMIT_RUNNING = false;
@@ -689,7 +691,7 @@
         if (n > 1) {
           resumeBtn.style.display = "";
           resumeBtn.disabled = false;
-          resumeBtn.textContent = n >= 8 ? "▶ 从第 8 步开始（保存订单）" : `▶ 从第 ${n} 步开始`;
+          resumeBtn.textContent = n >= 8 ? "▶ 从第 8 步开始（保存订单+写入在线文档）" : `▶ 从第 ${n} 步开始`;
         } else {
           resumeBtn.style.display = "none";
         }
@@ -707,7 +709,7 @@
   function dxmNormalizeLogSteps(raw) {
     const src = (raw && typeof raw === "object") ? raw : {};
     const out = {};
-    for (let i = 1; i <= 8; i++) {
+    for (let i = 1; i <= 9; i++) {
       const s = src[String(i)];
       if (s && s.status) {
         const st = s.status === "running" ? "pending" : s.status;
@@ -720,18 +722,18 @@
   }
 
   function dxmFirstPendingStep(steps) {
-    for (let i = 1; i <= 8; i++) {
+    for (let i = 1; i <= 9; i++) {
       if (!steps[i] || steps[i].status !== "success") return i;
     }
-    return 0;  // 全部 8 步已完成
+    return 0;  // 全部 9 步已完成
   }
 
   /* 持久化第 8 步（保存订单）结果, 再次打开弹窗可看到已完成/失败状态 */
-  async function recordDxmSaveStep(oid, status, message) {
+  async function recordDxmSaveStep(oid, status, message, step = 8) {
     try {
       await fetch(`/api/fulfillment/orders/${Number(oid)}/dxm-submit-step`, {
         method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include",
-        body: JSON.stringify({ step: 8, status, message }),
+        body: JSON.stringify({ step: Number(step) || 8, status, message }),
       });
     } catch (e) { /* 忽略记录失败, 不影响主流程 */ }
   }
@@ -796,11 +798,11 @@
     for (let i = 1; i <= 8; i++) states[i] = normSteps[i];
     dxmSubmitRender(states);
 
-    let hint = "暂无执行记录，点击「从头开始」执行完整流程（7 步店小秘 + 保存订单）";
+    let hint = "暂无执行记录，点击「从头开始」执行完整流程（7 步店小秘 + 保存订单 + 写入在线文档）";
     if (log && allDone) {
-      hint = "全部 8 步已完成（含保存订单）；如需重新执行可点击「从头开始」";
+      hint = "全部 9 步已完成（含保存订单与写入在线文档）；如需重新执行可点击「从头开始」";
     } else if (log && nextStep > 1) {
-      if (nextStep === 8) hint = "店小秘 7 步（含订单检核）已全部成功，可点击「从第 8 步开始（保存订单）」或从头开始";
+      if (nextStep === 8) hint = "店小秘 7 步（含订单检核）已全部成功，可点击「从第 8 步开始（保存订单+写入在线文档）」或从头开始";
       else if (log.status === "failed" || (normSteps[nextStep] && normSteps[nextStep].status === "error"))
         hint = `上次执行到第 ${nextStep} 步失败：${(normSteps[nextStep] && normSteps[nextStep].message) || log.error_message || ""}；可从第 ${nextStep} 步开始，或从头开始`;
       else hint = `上次已完成到第 ${nextStep - 1} 步，可从第 ${nextStep} 步开始，或从头开始`;
@@ -808,7 +810,7 @@
       hint = `上次执行到第 1 步失败：${normSteps[1].message || log.error_message || ""}；可从第 1 步开始，或从头开始`;
     }
     if (resEl) resEl.innerHTML = `<div style="font-size:0.76rem; color:#64748b; line-height:1.5; word-break:break-word;">${esc(hint)}</div>`;
-    if (sub) sub.innerText = `${orderSn || ("#" + oid)} · 店小秘流程（7 步，含订单检核）→ 成功后保存订单`;
+    if (sub) sub.innerText = `${orderSn || ("#" + oid)} · 店小秘流程（7 步，含订单检核）→ 保存订单 → 写入在线文档`;
     dxmSetActionButtons("ready", allDone ? 0 : (nextStep > 1 ? nextStep : 0));
   }
 
@@ -910,18 +912,43 @@
       if (!doneEvt) throw new Error("提交连接中断，请先查看店小秘订单状态后重试");
       if (!doneEvt.ok) throw new Error(doneEvt.error || "提交店小秘失败");
 
-      // 店小秘 7 步(含订单检核)全部成功后, 保存订单补录信息 (+ 暂存素材)
+      // 店小秘 7 步(含订单检核)全部成功后, 第 8 步保存订单补录信息 (+ 暂存素材)
       setStep(8, "running", "订单检核已完成，正在保存订单…");
       const saveBtn = document.getElementById("suppSaveBtn");
       if (saveBtn) saveBtn.disabled = false;
-      const saved = await saveOrderSupplementUnified();
+      const saved = await saveOrderSupplementUnified({ syncDoc: false });
       if (saved) {
         setStep(8, "success", "订单补录信息已保存");
-        await recordDxmSaveStep(ctx.oid, "success", "订单补录信息已保存");
-        finish(true, "提交店小秘成功，订单已保存");
+        await recordDxmSaveStep(ctx.oid, "success", "订单补录信息已保存", 8);
+        // 第 9 步: 写入在线文档「发货数据」
+        setStep(9, "running", "正在写入在线文档「发货数据」…");
+        let docMsg = "";
+        let docOk = false;
+        try {
+          const dresp = await fetch(`/api/fulfillment/orders/${ctx.oid}/ship-doc-sync`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            credentials: "include", body: "{}",
+          });
+          const db = await dresp.json().catch(() => ({}));
+          if (!dresp.ok || db.code !== 0) throw new Error(db.detail || db.msg || "写入在线文档失败");
+          docMsg = db.msg || "已写入在线文档";
+          docOk = true;
+        } catch (e) {
+          if (e.message === "未登录") throw e;
+          docMsg = e.message || "写入在线文档失败";
+        }
+        if (docOk) {
+          setStep(9, "success", docMsg);
+          await recordDxmSaveStep(ctx.oid, "success", docMsg, 9);
+          finish(true, "提交店小秘成功，订单已保存并写入在线文档");
+        } else {
+          setStep(9, "error", docMsg || "写入在线文档失败");
+          await recordDxmSaveStep(ctx.oid, "error", docMsg || "写入在线文档失败", 9);
+          finish(false, "店小秘流程与订单保存已完成，但写入在线文档失败：" + (docMsg || ""));
+        }
       } else {
         setStep(8, "error", "订单保存失败，请查看提示后在补录弹窗中重试保存");
-        await recordDxmSaveStep(ctx.oid, "error", "订单保存失败，请查看提示后在补录弹窗中重试保存");
+        await recordDxmSaveStep(ctx.oid, "error", "订单保存失败，请查看提示后在补录弹窗中重试保存", 8);
         finish(false, "店小秘流程已完成，但保存订单失败");
       }
     } catch (e) {
@@ -1488,7 +1515,7 @@
     box.innerHTML = `<div style="font-size:0.72rem; color:#94a3b8;">获取在线链接…</div>`;
     let url = "";
     try {
-      const r = await fetch(`/api/fulfillment/accounting/feishu-url?month=${encodeURIComponent(month)}`);
+      const r = await fetch(`/api/fulfillment/accounting/tencent-url?month=${encodeURIComponent(month)}`);
       const b = await r.json();
       url = (b && b.data && b.data.url) || "";
     } catch (e) {}
@@ -1589,7 +1616,7 @@
     if (sub) sub.innerText = `${month} · 按在线表格模板汇总…`;
     body.innerHTML = `<div style="text-align:center; padding:40px; color:#94a3b8;">⏳ 正在汇总…</div>`;
     try {
-      const r = await fetch(`/api/fulfillment/accounting/feishu-stats?month=${encodeURIComponent(month)}`);
+      const r = await fetch(`/api/fulfillment/accounting/tencent-stats?month=${encodeURIComponent(month)}`);
       const b = await r.json();
       if (!r.ok || b.code !== 0) throw new Error(b.detail || b.msg || "统计失败");
       const d = b.data || {};
@@ -1739,14 +1766,14 @@
     try {
       let preUrl = "";
       try {
-        const u = await fetch(`/api/fulfillment/accounting/feishu-url?month=${encodeURIComponent(month)}`);
+        const u = await fetch(`/api/fulfillment/accounting/tencent-url?month=${encodeURIComponent(month)}`);
         const ub = await u.json();
         preUrl = (ub && ub.data && ub.data.url) || "";
       } catch (e) {}
       if (preUrl && newTab && !newTab.closed) {
         try { newTab.location.href = preUrl; } catch (e) {}
       }
-      const res = await fetch("/api/fulfillment/accounting/feishu-export", {
+      const res = await fetch("/api/fulfillment/accounting/tencent-export", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ month }),
@@ -1754,15 +1781,15 @@
       const body = await res.json().catch(() => ({}));
       if (!res.ok || body.code !== 0) throw new Error(body.detail || body.msg || "导出失败");
       const d = body.data || {};
-      showToast(body.msg || `已将 ${month} 导出到飞书`, "success");
+      showToast(body.msg || `已将 ${month} 导出到腾讯文档`, "success");
       if (d.url && (!newTab || newTab.closed)) {
         try { window.open(d.url, "_blank"); } catch (e) {}
       }
     } catch (e) {
       if (newTab && !newTab.closed) { try { newTab.close(); } catch (err) {} }
-      if (e.message !== "未登录") showToast("导出到飞书失败: " + e.message, "error");
+      if (e.message !== "未登录") showToast("导出到腾讯文档失败: " + e.message, "error");
     } finally {
-      if (btn) { btn.disabled = false; btn.innerText = "☁️ 导出到飞书"; }
+      if (btn) { btn.disabled = false; btn.innerText = "☁️ 导出到腾讯文档"; }
     }
   }
   window.exportAccountingStatsFeishu = exportAccountingStatsFeishu;
@@ -2232,7 +2259,7 @@
   window.doExportAccounting = doExportAccounting;
 
 
-  /* 同步到飞书电子表格 (按订单号 upsert) */
+  /* 同步到腾讯文档在线表格 (按订单号 upsert) */
   function openFeishuSyncModal() {
     const inp = document.getElementById("feishuSyncMonth");
     if (inp && !inp.value) {
@@ -2252,9 +2279,9 @@
     const month = (document.getElementById("feishuSyncMonth").value || "").trim();
     btn.disabled = true;
     btn.innerText = "⏳ 同步中...";
-    hint.innerText = "正在写入飞书表格…";
+    hint.innerText = "正在写入腾讯文档表格…";
     try {
-      const res = await fetch("/api/fulfillment/feishu-sync", {
+      const res = await fetch("/api/fulfillment/tencent-sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ month }),
@@ -2277,7 +2304,7 @@
   window.doFeishuSync = doFeishuSync;
 
 
-  /* 导出核算到飞书 (按月分子表, 只追加新订单), 成功后自动复制链接 */
+  /* 导出核算到腾讯文档 (按月分子表, 只追加新订单), 成功后自动复制链接 */
   async function doFeishuExportAccounting() {
     const btn = document.getElementById("accountingFeishuBtn");
     const hint = document.getElementById("accountingHint");
@@ -2285,7 +2312,7 @@
       || new Date().toISOString().slice(0, 7);
     btn.disabled = true;
     btn.innerText = "⏳ 导出中...";
-    hint.innerText = "正在写入飞书表格…";
+    hint.innerText = "正在写入腾讯文档表格…";
     // 点击瞬间就开新页签 (同步执行, 否则会被浏览器拦截弹窗)
     let newTab = null;
     try { newTab = window.open("about:blank", "_blank"); } catch (e) {}
@@ -2293,7 +2320,7 @@
       // 先在用户手势有效期内拿到链接并复制 (导出耗时较长, 事后复制易被浏览器拦截)
       let preUrl = "";
       try {
-        const u = await fetch(`/api/fulfillment/accounting/feishu-url?month=${encodeURIComponent(month)}`);
+        const u = await fetch(`/api/fulfillment/accounting/tencent-url?month=${encodeURIComponent(month)}`);
         const ub = await u.json();
         preUrl = (ub && ub.data && ub.data.url) || "";
       } catch (e) {}
@@ -2302,7 +2329,7 @@
         try { newTab.location.href = preUrl; } catch (e) {}
       }
 
-      const res = await fetch("/api/fulfillment/accounting/feishu-export", {
+      const res = await fetch("/api/fulfillment/accounting/tencent-export", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ month }),
@@ -2324,7 +2351,7 @@
       if (e.message !== "未登录") showToast("导出失败: " + e.message, "error");
     } finally {
       btn.disabled = false;
-      btn.innerText = "☁️ 导出到飞书";
+      btn.innerText = "☁️ 导出到腾讯文档";
     }
   }
 

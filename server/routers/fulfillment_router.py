@@ -412,7 +412,51 @@ def save_order_supplement(order_id: int, payload: dict = Body(...),
         customs_amount_usd=(None if "customs_amount_usd" not in payload
                             else str(payload.get("customs_amount_usd") or "")),
     )
-    return {"code": 0, "msg": "补录信息已保存", "data": data}
+    # 保存后登记到腾讯文档「发货数据」: 新订单追加一行 / 已存在则补全「待补录」单元格;
+    # 处理完成才算保存成功。sync_doc=false 时仅保存本地 (由后续步骤单独写入在线文档)
+    if payload.get("sync_doc") is False:
+        return {"code": 0, "msg": "补录信息已保存", "data": data}
+    from server.services.ship_doc_tencent_service import ShipDocTencentService
+    try:
+        doc = ShipDocTencentService.sync_order(order_id)
+    except Exception as exc:      # noqa: BLE001
+        raise HTTPException(
+            status_code=502,
+            detail=f"补录信息已保存，但登记腾讯文档「发货数据」失败: {exc}")
+    data = dict(data or {})
+    data["ship_doc"] = doc
+    if doc.get("action") == "appended":
+        doc_msg = f"，已登记腾讯文档「发货数据」第 {doc.get('row')} 行"
+    elif doc.get("action") == "updated":
+        cols = "、".join(doc.get("updated_cols") or [])
+        doc_msg = f"，已更新腾讯文档「发货数据」（{cols}）"
+    elif doc.get("action") == "in_shipped":
+        doc_msg = "，订单已在腾讯文档「已发货数据」中，无需登记"
+    else:
+        doc_msg = "，腾讯文档「发货数据」无需更新"
+    return {"code": 0, "msg": "补录信息已保存" + doc_msg, "data": data}
+
+
+@router.post("/orders/{order_id}/ship-doc-sync", summary="写入腾讯文档「发货数据」(登记/更新)")
+def sync_order_ship_doc(order_id: int, user: dict = EDIT_DEP):
+    from server.services.ship_doc_tencent_service import ShipDocTencentService
+    try:
+        doc = ShipDocTencentService.sync_order(order_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:      # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"写入腾讯文档「发货数据」失败: {exc}")
+    action = doc.get("action")
+    if action == "appended":
+        msg = f"已登记腾讯文档「发货数据」第 {doc.get('row')} 行"
+    elif action == "updated":
+        cols = "、".join(doc.get("updated_cols") or [])
+        msg = f"已更新腾讯文档「发货数据」（{cols}）"
+    elif action == "in_shipped":
+        msg = "订单已在腾讯文档「已发货数据」中，无需登记"
+    else:
+        msg = "腾讯文档「发货数据」无需更新"
+    return {"code": 0, "msg": msg, "data": doc}
 
 
 @router.get("/orders/domestic-tracks/pending",
@@ -441,12 +485,12 @@ def refresh_order_domestic_track(order_id: int, user: dict = EDIT_DEP):
     return {"code": 0, "msg": msg, "data": data}
 
 
-@router.post("/accounting/feishu-images", summary="给飞书表格补商品图 (按订单号)")
-def accounting_feishu_images(payload: dict = Body(default={}), user: dict = EDIT_DEP):
-    from server.services.feishu_sheet_service import FeishuSheetService
+@router.post("/accounting/tencent-images", summary="给腾讯文档表格补商品图 (按订单号)")
+def accounting_tencent_images(payload: dict = Body(default={}), user: dict = EDIT_DEP):
+    from server.services.tencent_sheet_service import TencentSheetService
     month = str((payload or {}).get("month") or "").strip()[:7]
     try:
-        data = FeishuSheetService.backfill_images(month)
+        data = TencentSheetService.backfill_images(month)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:      # noqa: BLE001
@@ -496,11 +540,11 @@ def accounting_delivery_detail(month: str = Query("", max_length=7),
     return {"code": 0, "msg": "ok", "data": data}
 
 
-@router.get("/accounting/feishu-stats", summary="核算统计 (按在线表格模板口径汇总本地库)")
-def accounting_feishu_stats(month: str = Query("", max_length=7), user: dict = EDIT_DEP):
-    from server.services.feishu_sheet_service import FeishuSheetService
+@router.get("/accounting/tencent-stats", summary="核算统计 (按在线表格模板口径汇总本地库)")
+def accounting_tencent_stats(month: str = Query("", max_length=7), user: dict = EDIT_DEP):
+    from server.services.tencent_sheet_service import TencentSheetService
     try:
-        return {"code": 0, "msg": "ok", "data": FeishuSheetService.stats_month(month)}
+        return {"code": 0, "msg": "ok", "data": TencentSheetService.stats_month(month)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:      # noqa: BLE001
@@ -509,9 +553,9 @@ def accounting_feishu_stats(month: str = Query("", max_length=7), user: dict = E
 
 @router.post("/accounting/ad-fee", summary="保存/修改某月广告费 (落库, 用于核算统计自动算利润)")
 def accounting_save_ad_fee(payload: dict = Body(default={}), user: dict = EDIT_DEP):
-    from server.services.feishu_sheet_service import FeishuSheetService
+    from server.services.tencent_sheet_service import TencentSheetService
     try:
-        data = FeishuSheetService.set_month_ad_fee(
+        data = TencentSheetService.set_month_ad_fee(
             str((payload or {}).get("month") or ""),
             (payload or {}).get("amount"))
     except ValueError as exc:
@@ -519,42 +563,42 @@ def accounting_save_ad_fee(payload: dict = Body(default={}), user: dict = EDIT_D
     return {"code": 0, "msg": "广告费已保存", "data": data}
 
 
-@router.get("/accounting/feishu-url", summary="获取某月飞书子表直达链接")
-def accounting_feishu_url(month: str = Query("", max_length=7), user: dict = EDIT_DEP):
-    from server.services.feishu_sheet_service import FeishuSheetService
+@router.get("/accounting/tencent-url", summary="获取某月腾讯文档子表直达链接")
+def accounting_tencent_url(month: str = Query("", max_length=7), user: dict = EDIT_DEP):
+    from server.services.tencent_sheet_service import TencentSheetService
     try:
-        return {"code": 0, "msg": "ok", "data": FeishuSheetService.url_for_month(month)}
+        return {"code": 0, "msg": "ok", "data": TencentSheetService.url_for_month(month)}
     except Exception as exc:      # noqa: BLE001
         raise HTTPException(status_code=400, detail=f"获取链接失败: {exc}")
 
 
-@router.post("/accounting/feishu-export", summary="导出核算到飞书 (按月分子表, 只追加新订单)")
-def accounting_feishu_export(payload: dict = Body(default={}), user: dict = EDIT_DEP):
-    from server.services.feishu_sheet_service import FeishuSheetService
+@router.post("/accounting/tencent-export", summary="导出核算到腾讯文档 (按月分子表, 只追加新订单)")
+def accounting_tencent_export(payload: dict = Body(default={}), user: dict = EDIT_DEP):
+    from server.services.tencent_sheet_service import TencentSheetService
     month = str((payload or {}).get("month") or "").strip()[:7]
     try:
-        data = FeishuSheetService.export_month(month)
+        data = TencentSheetService.export_month(month)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:      # noqa: BLE001
         raise HTTPException(status_code=400, detail=f"导出失败: {exc}")
-    msg = (f"{data['month']} 已导出到飞书「{data['sheet']}」："
+    msg = (f"{data['month']} 已导出到腾讯文档「{data['sheet']}」："
            f"新增 {data['appended']} 行 / 更新 {data.get('updated', 0)} 行 / "
            f"未变 {data['skipped']} 行")
     return {"code": 0, "msg": msg, "data": data}
 
 
-@router.post("/feishu-sync", summary="同步订单到飞书电子表格 (按订单号 upsert)")
-def feishu_sync(payload: dict = Body(default={}), user: dict = EDIT_DEP):
-    from server.services.feishu_sheet_service import FeishuSheetService
+@router.post("/tencent-sync", summary="同步订单到腾讯文档在线表格 (按订单号 upsert)")
+def tencent_sync(payload: dict = Body(default={}), user: dict = EDIT_DEP):
+    from server.services.tencent_sheet_service import TencentSheetService
     month = str((payload or {}).get("month") or "").strip()[:7]
     try:
-        data = FeishuSheetService.sync_orders(month=month)
+        data = TencentSheetService.sync_orders(month=month)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:      # noqa: BLE001
         raise HTTPException(status_code=400, detail=f"同步失败: {exc}")
-    msg = (f"飞书同步完成（{data['month']}）：更新 {data['updated']} 行 / "
+    msg = (f"腾讯文档同步完成（{data['month']}）：更新 {data['updated']} 行 / "
            f"新增 {data['appended']} 行")
     return {"code": 0, "msg": msg, "data": data}
 

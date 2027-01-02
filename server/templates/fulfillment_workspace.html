@@ -460,7 +460,7 @@
       <button type="button" class="btn btn-outline" id="acStatsExcelBtn"
         onclick="exportAccountingStatsExcel()" title="导出当前选中月份的核算统计 Excel">⬇️ 本地 Excel</button>
       <button type="button" class="btn btn-primary" id="acStatsFeishuBtn"
-        onclick="exportAccountingStatsFeishu()" title="导出当前选中月份到飞书在线表格">☁️ 导出到飞书</button>
+        onclick="exportAccountingStatsFeishu()" title="导出当前选中月份到腾讯文档在线表格">☁️ 导出到腾讯文档</button>
       <button type="button" class="btn btn-outline" onclick="closeAccountingStats()">关闭</button>
     </div>
   </div>
@@ -478,7 +478,7 @@
     </div>
     <div class="custom-modal-body" style="padding:16px 20px;">
       <div style="font-size:0.82rem; color:#64748b; margin-bottom:10px;">
-        打开弹窗即复制该月在线链接；点「导出到飞书」写入数据。
+        打开弹窗即复制该月在线链接；点「导出到腾讯文档」写入数据。
       </div>
       <label style="font-size:0.8rem; color:#334155; font-weight:600;">导出月份</label>
       <input type="month" id="accountingMonth" class="form-input"
@@ -491,7 +491,7 @@
       <button class="btn btn-outline" type="button" onclick="doExportAccounting()"
         title="下载本地 Excel">⬇️ 本地 Excel</button>
       <button class="btn btn-primary" type="button" id="accountingFeishuBtn"
-        onclick="doFeishuExportAccounting()">☁️ 导出到飞书</button>
+        onclick="doFeishuExportAccounting()">☁️ 导出到腾讯文档</button>
     </div>
   </div>
 </div>
@@ -862,5 +862,5 @@
   window.FM_CAN_DELETE = hasPerm('fulfillment:delete');
 </script>
 <script src="/static/js/orders.js?v=20261230_dl10"></script>
-<script src="/static/js/fulfillment_workspace.js?v=20261230_dl15"></script>
+<script src="/static/js/fulfillment_workspace.js?v=20270102_tc2"></script>
 {% endblock %}

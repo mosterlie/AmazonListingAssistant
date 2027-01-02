@@ -472,8 +472,8 @@ def record_submit_step(order_id: int, step: int = 8, status: str = "success",
         step_i = int(step)
     except (TypeError, ValueError):
         raise RuntimeError("步骤编号无效")
-    if step_i != 8:
-        raise RuntimeError("仅支持记录第 8 步（保存订单）")
+    if step_i not in (8, 9):
+        raise RuntimeError("仅支持记录第 8/9 步（保存订单 / 写入在线文档）")
     st = "success" if str(status or "") == "success" else "error"
     run = get_submit_run(order_id) or {}
     steps = dict(run.get("steps") or {})
@@ -482,6 +482,12 @@ def record_submit_step(order_id: int, step: int = 8, status: str = "success",
     steps[str(step_i)] = {"status": st, "message": msg, "updated_at": now}
     all_done = all((steps.get(str(i)) or {}).get("status") == "success"
                    for i in range(1, 9))
+    # 第 9 步(写入在线文档): 新流程记录后需成功; 旧记录无第 9 步时按已完成兼容
+    s9 = steps.get("9")
+    if s9 is not None and (s9 or {}).get("status") != "success":
+        all_done = False
+    if all_done and st == "success" and step_i == 9:
+        steps["9"] = {"status": "success", "message": msg, "updated_at": now}
     if st == "error":
         overall, failed_step, err = "failed", step_i, msg
     elif all_done:
@@ -614,8 +620,10 @@ def iter_order_dxm_submit(order_id: int, city: str = "", product_weight_g: str =
                 req_step = int(start_step)
             except (TypeError, ValueError):
                 raise RuntimeError("无效的开始步骤")
-            if req_step < 1 or req_step > 8:
+            if req_step < 1 or req_step > 9:
                 raise RuntimeError("无效的开始步骤")
+            if req_step > 8:
+                req_step = 8      # 第 9 步(写入在线文档) 仍从第 8 步保存订单一起执行
             # 不允许跳过前面未成功的步骤: 指定步骤晚于首个未成功步骤时收敛到首个未成功步骤
             start_step = req_step if req_step <= auto_start else auto_start
         else:

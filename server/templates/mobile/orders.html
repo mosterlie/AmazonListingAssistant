@@ -1688,6 +1688,7 @@
     { idx: 6, title: "移入待打单（申请运单号后等待 3 秒）" },
     { idx: 7, title: "订单检核（城市 / 报关 / 物流 / 运单号 / 状态）" },
     { idx: 8, title: "保存订单" },
+    { idx: 9, title: "写入在线文档" },
   ];
   const DXM_ICON = { pending: "○", running: "⏳", success: "✅", error: "❌" };
   let dxmRunning = false;
@@ -1739,11 +1740,11 @@
     }
   }
 
-  async function recordDxmStep(oid, status, message) {
+  async function recordDxmStep(oid, status, message, step = 8) {
     try {
       await fetch(`/api/fulfillment/orders/${Number(oid)}/dxm-submit-step`, {
         method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include",
-        body: JSON.stringify({ step: 8, status, message }),
+        body: JSON.stringify({ step: Number(step) || 8, status, message }),
       });
     } catch (e) { /* 忽略记录失败 */ }
   }
@@ -1786,7 +1787,7 @@
     resEl.className = "mo-dxm-result";
     resEl.innerText = "";
     const states = {};
-    for (let i = 1; i <= 8; i++) states[i] = { status: "pending", message: "" };
+    for (let i = 1; i <= 9; i++) states[i] = { status: "pending", message: "" };
     dxmState.oid = oid;
     dxmState.orderSn = ctx.orderSn || "";
     dxmState.states = states;
@@ -1813,7 +1814,7 @@
       dxmState.nextStep = nextStep;
       dxmRender();
       subEl.innerText = nextStep >= 8
-        ? `${ctx.orderSn || ("#" + oid)} · 店小秘步骤已完成，继续保存订单…`
+        ? `${ctx.orderSn || ("#" + oid)} · 店小秘步骤已完成，继续保存订单并写入在线文档…`
         : nextStep > 1
           ? `${ctx.orderSn || ("#" + oid)} · 检测到执行记录，从第 ${nextStep} 步开始执行…`
           : `${ctx.orderSn || ("#" + oid)} · 正在执行店小秘流程…`;
@@ -1851,7 +1852,7 @@
           dxmRender();
           if (evt.resumed && evt.start_step > 1) {
             subEl.innerText = evt.start_step >= 8
-              ? `${ctx.orderSn || ("#" + oid)} · 店小秘步骤已全部完成，继续保存订单…`
+              ? `${ctx.orderSn || ("#" + oid)} · 店小秘步骤已全部完成，继续保存订单并写入在线文档…`
               : `${ctx.orderSn || ("#" + oid)} · 从第 ${evt.start_step} 步开始执行…`;
           }
         } else if (evt.type === "step") {
@@ -1882,29 +1883,54 @@
       dxmRender();
       try {
         await api(`/api/fulfillment/orders/${oid}/supplement`, {
-          method: "POST", body: JSON.stringify(ctx.payload),
+          method: "POST", body: JSON.stringify({ ...ctx.payload, sync_doc: false }),
         });
         states[8] = { status: "success", message: "订单补录信息已保存" };
         dxmRender();
-        await recordDxmStep(oid, "success", "订单补录信息已保存");
+        await recordDxmStep(oid, "success", "订单补录信息已保存", 8);
+      } catch (saveErr) {
+        if (saveErr.message === "未登录") return;
+        states[8] = { status: "error", message: "订单保存失败：" + saveErr.message };
+        dxmRender();
+        await recordDxmStep(oid, "error", "订单保存失败：" + saveErr.message, 8);
+        resEl.className = "mo-dxm-result err";
+        resEl.innerText = "店小秘流程已完成，但保存订单失败：" + saveErr.message;
+        showToast("保存订单失败: " + saveErr.message, "error");
+        dxmRunning = false;
+        closeBtn.disabled = false;
+        doneBtn.disabled = false;
+        doneBtn.innerText = "关闭";
+        return;
+      }
+      // 第 9 步: 写入在线文档「发货数据」
+      states[9] = { status: "running", message: "正在写入在线文档「发货数据」…" };
+      dxmRender();
+      try {
+        const dres = await api(`/api/fulfillment/orders/${oid}/ship-doc-sync`, {
+          method: "POST", body: "{}",
+        });
+        const docMsg = (dres && dres.msg) || "已写入在线文档";
+        states[9] = { status: "success", message: docMsg };
+        dxmRender();
+        await recordDxmStep(oid, "success", docMsg, 9);
         subEl.innerText = `${ctx.orderSn || ("#" + oid)} · 发布成功`;
         resEl.className = "mo-dxm-result ok";
-        resEl.innerText = "提交店小秘成功，订单已保存";
-        showToast("提交店小秘成功，订单已保存");
+        resEl.innerText = "提交店小秘成功，订单已保存并写入在线文档";
+        showToast("提交店小秘成功，订单已保存并写入在线文档");
         await loadOrders(true);
         if (detailId) openDetail(detailId, true);
         dxmRunning = false;
         closeBtn.disabled = false;
         doneBtn.disabled = false;
         doneBtn.innerText = "完成";
-      } catch (saveErr) {
-        if (saveErr.message === "未登录") return;
-        states[8] = { status: "error", message: "订单保存失败：" + saveErr.message };
+      } catch (docErr) {
+        if (docErr.message === "未登录") return;
+        states[9] = { status: "error", message: "写入在线文档失败：" + docErr.message };
         dxmRender();
-        await recordDxmStep(oid, "error", "订单保存失败：" + saveErr.message);
+        await recordDxmStep(oid, "error", "写入在线文档失败：" + docErr.message, 9);
         resEl.className = "mo-dxm-result err";
-        resEl.innerText = "店小秘流程已完成，但保存订单失败：" + saveErr.message;
-        showToast("保存订单失败: " + saveErr.message, "error");
+        resEl.innerText = "店小秘与订单保存已完成，但写入在线文档失败：" + docErr.message;
+        showToast("写入在线文档失败: " + docErr.message, "error");
         dxmRunning = false;
         closeBtn.disabled = false;
         doneBtn.disabled = false;
