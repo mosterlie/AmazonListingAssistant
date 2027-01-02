@@ -523,8 +523,12 @@ class ShipDocTencentService:
             spec_pending = (spec.get("kind") == "rich" and str(
                 (spec.get("segs") or [{}])[0].get("text", "")) == PENDING)
             if spec_pending:
-                # ERP 仍为空: 必填列若文档也为空 → 补登记红色待补录
-                if c in REQUIRED_COLS and cur_empty:
+                # ERP 该必填列为空: 文档为空 → 写入红色待补录;
+                # 文档里原有值(被清空/删除) → 同步改为红色待补录
+                if c in REQUIRED_COLS and c != COL_IMAGE and not cur_pending:
+                    values.append(ShipDocTencentService._to_value(spec, match_idx + 1, c))
+                    updated.append(c)
+                elif c == COL_IMAGE and cur_empty:
                     values.append(ShipDocTencentService._to_value(spec, match_idx + 1, c))
                     updated.append(c)
                 continue
