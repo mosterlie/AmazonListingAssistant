@@ -134,6 +134,7 @@ async function loadSettings() {
 
       populateForm();
       renderChannelRules();
+      loadTencentDocsToken();
     }
   } catch (err) {
     showToast(`加载系统配置失败: ${err.message}`, "error");
@@ -579,6 +580,39 @@ function resetDefaults() {
 // ============================================================================
 // Sub-menu Tab Navigation (左侧子菜单切换面板)
 // ============================================================================
+/* 腾讯文档 MCP Token: 独立接口读写 (系统管理 → 通用) */
+async function loadTencentDocsToken() {
+  const inp = document.getElementById("tencentDocsTokenInput");
+  if (!inp) return;
+  try {
+    const res = await fetch("/api/settings/tencent-docs");
+    const b = await res.json();
+    if (b && b.code === 0 && b.data) inp.value = b.data.token || "";
+  } catch (e) { /* 忽略加载失败 */ }
+}
+
+async function saveTencentDocsToken() {
+  const inp = document.getElementById("tencentDocsTokenInput");
+  const btn = document.getElementById("tencentDocsTokenSaveBtn");
+  const token = inp ? String(inp.value || "").trim() : "";
+  if (btn) { btn.disabled = true; btn.textContent = "保存中..."; }
+  try {
+    const res = await fetch("/api/settings/tencent-docs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    });
+    const b = await res.json().catch(() => ({}));
+    if (!res.ok || b.code !== 0) throw new Error(b.detail || b.msg || "保存失败");
+    showToast(b.msg || "腾讯文档 Token 已保存", "success");
+  } catch (e) {
+    showToast("保存腾讯文档 Token 失败: " + (e.message || "未知错误"), "error");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "💾 保存 Token"; }
+  }
+}
+window.saveTencentDocsToken = saveTencentDocsToken;
+
 function toggleTokenVisibility(btn, inputId) {
   const inp = document.getElementById(inputId);
   if (!inp) return;

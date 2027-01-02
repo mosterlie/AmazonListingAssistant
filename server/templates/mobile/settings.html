@@ -303,6 +303,21 @@
       </div>
       <p class="m-scard-tip">运单管理「📥 妙手同步」按此凭证拉取运单号；改后保存，下次同步生效。</p>
     </div>
+
+    <div class="m-scard">
+      <div class="m-scard-title">📄 腾讯文档 MCP Token</div>
+      <div class="m-fg">
+        <label class="m-fg-label">Token（docs.qq.com 更多操作 → 开放平台 获取）</label>
+        <div class="m-pwd-wrap">
+          <input type="password" class="form-input" id="tencentDocsTokenInput" placeholder="请输入腾讯文档 MCP Token" autocomplete="new-password">
+          <button type="button" class="btn btn-outline btn-sm" onclick="toggleTokenVisibility(this, 'tencentDocsTokenInput')">👁</button>
+        </div>
+      </div>
+      <div class="m-btns">
+        <button type="button" class="btn btn-primary btn-sm" id="tencentDocsTokenSaveBtn" onclick="saveTencentDocsToken()">💾 保存 Token</button>
+      </div>
+      <p class="m-scard-tip">核算导出到腾讯文档、保存补录写入在线文档「发货数据」等均使用此 Token；保存后立即生效，留空保存将清除。</p>
+    </div>
   </div>
 
   <!-- 7. 邮件配置 -->
@@ -622,6 +637,6 @@ document.querySelector('.settings-nav-item[data-tab="rbac"]').addEventListener("
 <script src="/static/js/task_cards.js?v=20260925_merge1"></script>
 <script src="/static/js/alert_tasks.js?v=20260927_at1"></script>
 <script src="/static/js/reminders.js?v=20261007_merge1"></script>
-<script src="/static/js/settings.js?v=20260929_miaoshou1"></script>
+<script src="/static/js/settings.js?v=20270102_td1"></script>
 <script src="/static/js/scheduled_tasks.js?v=20270101_sched1"></script>
 {% endblock %}

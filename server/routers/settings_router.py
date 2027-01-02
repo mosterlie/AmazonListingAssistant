@@ -3,7 +3,7 @@
 包含店铺账号列表维护、Calcfee 物流税率/汇率/售价系数等核心参数配置
 """
 import sys
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Body
 from pydantic import BaseModel, Field
 from typing import List, Dict, Any, Optional, Union
 from server.config import WORKBUDDY_API_KEY, WORKBUDDY_BASE_URL, WORKBUDDY_MODEL, WORKBUDDY_MODELS
@@ -419,6 +419,27 @@ class ChannelRuleSaveSchema(BaseModel):
 class ChannelRuleToggleSchema(BaseModel):
     enabled: bool = Field(..., description="目标渠道启用状态")
     defaults: Optional[List[Dict[str, Any]]] = Field(None, description="该渠道尚无独立存储时用于物化的内置默认规则")
+
+
+@router.get("/tencent-docs", summary="获取腾讯文档 MCP Token 配置")
+async def get_tencent_docs_config(admin: Dict[str, Any] = Depends(require_admin_user)):
+    from server.services.tencent_sheet_service import TencentSheetService
+    token = str(get_setting("tencent_docs_token", "") or "").strip()
+    cfg = TencentSheetService.config()
+    return {"code": 0, "msg": "ok", "data": {
+        "token": token,
+        "sheet_file_id": cfg.get("file_id") or "",
+        "sheet_url": cfg.get("sheet_url") or "",
+    }}
+
+
+@router.post("/tencent-docs", summary="保存腾讯文档 MCP Token")
+async def save_tencent_docs_config(payload: Dict[str, Any] = Body(default={}),
+                                   admin: Dict[str, Any] = Depends(require_admin_user)):
+    token = str((payload or {}).get("token") or "").strip()
+    set_setting("tencent_docs_token", token)
+    return {"code": 0, "msg": "腾讯文档 Token 已保存" if token else "腾讯文档 Token 已清除",
+            "data": {"token": token}}
 
 
 @router.post("/channel_rules/{key}")

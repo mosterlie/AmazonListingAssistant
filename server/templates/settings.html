@@ -435,6 +435,29 @@
         </div>
       </div>
 
+      <div class="form-card">
+        <div class="card-header">
+          <div class="card-title">
+            <div class="card-title-icon">📄</div>
+            <span>腾讯文档 MCP Token（核算导出 / 发货数据在线文档）</span>
+          </div>
+          <span class="tag-badge" style="background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe;">在线文档同步凭证</span>
+        </div>
+        <div class="card-body">
+          <div class="form-group">
+            <label class="form-label">腾讯文档 Token <span style="font-weight:400; color:var(--text-muted); font-size:0.8rem;">(docs.qq.com 更多操作 → 开放平台 获取)</span></label>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <input type="password" class="form-input" id="tencentDocsTokenInput" placeholder="请输入腾讯文档 MCP Token" autocomplete="new-password" style="flex:1;">
+              <button type="button" class="btn btn-outline btn-sm" onclick="toggleTokenVisibility(this, 'tencentDocsTokenInput')" title="显示/隐藏令牌" style="padding:6px 10px;">👁</button>
+              <button type="button" class="btn btn-primary btn-sm" id="tencentDocsTokenSaveBtn" onclick="saveTencentDocsToken()" style="padding:6px 14px;">💾 保存 Token</button>
+            </div>
+            <small style="color:var(--text-muted); font-size:0.78rem;">
+              「核算统计 → 导出到腾讯文档」「保存补录 → 写入在线文档『发货数据』」以及店小秘流程第 9 步均使用此 Token；保存后立即生效，留空保存将清除 Token。
+            </small>
+          </div>
+        </div>
+      </div>
+
     </div>
 
     <!-- 8. 邮件配置 (仅 SMTP 发信通道基础参数, 非通知页面) -->
@@ -833,6 +856,6 @@ document.addEventListener("DOMContentLoaded", () => {
 <script src="/static/js/alert_tasks.js?v=20260927_at1"></script>
 <script src="/static/js/reminders.js?v=20261122_shipdue2"></script>
 <script src="/static/js/users.js?v=20261101_merge1"></script>
-<script src="/static/js/settings.js?v=20261201_mail6"></script>
+<script src="/static/js/settings.js?v=20270102_td1"></script>
 <script src="/static/js/scheduled_tasks.js?v=20270101_sched1"></script>
 {% endblock %}

@@ -6,7 +6,7 @@
   第3行起: 明细 (sku 单元格 = "SKU\\n品名", 图片列写入商品图)
 
 按月分子表 (202611 / 202612 …), 只追加新订单, 已存在的不重复写。
-凭证存 settings: tencent_docs_token (或环境变量 TENCENT_DOCS_TOKEN)
+凭证存 settings: tencent_docs_token (系统管理 → 通用 → 腾讯文档 MCP Token 维护)
 目标表格存 settings: tencent_sheet_file_id / tencent_sheet_url (未配置时首次导出自动创建)
 """
 import base64
@@ -105,11 +105,10 @@ class TencentSheetService:
     # ────────── MCP 基础请求 ──────────
     @staticmethod
     def token() -> str:
-        tok = (get_setting("tencent_docs_token") or "").strip()
+        """腾讯文档 MCP Token 统一从系统管理 (system_settings.tencent_docs_token) 读取"""
+        tok = str(get_setting("tencent_docs_token", "") or "").strip()
         if not tok:
-            tok = (os.environ.get("TENCENT_DOCS_TOKEN") or "").strip()
-        if not tok:
-            raise ValueError("未配置腾讯文档 Token（TENCENT_DOCS_TOKEN）")
+            raise ValueError("未配置腾讯文档 Token（请在 系统管理 → 归档·会话·令牌 中维护）")
         return tok
 
     @staticmethod
