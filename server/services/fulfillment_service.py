@@ -360,7 +360,8 @@ class FulfillmentService:
                     status: str = "", shop: str = "", shop_id: str = "",
                     date_from: str = "", date_to: str = "", sku: str = "",
                     include_closed: bool = False,
-                    deadline_within_days: int = 0) -> Dict[str, Any]:
+                    deadline_within_days: int = 0,
+                    in_transit: bool = False) -> Dict[str, Any]:
         where, params = [], []
         if keyword:
             where.append("(order_sn LIKE ? OR shop_name LIKE ? OR dest_country_name LIKE ?)")
@@ -426,9 +427,43 @@ class FulfillmentService:
                 "OR IFNULL(m.track_desc, '') LIKE '%标记送达%'"
                 "))))")
             params.extend([threshold, now_min])
+        if in_transit:
+            # 在途视图: 轨迹状态为未送达的订单
+            # 有效轨迹口径与列表_enrich_orders一致: 妙手已刷新(有 track_refreshed_at)取妙手,
+            # 否则取第一个包裹快照
+            has_ms_refresh = ("EXISTS (SELECT 1 FROM miaoshou_orders m "
+                              "WHERE m.id = fm_orders.source_row_id "
+                              "AND IFNULL(m.track_refreshed_at, '') <> '')")
+            ms_st = ("(SELECT m.track_status_name FROM miaoshou_orders m "
+                     "WHERE m.id = fm_orders.source_row_id "
+                     "AND IFNULL(m.track_refreshed_at, '') <> '' LIMIT 1)")
+            ms_desc = ("(SELECT m.track_desc FROM miaoshou_orders m "
+                       "WHERE m.id = fm_orders.source_row_id "
+                       "AND IFNULL(m.track_refreshed_at, '') <> '' LIMIT 1)")
+            pkg_st = ("(SELECT p.track_status_name FROM fm_order_packages op "
+                      "JOIN fm_packages p ON p.id = op.package_id "
+                      "WHERE op.order_id = fm_orders.id ORDER BY p.id LIMIT 1)")
+            pkg_desc = ("(SELECT p.track_desc FROM fm_order_packages op "
+                        "JOIN fm_packages p ON p.id = op.package_id "
+                        "WHERE op.order_id = fm_orders.id ORDER BY p.id LIMIT 1)")
+            eff_st = f"(CASE WHEN {has_ms_refresh} THEN IFNULL({ms_st}, '') ELSE IFNULL({pkg_st}, '') END)"
+            eff_desc = f"(CASE WHEN {has_ms_refresh} THEN IFNULL({ms_desc}, '') ELSE IFNULL({pkg_desc}, '') END)"
+            eff_text = f"({eff_st} || ' ' || {eff_desc})"
+            # 有轨迹信息 (状态或描述非空) 且不属于已送达关键词
+            where.append(f"TRIM({eff_text}) <> ''")
+            delivered_kw = ("签收", "妥投", "配达完了", "配達完了", "配達済み",
+                            "お届け済み", "お届け完了", "受取済み", "受取完了",
+                            "已送达", "投递成功", "标记送达")
+            like_sql = " OR ".join([f"{eff_text} LIKE ?"] * len(delivered_kw)
+                                   + [f"LOWER({eff_text}) LIKE ?"])
+            where.append(f"NOT ({like_sql})")
+            params.extend([f"%{k}%" for k in delivered_kw] + ["%delivered%"])
         clause = (" WHERE " + " AND ".join(where)) if where else ""
         order_sql = "gmt_order DESC, id DESC"
-        if deadline_days > 0:
+        if in_transit:
+            # 在途: 按下单时间从早到晚
+            order_sql = "gmt_order ASC, id ASC"
+        elif deadline_days > 0:
             order_sql = ("(SELECT dl.deadline_at FROM dxm_order_deadlines dl "
                          "WHERE dl.order_no = fm_orders.order_sn LIMIT 1) ASC, "
                          "gmt_order DESC, id DESC")

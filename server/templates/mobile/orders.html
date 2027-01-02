@@ -115,6 +115,10 @@
     background: #f8f8fa; border: 1px solid #efeff4; border-radius: 11px;
     padding: 4px 5px; min-width: 0;
   }
+  .mo-track-updated {
+    font-size: 9px; color: #8e8e93; line-height: 1.3; margin-top: 1px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
   .mo-status-cap { flex: 0 0 auto; font-size: 10px; color: #8e8e93; line-height: 1.25; white-space: nowrap; }
   .mo-status-vals { flex: 1; min-width: 0; display: flex; flex-wrap: nowrap; align-items: center; gap: 2px; }
   .mo-status-cell .mo-pill { padding: 0 4px; font-size: 10px; }
@@ -151,7 +155,10 @@
     .mo-tag.due, .mo-tag.overdue { animation: none; }
   }
   .mo-tag.stale { color: #fff; background: #f97316; border: none; border-radius: 999px; }
-  .mo-track-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .mo-track-wrap {
+    flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px;
+    justify-content: center;
+  }
   .mo-track-top { display: flex; align-items: center; gap: 4px; min-width: 0; }
   .mo-track-desc {
     flex: 1; min-width: 0; color: #3a3a3c; font-size: 12px; line-height: 1.35;
@@ -165,6 +172,7 @@
     background: #f8f8fa; border: 1px solid #efeff4; border-radius: 11px;
     padding: 4px 7px 5px; min-width: 0; cursor: pointer;
     -webkit-tap-highlight-color: transparent;
+    display: flex; flex-direction: column; justify-content: center;
   }
   .mo-track-cell:active { background: #eef2ff; border-color: #c7d2fe; }
   .mo-track-cap { font-size: 10px; color: #8e8e93; line-height: 1.25; margin-bottom: 2px; }
@@ -385,11 +393,24 @@
   .mo-item .money b { display: block; color: #0f172a; font-size: 14px; }
   .mo-detail-loading { padding: 36px 16px; text-align: center; color: #8e8e93; font-size: 14px; }
 
+  /* 同步方式单选 */
+  .mo-sync-modes { display: flex; flex-direction: column; gap: 8px; }
+  .mo-sync-mode {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+    border-radius: 12px; border: 1px solid #e5e7eb; background: #fff;
+    cursor: pointer; -webkit-tap-highlight-color: transparent; box-sizing: border-box;
+  }
+  .mo-sync-mode input { width: 18px; height: 18px; flex-shrink: 0; margin: 0; accent-color: #007aff; }
+  .mo-sync-mode-body { flex: 1; min-width: 0; }
+  .mo-sync-mode-title { font-size: 14px; font-weight: 700; color: #0f172a; line-height: 1.3; }
+  .mo-sync-mode-desc { font-size: 11px; color: #8e8e93; line-height: 1.4; margin-top: 2px; }
+  .mo-sync-mode.active { border-color: #93c5fd; background: #eff6ff; }
+
   /* 同步进度 */
   .mo-sync-prog {
     display: none; margin: 8px 0 4px; padding: 11px 12px; border-radius: 12px;
     background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8;
-    font-size: 13px; line-height: 1.6; word-break: break-word;
+    font-size: 13px; line-height: 1.6; word-break: break-word; white-space: pre-line;
   }
   .mo-sync-tip { margin-top: 8px; padding: 0 2px; font-size: 12px; line-height: 1.6; color: #8e8e93; }
 
@@ -607,16 +628,28 @@
     <button type="button" class="mo-close-btn" id="moSyncClose" onclick="closeSync()">✕</button>
   </div>
   <div class="mo-sheet-body">
-    <div class="mo-form-block">
-      <div class="mo-field">
-        <div class="mo-field-label">时间范围</div>
-        <select class="mo-select" id="moSyncDays">
-          <option value="1">最近 1 天</option>
-          <option value="7" selected>最近 7 天</option>
-          <option value="30">最近 30 天</option>
-          <option value="90">最近 90 天</option>
-        </select>
-      </div>
+    <div class="mo-sync-modes" id="moSyncModes">
+      <label class="mo-sync-mode" data-mode="order">
+        <input type="radio" name="moSyncMode" value="order">
+        <div class="mo-sync-mode-body">
+          <div class="mo-sync-mode-title">同步订单</div>
+          <div class="mo-sync-mode-desc">同订单管理同步按钮：近1日待发货 + 履约落库 + 店小秘同步</div>
+        </div>
+      </label>
+      <label class="mo-sync-mode" data-mode="day1">
+        <input type="radio" name="moSyncMode" value="day1">
+        <div class="mo-sync-mode-body">
+          <div class="mo-sync-mode-title">近一日</div>
+          <div class="mo-sync-mode-desc">同订单管理「近1日」：全状态 + 轨迹/登记/邮件同步</div>
+        </div>
+      </label>
+      <label class="mo-sync-mode active" data-mode="auto">
+        <input type="radio" name="moSyncMode" value="auto" checked>
+        <div class="mo-sync-mode-body">
+          <div class="mo-sync-mode-title" id="moSyncAutoTitle">近…日</div>
+          <div class="mo-sync-mode-desc">自动识别的未送达范围日期（默认）</div>
+        </div>
+      </label>
     </div>
     <div class="mo-sync-prog" id="moSyncProg"></div>
     <div class="mo-sync-tip">💡 同步需登录妙手并按限频逐页拉取，耗时可能较长，请勿关闭页面。</div>
@@ -636,8 +669,8 @@
 
 {% block mobile_tabbar %}
 <nav class="m-tabbar" id="moTabbar">
-  <a href="javascript:void(0)" class="m-tab" id="moTabAlerts">
-    <span class="m-tab-ico">🚨</span><span>告警</span>
+  <a href="javascript:void(0)" class="m-tab" id="moTabTransit">
+    <span class="m-tab-ico">🚚</span><span>在途</span>
   </a>
   <a href="javascript:void(0)" class="m-tab active" id="moTabOrders">
     <span class="m-tab-ico">🧾</span><span>订单</span>
@@ -763,7 +796,7 @@
 
   function renderSub() {
     const sub = document.getElementById("moSub");
-    const prefix = st.view === "alerts" ? "告警" : "订单";
+    const prefix = st.view === "transit" ? "在途" : "订单";
     sub.innerHTML = `<span class="mo-count-title">${prefix}</span><span class="mo-count-num">${st.total}单</span>`;
   }
 
@@ -779,16 +812,16 @@
   }
 
   function setOrderView(view) {
-    const next = view === "alerts" ? "alerts" : "orders";
+    const next = view === "transit" ? "transit" : "orders";
     if (st.view === next) return;
     st.view = next;
     const tabOrders = document.getElementById("moTabOrders");
-    const tabAlerts = document.getElementById("moTabAlerts");
+    const tabTransit = document.getElementById("moTabTransit");
     if (tabOrders) tabOrders.classList.toggle("active", next === "orders");
-    if (tabAlerts) tabAlerts.classList.toggle("active", next === "alerts");
+    if (tabTransit) tabTransit.classList.toggle("active", next === "transit");
     clearFilterValues();
     const sub = document.getElementById("moSub");
-    if (sub) sub.innerText = next === "alerts" ? "告警共…单" : "订单共…单";
+    if (sub) sub.innerHTML = `<span class="mo-count-title">${next === "transit" ? "在途" : "订单"}</span><span class="mo-count-num">…单</span>`;
     window.scrollTo({ top: 0, behavior: "smooth" });
     loadOrders(true);
   }
@@ -808,14 +841,14 @@
       st.page = 1;
       st.rows = [];
       listEl.innerHTML = `<div class="mo-empty"><div class="ico">⏳</div>${
-        st.view === "alerts" ? "正在加载临近/超期发货订单…" : "正在加载订单…"}</div>`;
+        st.view === "transit" ? "正在加载在途订单…" : "正在加载订单…"}</div>`;
     }
     const params = new URLSearchParams({
       keyword: st.keyword, status: st.status, sku: st.sku,
       date_from: st.date_from, date_to: st.date_to,
       page: st.page, page_size: st.page_size,
     });
-    if (st.view === "alerts") params.set("deadline_within_days", "2");
+    if (st.view === "transit") params.set("in_transit", "1");
     try {
       const body = await api("/api/fulfillment/orders?" + params.toString());
       const d = body.data || {};
@@ -960,11 +993,13 @@
       ? `<span class="mo-tag stale" title="已 ${staleDays} 天无轨迹更新">停${staleDays}天</span>` : "";
     const badges = (dlTag || staleTag)
       ? `<span class="mo-track-badges">${dlTag}${staleTag}</span>` : "";
+    const updated = String(o.track_refreshed_at || "").trim().slice(0, 16);
     return `<div class="mo-track-wrap">
       <div class="mo-track-top">
         <span class="mo-track-desc${stale ? " stale" : ""}">${esc(desc || "—")}</span>
         ${badges}
       </div>
+      <div class="mo-track-updated" title="轨迹更新时间">更新 ${esc(updated || "—")}</div>
     </div>`;
   }
 
@@ -1113,23 +1148,11 @@
     });
   }
 
-  function renderCards() {
-    const listEl = document.getElementById("moList");
-    if (!st.rows.length) {
-      if (st.view === "alerts") {
-        listEl.innerHTML = `<div class="mo-empty"><div class="ico">${isFiltered() ? "🔍" : "🎉"}</div>${
-          isFiltered() ? "没有符合条件的告警订单" : "暂无临近/超期发货或配送超期的待处理订单"}</div>`;
-        return;
-      }
-      listEl.innerHTML = `<div class="mo-empty"><div class="ico">${isFiltered() ? "🔍" : "🧾"}</div>${
-        isFiltered() ? "没有符合条件的订单" : "暂无订单数据，点击右上角同步"}</div>`;
-      return;
-    }
-    listEl.innerHTML = st.rows.map(o => {
-      const img = o.cover_img || o.cover_img_big || "";
-      const big = o.cover_img_big || img;
-      const sku = String(o.sku || "").trim();
-      return `<div class="mo-card">
+  function cardHtml(o) {
+    const img = o.cover_img || o.cover_img_big || "";
+    const big = o.cover_img_big || img;
+    const sku = String(o.sku || "").trim();
+    return `<div class="mo-card" data-oid="${Number(o.id) || 0}">
         <div class="mo-card-main">
           <div class="mo-thumb${img ? "" : " empty"}"${img ? ` onclick="openImg(this.dataset.src)" data-src="${esc(big)}"` : ""}>
             ${img ? `<img src="${esc(img)}" alt="" loading="lazy" onerror="this.parentElement.classList.add('empty');this.parentElement.innerHTML='🖼️'">` : "🖼️"}
@@ -1176,7 +1199,33 @@
           ${CAN_EDIT && canShipOrder(o) ? `<button type="button" class="mo-btn ship" onclick="shipOrder(${Number(o.id) || 0}, this)">发货</button>` : ""}
         </div>
       </div>`;
-    }).join("");
+  }
+
+  function renderCards() {
+    const listEl = document.getElementById("moList");
+    if (!st.rows.length) {
+      if (st.view === "transit") {
+        listEl.innerHTML = `<div class="mo-empty"><div class="ico">${isFiltered() ? "🔍" : "🚚"}</div>${
+          isFiltered() ? "没有符合条件的在途订单" : "暂无在途订单"}</div>`;
+        return;
+      }
+      listEl.innerHTML = `<div class="mo-empty"><div class="ico">${isFiltered() ? "🔍" : "🧾"}</div>${
+        isFiltered() ? "没有符合条件的订单" : "暂无订单数据，点击右上角同步"}</div>`;
+      return;
+    }
+    listEl.innerHTML = st.rows.map(cardHtml).join("");
+  }
+
+  /* 仅重绘指定订单卡片 (不重载列表, 保持当前滚动位置/顺序) */
+  function replaceCard(oid) {
+    const id = Number(oid) || 0;
+    const row = st.rows.find(r => Number(r.id) === id);
+    const oldEl = document.querySelector(`#moList .mo-card[data-oid="${id}"]`);
+    if (!row || !oldEl) return;
+    const tpl = document.createElement("template");
+    tpl.innerHTML = cardHtml(row).trim();
+    const newEl = tpl.content.firstElementChild;
+    if (newEl) oldEl.replaceWith(newEl);
   }
 
   /* ---------- 全部 SKU 抽屉 ---------- */
@@ -1404,7 +1453,7 @@
       }
 
       showToast("轨迹同步：" + parts.join("；"), failed ? "error" : "success");
-      await loadOrders(true);
+      replaceCard(oid);
       if (detailId === oid) openDetail(oid, true);
     } catch (e) {
       if (e.message !== "未登录") showToast("轨迹同步失败：" + e.message, "error");
@@ -1946,6 +1995,7 @@
         ${kv("店铺", esc(o.shop_name))}
         ${kv("订单状态", esc(o.order_status_text || o.order_status))}
         ${kv("下单时间", esc(fmtDate(o.gmt_order)))}
+        ${kv("送达城市", esc(o.receiver_city))}
         ${kv("最迟送达", o.latest_delivery_at ? `<span style="color:#ea580c;font-weight:700;">${esc(o.latest_delivery_at)}</span>` : "")}
       </div>
       <div class="mo-detail-section">
@@ -1979,14 +2029,54 @@
   }
 
   /* ---------- 同步 ---------- */
+  const SYNC_ALL_STATUSES = ["unpaid", "wait_confirmed", "wait_seller_send", "wait_receiver_confirm",
+    "finished", "cancelled", "returned", "refunding"];
+  let moSyncAutoDays = 0;        // 自动识别的未送达范围天数 (0=未加载)
+  let moSyncAutoLoading = null;
+
+  function currentSyncMode() {
+    const el = document.querySelector('#moSyncModes input[name="moSyncMode"]:checked');
+    return el ? el.value : "auto";
+  }
+
+  function paintSyncModes() {
+    const val = currentSyncMode();
+    document.querySelectorAll("#moSyncModes .mo-sync-mode").forEach(lab => {
+      lab.classList.toggle("active", lab.dataset.mode === val);
+    });
+  }
+
+  function loadSyncAutoDays() {
+    if (moSyncAutoDays > 0) return Promise.resolve(moSyncAutoDays);
+    if (moSyncAutoLoading) return moSyncAutoLoading;
+    moSyncAutoLoading = api("/api/orders/sync/suggest")
+      .then(body => {
+        const d = (body && body.data) || {};
+        moSyncAutoDays = Math.max(1, Number(d.suggested_days) || 1);
+      })
+      .catch(() => { if (!moSyncAutoDays) moSyncAutoDays = 1; })
+      .then(() => {
+        moSyncAutoLoading = null;
+        const t = document.getElementById("moSyncAutoTitle");
+        if (t) t.textContent = `近${moSyncAutoDays}日`;
+        return moSyncAutoDays;
+      });
+    return moSyncAutoLoading;
+  }
+
   function openSync() {
     if (!CAN_SYNC) { showToast("无同步权限", "error"); return; }
     const prog = document.getElementById("moSyncProg");
     prog.style.display = "none";
-    prog.innerText = "";
+    prog.textContent = "";
     const btn = document.getElementById("moSyncStart");
     btn.disabled = false;
     btn.innerText = "开始同步";
+    // 默认选中「近x日」(自动识别的未送达范围)
+    const def = document.querySelector('#moSyncModes input[name="moSyncMode"][value="auto"]');
+    if (def) def.checked = true;
+    paintSyncModes();
+    loadSyncAutoDays();
     document.getElementById("moSyncMask").classList.add("open");
     document.getElementById("moSyncSheet").classList.add("open");
   }
@@ -2003,36 +2093,162 @@
 
   async function startSync() {
     if (syncRunning) return;
-    const days = Number(document.getElementById("moSyncDays").value || 7);
+    const mode = currentSyncMode();
     const btn = document.getElementById("moSyncStart");
     const closeBtn = document.getElementById("moSyncClose");
+    const log = [];
+    const step = msg => syncProg([...log, msg].join("\n"));
+    const done = msg => { log.push(msg); syncProg(log.join("\n")); };
     let loginStarted = false;
     syncRunning = true;
     btn.disabled = true;
     btn.innerText = "同步中…";
     closeBtn.disabled = true;
     try {
-      if (hasPerm("order:sync")) {
-        syncProg("🔐 正在检查登录态…");
+      // 三种模式:
+      // order 同步订单 = 订单管理同步按钮 (近1日待发货+履约落库+店小秘)
+      // day1  近一日   = 订单管理「近1日」(8状态+轨迹/登记/邮件/店小秘)
+      // auto  近x日    = 订单管理「自定义」+ 自动识别的未送达范围
+      let days = 1;
+      let statuses = SYNC_ALL_STATUSES;
+      let withTrack = true, withDomestic = true, withMail = true, withDxm = true;
+      if (mode === "order") {
+        statuses = ["wait_seller_send"];
+        withTrack = false; withDomestic = false; withMail = false;
+      } else if (mode === "auto") {
+        step("⏳ 正在计算未送达范围…");
+        days = moSyncAutoDays > 0 ? moSyncAutoDays : await loadSyncAutoDays();
+      }
+      const canOrderSync = hasPerm("order:sync");
+      let srcIds = [];
+
+      if (canOrderSync) {
+        step("🔐 正在检查登录态…");
         const s = await api("/api/orders/sync/session/start", { method: "POST" });
         if (s.data && s.data.ok === false) throw new Error(s.msg || "登录失败");
         loginStarted = true;
-        syncProg("📥 正在从妙手拉取订单…");
-        await api("/api/orders/sync", {
+        step(`📥 正在从妙手拉取订单（${mode === "order" ? "待发货" : statuses.length + " 个状态"}，近 ${days} 天）…`);
+        const ores = await api("/api/orders/sync", {
           method: "POST",
-          body: JSON.stringify({ days, latest_only: true }),
+          body: JSON.stringify({ statuses, days, latest_only: true }),
         });
+        const od = (ores && ores.data) || {};
+        const rawIds = (Array.isArray(od.all_ids) && od.all_ids.length ? od.all_ids
+          : (Array.isArray(od.ids) ? od.ids : []));
+        srcIds = rawIds.map(Number).filter(n => n > 0);
+        done(`✅ ${ores.msg || "订单同步完成"}`);
       }
-      syncProg("📦 正在写入订单管理数据…");
-      const r = await api("/api/fulfillment/orders/sync", {
+
+      step("📦 正在写入订单管理数据…");
+      const fres = await api("/api/fulfillment/orders/sync", {
         method: "POST",
         body: JSON.stringify({
-          days, pull: !hasPerm("order:sync"), order_sn: "",
-          backfill_domestic: false, auto_registration: false,
+          days, pull: !canOrderSync, order_sn: "",
+          backfill_domestic: false, auto_registration: withDomestic,
         }),
       });
-      syncProg("✅ " + (r.msg || "同步完成"));
-      showToast(r.msg || "同步完成");
+      done(`✅ ${fres.msg || "履约数据已更新"}`);
+
+      if (withDxm && canOrderSync) {
+        step("📮 正在调用店小秘「同步订单」…");
+        try {
+          const dres = await api("/api/orders/dxm-sync", { method: "POST", body: "{}" });
+          done(`✅ 店小秘同步订单：${dres.msg || "完成"}`);
+        } catch (e) {
+          if (e.message === "未登录") throw e;
+          done(`❌ 店小秘同步订单失败：${e.message}`);
+        }
+      }
+
+      if (withTrack) {
+        // ③-1 国际轨迹 (分批, 每批 20 单)
+        if (!srcIds.length) {
+          step("🛣️ 正在更新运单轨迹（兜底近 30 天未签收）…");
+          try {
+            const res = await api("/api/orders/tracks/refresh", {
+              method: "POST",
+              body: JSON.stringify({ ids: [], with_sagawa: true, include_final: true }),
+            });
+            const d = (res && res.data) || {};
+            done(`✅ 轨迹更新完成：成功 ${(d.refreshed || []).length} 单`);
+          } catch (e) {
+            if (e.message === "未登录") throw e;
+            done(`❌ 轨迹更新失败：${e.message}`);
+          }
+        } else {
+          let ok = 0, fail = 0;
+          const list = srcIds.slice(0, 1000);
+          for (let i = 0; i < list.length; i += 20) {
+            const chunk = list.slice(i, i + 20);
+            step(`🛣️ 正在更新运单轨迹 ${Math.min(i + chunk.length, list.length)} / ${list.length} …`);
+            try {
+              const res = await api("/api/orders/tracks/refresh", {
+                method: "POST",
+                body: JSON.stringify({ ids: chunk, with_sagawa: true, include_final: true }),
+              });
+              const d = (res && res.data) || {};
+              ok += (d.refreshed || []).length;
+              fail += (d.failed || []).length;
+            } catch (e) {
+              if (e.message === "未登录") throw e;
+              fail += chunk.length;
+            }
+          }
+          done(`✅ 轨迹更新完成：成功 ${ok} 单${fail ? `，失败 ${fail} 单` : ""}`);
+        }
+
+        // ③-2 国内轨迹 (仅未送达)
+        if (srcIds.length) {
+          step("🏠 正在查询待同步国内轨迹…");
+          try {
+            const r0 = await api("/api/fulfillment/orders/domestic-tracks/pending?limit=200&source_ids="
+              + encodeURIComponent(srcIds.slice(0, 400).join(",")));
+            const pending = ((r0.data || {}).items || []);
+            if (!pending.length) {
+              done("✅ 国内轨迹：无需同步");
+            } else {
+              let dok = 0, dcached = 0, dfail = 0;
+              for (let i = 0; i < pending.length; i++) {
+                const o = pending[i] || {};
+                const no = String(o.domestic_tracking_no || o.order_sn || "").trim();
+                step(`🏠 正在同步国内轨迹 ${i + 1} / ${pending.length}：${no} …`);
+                try {
+                  const res = await api(`/api/fulfillment/orders/${Number(o.id)}/domestic-track/refresh`, {
+                    method: "POST", body: "{}",
+                  });
+                  const d = (res && res.data) || {};
+                  if (d.cached) dcached += 1; else dok += 1;
+                } catch (e) {
+                  if (e.message === "未登录") throw e;
+                  dfail += 1;
+                }
+              }
+              done(`✅ 国内轨迹同步完成：成功 ${dok} 单`
+                + (dcached ? `，保留上次结果 ${dcached} 单` : "")
+                + (dfail ? `，失败 ${dfail} 单` : ""));
+            }
+          } catch (e) {
+            if (e.message === "未登录") throw e;
+            done(`❌ 国内轨迹同步失败：${e.message}`);
+          }
+        }
+
+        // ③-3 邮件同步
+        if (withMail) {
+          step("📬 正在同步邮件…");
+          try {
+            const mres = await api(`/api/mail/ingest?days=${days > 0 ? days : 3650}&with_local=true`, { method: "POST" });
+            const md = (mres && mres.data) || {};
+            done(`✅ 邮件同步：新增 ${md.inserted || 0} 封 / 跳过 ${md.skipped || 0} 封`);
+          } catch (e) {
+            if (e.message === "未登录") throw e;
+            done(`❌ 邮件同步失败：${e.message}`);
+          }
+        }
+      }
+
+      syncProg([...log, "✅ 全部同步完成"].join("\n"));
+      showToast("同步完成", "success");
       await loadMeta();
       await loadOrders(true);
       btn.innerText = "完成";
@@ -2040,7 +2256,7 @@
       setTimeout(() => { syncRunning = false; closeSync(); }, 900);
     } catch (e) {
       if (e.message !== "未登录") {
-        syncProg("❌ 同步失败：" + e.message);
+        syncProg([...log, "❌ 同步失败：" + e.message].join("\n"));
         showToast("同步失败: " + e.message, "error");
       }
       btn.disabled = false;
@@ -2135,10 +2351,10 @@
   /* ---------- 事件绑定 ---------- */
   (function init() {
     const tabOrders = document.getElementById("moTabOrders");
-    const tabAlerts = document.getElementById("moTabAlerts");
+    const tabTransit = document.getElementById("moTabTransit");
     const tabRefresh = document.getElementById("moTabRefresh");
     if (tabOrders) tabOrders.addEventListener("click", () => setOrderView("orders"));
-    if (tabAlerts) tabAlerts.addEventListener("click", () => setOrderView("alerts"));
+    if (tabTransit) tabTransit.addEventListener("click", () => setOrderView("transit"));
     if (tabRefresh) tabRefresh.addEventListener("click", refreshCurrentView);
 
     const syncBtn = document.getElementById("moSyncBtn");
@@ -2175,6 +2391,8 @@
 
     document.getElementById("moSyncMask").addEventListener("click", closeSync);
     document.getElementById("moSyncStart").addEventListener("click", startSync);
+    document.querySelectorAll('#moSyncModes input[name="moSyncMode"]').forEach(inp =>
+      inp.addEventListener("change", paintSyncModes));
 
     document.getElementById("moMoreBtn").addEventListener("click", () => {
       if (st.page >= st.pages) return;
